@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-from fixture import DEFAULT_RUNTIME,ROOT,canonical,restore_golden_design,run,sha,world
+from fixture import ROOT,canonical,restore_golden_design,run,sha,world
+from fixture_runtime import DEFAULT_RUNTIME
 from hills_gate import writes
 
 def probe():

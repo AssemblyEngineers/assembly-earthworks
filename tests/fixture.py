@@ -1,7 +1,7 @@
 """Independent golden payload, a one-chunk offline site, and real ae plan assertions."""
+
 import hashlib
 import json
-from pathlib import Path
 import os
 import re
 import shutil
@@ -9,137 +9,241 @@ import struct
 import subprocess
 import sys
 import tempfile
-from threading import Timer
 import zlib
+from pathlib import Path
 from zipfile import ZipFile
 
 from fixture_acceptance import accept_fixture
 from fixture_publication import private_site, staging_site
 from fixture_runtime import (
-    DEFAULT_RUNTIME,
     PACK_DIGEST,
-    REVISION,
     ROOT,
-    RUNTIME_MODULES,
     physics_pack,
     sha,
     validate_runtime,
 )
+from fixture_session import presentation_replies
 
-
-FIXTURE = ROOT / 'fixture'
+FIXTURE = ROOT / "fixture"
 
 
 def canonical(value):
-    return json.dumps(value, separators=(',', ':'), sort_keys=True).encode()
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+
 
 def word(n):
-    return struct.pack('>i', n)
+    return struct.pack(">i", n)
+
 
 def golden():
     # The deliberately small file is hand specified, not output of a terrain solver or SolvedWriter.
-    areas = '  areas = [\n    { box = { min = [4, -64, 4] max = [10, -56, 10] } }\n  ]\n'
-    def members(values):
-        return {key: f'  {key} = {value}\n' for key, value in values.items()}
-    own = dict(members({'fits':'[berm]','edges':'[line]'}), areas=areas)
-    berm = members({'height':'1','shape':'hill','points':'[[4, 0, 4], [8, 0, 4], [7, 0, 8]]'})
-    line = members({'points':'[[4, 0, 4], [8, 0, 4]]','level':'-61'})
-    payload = b'AEWS\1' + hashlib.sha256(canonical({'members':own})).digest()
-    for target in (berm,line):
-        payload += word(1) + hashlib.sha256(canonical({'members':target,'data_files':{}})).digest()
-    payload += word(1) + b'\x0eminecraft:dirt' + word(0)
-    columns = [(5,5,-61,-60,0), (9,9,-61,-62,0)]
-    payload += word(len(columns)) + b''.join(struct.pack('>iiiii', *col) for col in columns) + word(0) + word(0)
-    payload += struct.pack('>I',zlib.crc32(payload))
-    settings = [[k,'INTEGER','OPTIONAL',[],[],['absent']] for k in ['bench_every','bench_width','edge_smooth','shore_blend','shore_hold']]
-    settings += [[k,'NUMBER','OPTIONAL',[],[],['absent']] for k in ['cut_slope','fill_slope']]
-    settings += [[k,'CHOICE','OPTIONAL',v,[],['absent']] for k,v in [('clear',['changed','all']),('replant',['match','none'])]]
-    settings += [['extra_natural','RECORDS','OPTIONAL',[],[['block','RESOURCE_ID','REQUIRED',[],[]]],['absent']]]
-    context = canonical({'bounds':[[0,-64,0],[15,8,15]],'protections':[], 'member':'solved',
-                         'groups':[['earthworks','earthworks',True,sorted(settings)]]})
-    return b'AEJOBDAT\1' + word(len(context)) + context + payload
+    areas = "  areas = [\n    { box = { min = [4, -64, 4] max = [10, -56, 10] } }\n  ]\n"
 
-def world(site, backing='bedrock'):
-    blocks = ['minecraft:' + b for b in (backing,'dirt','air')]
-    families = {b: {'mod':'minecraft','states':{'default':{},'properties':{}},'traits':{'block_entity':False}} for b in blocks}
+    def members(values):
+        return {key: f"  {key} = {value}\n" for key, value in values.items()}
+
+    own = dict(members({"fits": "[berm]", "edges": "[line]"}), areas=areas)
+    berm = members({"height": "1", "shape": "hill", "points": "[[4, 0, 4], [8, 0, 4], [7, 0, 8]]"})
+    line = members({"points": "[[4, 0, 4], [8, 0, 4]]", "level": "-61"})
+    payload = b"AEWS\1" + hashlib.sha256(canonical({"members": own})).digest()
+    for target in (berm, line):
+        payload += (
+            word(1) + hashlib.sha256(canonical({"members": target, "data_files": {}})).digest()
+        )
+    payload += word(1) + b"\x0eminecraft:dirt" + word(0)
+    columns = [(5, 5, -61, -60, 0), (9, 9, -61, -62, 0)]
+    payload += (
+        word(len(columns))
+        + b"".join(struct.pack(">iiiii", *col) for col in columns)
+        + word(0)
+        + word(0)
+    )
+    payload += struct.pack(">I", zlib.crc32(payload))
+    settings = [
+        [k, "INTEGER", "OPTIONAL", [], [], ["absent"]]
+        for k in ["bench_every", "bench_width", "edge_smooth", "shore_blend", "shore_hold"]
+    ]
+    settings += [[k, "NUMBER", "OPTIONAL", [], [], ["absent"]] for k in ["cut_slope", "fill_slope"]]
+    settings += [
+        [k, "CHOICE", "OPTIONAL", v, [], ["absent"]]
+        for k, v in [("clear", ["changed", "all"]), ("replant", ["match", "none"])]
+    ]
+    settings += [
+        [
+            "extra_natural",
+            "RECORDS",
+            "OPTIONAL",
+            [],
+            [["block", "RESOURCE_ID", "REQUIRED", [], []]],
+            ["absent"],
+        ]
+    ]
+    context = canonical(
+        {
+            "bounds": [[0, -64, 0], [15, 8, 15]],
+            "protections": [],
+            "member": "solved",
+            "groups": [["earthworks", "earthworks", True, sorted(settings)]],
+        }
+    )
+    return b"AEJOBDAT\1" + word(len(context)) + context + payload
+
+
+def world(site, backing="bedrock"):
+    blocks = ["minecraft:" + b for b in (backing, "dirt", "air")]
+    families = {
+        b: {
+            "mod": "minecraft",
+            "states": {"default": {}, "properties": {}},
+            "traits": {"block_entity": False},
+        }
+        for b in blocks
+    }
     for b in blocks[:2]:
-        families[b]['traits']['sturdy'] = [{'faces':['down','up','north','south','west','east'],'when':{}}]
-    registry = {'game':'1.20.1','mods':{'minecraft':'1.20.1'},'blocks':families}
-    snapshot = {'dimension':'minecraft:overworld','tick':800,'min_y':-64,'height':384,
-                'box':{'cx':0,'cz':0,'count_x':1,'count_z':1}, 'chunks':[{'chunk':[0,0],'status':'ok',
-                'palette':[{'block':b,'properties':{}} for b in blocks], 'runs':[0,256,1,768,2,97280]}]}
+        families[b]["traits"]["sturdy"] = [
+            {"faces": ["down", "up", "north", "south", "west", "east"], "when": {}}
+        ]
+    registry = {"game": "1.20.1", "mods": {"minecraft": "1.20.1"}, "blocks": families}
+    snapshot = {
+        "dimension": "minecraft:overworld",
+        "tick": 800,
+        "min_y": -64,
+        "height": 384,
+        "box": {"cx": 0, "cz": 0, "count_x": 1, "count_z": 1},
+        "chunks": [
+            {
+                "chunk": [0, 0],
+                "status": "ok",
+                "palette": [{"block": b, "properties": {}} for b in blocks],
+                "runs": [0, 256, 1, 768, 2, 97280],
+            }
+        ],
+    }
     hashes = []
-    for directory,value in [('registry',registry),('snapshots',snapshot)]:
-        data = canonical(value); digest = sha(data); hashes.append(digest)
-        path = site / '.ae' / directory / (digest+'.json'); path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(data)
+    for directory, value in [("registry", registry), ("snapshots", snapshot)]:
+        data = canonical(value)
+        digest = sha(data)
+        hashes.append(digest)
+        path = site / ".ae" / directory / (digest + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
     return hashes
 
-def run(ae,site,*args,expect=0):
-    result = subprocess.run([str(ae),'--json',*args],cwd=site,capture_output=True,text=True,timeout=120)
+
+def run(ae, site, *args, expect=0):
+    result = subprocess.run(
+        [str(ae), "--json", *args],
+        cwd=site,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
     if result.returncode != expect:
-        raise AssertionError(f'{args}: wanted {expect}, got {result.returncode}\n{result.stdout}\n{result.stderr}')
+        raise AssertionError(
+            f"{args}: wanted {expect}, got {result.returncode}\n{result.stdout}\n{result.stderr}"
+        )
     return [json.loads(line) for line in result.stdout.splitlines()]
+
 
 def selectors(site, backing):
     registry, snapshot = world(site, backing)
-    return ('--registry', registry, '--snapshot', snapshot)
+    return ("--registry", registry, "--snapshot", snapshot)
+
 
 def seed_example(ae, site):
     """Accept the real worker's solution and the ground it captured as one pair."""
-    inputs = selectors(site, 'stone')
+    inputs = selectors(site, "stone")
     solved = solve_example(ae, site, inputs)
-    accept_fixture(site, solved, 'grade', 'solved', 'earthworks')
-    plan = run(ae, site, 'plan', *inputs)[-1]
-    assert plan['event'] == 'finished' and not plan['findings'], plan
-    shutil.rmtree(site/plan['path'])
-    shutil.rmtree(site/'.ae/jobs'/solved['job'])
+    accept_fixture(site, solved, "grade", "solved", "earthworks")
+    plan = run(ae, site, "plan", *inputs)[-1]
+    assert plan["event"] == "finished" and not plan["findings"], plan
+    shutil.rmtree(site / plan["path"])
+    shutil.rmtree(site / ".ae/jobs" / solved["job"])
+
 
 def solve_example(ae, site, inputs):
-    result = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                 '--solver', 'earthwork', *inputs)[-1]['result']
-    assert result['outcome'] == 'done' and result['edit'] and not result['report']['stops'], result
+    result = run(
+        ae, site, "solve", "grade", "--component", "earthworks", "--solver", "earthwork", *inputs
+    )[-1]["result"]
+    assert result["outcome"] == "done" and result["edit"] and not result["report"]["stops"], result
     return result
+
 
 def verify_pad_stop(ae, site):
     """A pad at the area boundary stops with a builder sentence and exact heights."""
-    design = site/'grade.ae'
+    design = site / "grade.ae"
     original = design.read_bytes()
-    edited = original.replace(b'min = [6, -64, 6]', b'min = [4, -64, 6]')
+    edited = original.replace(b"min = [6, -64, 6]", b"min = [4, -64, 6]")
     assert edited != original
     design.write_bytes(edited)
     try:
-        result = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                     '--solver', 'earthwork', *selectors(site, 'stone'), expect=1)[-1]['result']
-        assert result['outcome'] == 'stopped' and not result['edit'] and not result['files'], result
-        stop, = result['report']['stops']
-        assert stop['reason'] == (
+        result = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *selectors(site, "stone"),
+            expect=1,
+        )[-1]["result"]
+        assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
+        (stop,) = result["report"]["stops"]
+        assert stop["reason"] == (
             "Pad 1's level -60 would move ground at the edge of Area 1, which must stay at Y -61."
         ), stop
-        assert stop['box'] == {'min': [4, -60, 6], 'max': [4, -60, 6]}, stop
-        assert stop['subject'] == {'element': 'grade', 'member': 'pads', 'row': 0, 'field': 'level'}, stop
-        print('Pad stop:', json.dumps(stop, sort_keys=True))
+        assert stop["box"] == {"min": [4, -60, 6], "max": [4, -60, 6]}, stop
+        assert stop["subject"] == {
+            "element": "grade",
+            "member": "pads",
+            "row": 0,
+            "field": "level",
+        }, stop
+        print("Pad stop:", json.dumps(stop, sort_keys=True))
     finally:
         design.write_bytes(original)
 
+
 def verify_area_floor_stop(ae, site):
     """A write below the area's floor names its box and the heights involved."""
-    design = site/'grade.ae'
+    design = site / "grade.ae"
     original = design.read_bytes()
-    edited = original.replace(b'min = [4, -64, 4]', b'min = [4, -61, 4]')
+    edited = original.replace(b"min = [4, -64, 4]", b"min = [4, -61, 4]")
     assert edited != original
     design.write_bytes(edited)
     try:
-        event = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                    '--solver', 'earthwork', *selectors(site, 'stone'), expect=1)[-1]
-        result = event['result']
-        assert result['outcome'] == 'stopped' and not result['edit'] and not result['files'], result
-        stop, = result['report']['stops']
-        assert stop['reason'] == 'The terrain change at Y -63 is below Area 1, which starts at Y -61.', stop
-        assert stop['box'] == {'min': [5, -63, 5], 'max': [5, -63, 5]}, stop
-        assert stop['subject'] == {'element': 'grade', 'member': 'areas', 'row': 0, 'field': 'box'}, stop
-        print('Area floor stop:', json.dumps(event, sort_keys=True))
+        event = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *selectors(site, "stone"),
+            expect=1,
+        )[-1]
+        result = event["result"]
+        assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
+        (stop,) = result["report"]["stops"]
+        assert (
+            stop["reason"] == "The terrain change at Y -63 is below Area 1, which starts at Y -61."
+        ), stop
+        assert stop["box"] == {"min": [5, -63, 5], "max": [5, -63, 5]}, stop
+        assert stop["subject"] == {
+            "element": "grade",
+            "member": "areas",
+            "row": 0,
+            "field": "box",
+        }, stop
+        print("Area floor stop:", json.dumps(event, sort_keys=True))
     finally:
         design.write_bytes(original)
+
 
 def verify_retired_write_floor_stop(ae, site):
     """A floor above a write the saved solution made names its Area when nothing writes there now.
@@ -148,28 +252,57 @@ def verify_retired_write_floor_stop(ae, site):
     are retired and the next solve must restore them. Accepting that repaired solve and undoing it
     returns the fixture's own saved pair, which is the history this solve starts from.
     """
-    design = site/'grade.ae'
+    design = site / "grade.ae"
     original = design.read_bytes()
-    repaired = (original.replace(b'min = [6, -64, 6]', b'min = [4, -64, 6]')
-                .replace(b'level = -60', b'level = -61')) + b'\nsettings earthworks { bench_every = 4 }\n'
+    repaired = (
+        original.replace(b"min = [6, -64, 6]", b"min = [4, -64, 6]").replace(
+            b"level = -60", b"level = -61"
+        )
+    ) + b"\nsettings earthworks { bench_every = 4 }\n"
     assert repaired != original
-    inputs = selectors(site, 'stone')
+    inputs = selectors(site, "stone")
     try:
         design.write_bytes(repaired)
-        solved = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                     '--solver', 'earthwork', *inputs)[-1]['result']
-        assert solved['outcome'] == 'done' and not solved['report']['stops'], solved
-        design.write_bytes(repaired.replace(b'min = [4, -64, 4]', b'min = [4, -61, 4]'))
-        event = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                    '--solver', 'earthwork', *inputs, expect=1)[-1]
-        result = event['result']
-        assert result['outcome'] == 'stopped' and not result['edit'] and not result['files'], result
-        stop, = result['report']['stops']
-        assert stop['reason'] == ('The terrain change at Y -63 is below Area 1, which starts at Y -61.'
-                                  ' Details: history write outside areas or inside keep/protection.'), stop
-        assert stop['box'] == {'min': [5, -63, 5], 'max': [5, -63, 5]}, stop
-        assert stop['subject'] == {'element': 'grade', 'member': 'areas', 'row': 0, 'field': 'box'}, stop
-        print('Retired write floor stop:', json.dumps(event, sort_keys=True))
+        solved = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *inputs,
+        )[-1]["result"]
+        assert solved["outcome"] == "done" and not solved["report"]["stops"], solved
+        design.write_bytes(repaired.replace(b"min = [4, -64, 4]", b"min = [4, -61, 4]"))
+        event = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *inputs,
+            expect=1,
+        )[-1]
+        result = event["result"]
+        assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
+        (stop,) = result["report"]["stops"]
+        assert stop["reason"] == (
+            "The terrain change at Y -63 is below Area 1, which starts at Y -61."
+            " Details: history write outside areas or inside keep/protection."
+        ), stop
+        assert stop["box"] == {"min": [5, -63, 5], "max": [5, -63, 5]}, stop
+        assert stop["subject"] == {
+            "element": "grade",
+            "member": "areas",
+            "row": 0,
+            "field": "box",
+        }, stop
+        print("Retired write floor stop:", json.dumps(event, sort_keys=True))
     finally:
         design.write_bytes(original)
 
@@ -177,17 +310,17 @@ def verify_retired_write_floor_stop(ae, site):
 def verify_legacy_ground_recovery(ae, source):
     """Archive real v1-shaped history on an isolated site that never applied its solve."""
     with tempfile.TemporaryDirectory() as tmp:
-        site = Path(tmp)/'site'
+        site = Path(tmp) / "site"
         shutil.copytree(source, site)
-        ground = site/'data/stores/earthworks/grade/ground.aeground'
-        solution = site/'data/solved/grade.solved'
+        ground = site / "data/stores/earthworks/grade/ground.aeground"
+        solution = site / "data/solved/grade.solved"
         saved_ground = ground.read_bytes()
         saved_solution = solution.read_bytes()
-        assert saved_ground.startswith(b'AEGS\4')
-        body = b'AEGS\1\5grade' + saved_ground[5:-4]
-        old_ground = body + struct.pack('>I', zlib.crc32(body))
+        assert saved_ground.startswith(b"AEGS\4")
+        body = b"AEGS\1\5grade" + saved_ground[5:-4]
+        old_ground = body + struct.pack(">I", zlib.crc32(body))
 
-        legacy = site/'.ae/stores/earthworks/grade.aeground'
+        legacy = site / ".ae/stores/earthworks/grade.aeground"
         legacy.parent.mkdir(parents=True)
         legacy.write_bytes(old_ground)
         ground.unlink()
@@ -195,84 +328,116 @@ def verify_legacy_ground_recovery(ae, source):
         ground.parent.parent.rmdir()
         solution.unlink()
 
-        inputs = selectors(site, 'stone')
-        refused = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                      '--solver', 'earthwork', *inputs, expect=1)[-1]
-        assert refused['event'] == 'refused' and refused['result'] is None, refused
-        assert any(finding['code'] == 'AE8027' for finding in refused['findings']), refused
-        archive = site/'.ae/earthworks-saved-ground-archive'
-        command = ('test ! -e .ae/earthworks-saved-ground-archive && '
-                   'test ! -L .ae/earthworks-saved-ground-archive && '
-                   'mv .ae/stores/earthworks .ae/earthworks-saved-ground-archive')
+        inputs = selectors(site, "stone")
+        refused = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *inputs,
+            expect=1,
+        )[-1]
+        assert refused["event"] == "refused" and refused["result"] is None, refused
+        assert any(finding["code"] == "AE8027" for finding in refused["findings"]), refused
+        archive = site / ".ae/earthworks-saved-ground-archive"
+        command = (
+            "test ! -e .ae/earthworks-saved-ground-archive && "
+            "test ! -L .ae/earthworks-saved-ground-archive && "
+            "mv .ae/stores/earthworks .ae/earthworks-saved-ground-archive"
+        )
         archive.mkdir()
-        assert subprocess.run(['sh', '-c', command], cwd=site).returncode != 0
+        assert subprocess.run(["sh", "-c", command], cwd=site, check=False).returncode != 0
         assert legacy.read_bytes() == old_ground
         archive.rmdir()
-        subprocess.run(['sh', '-c', command], cwd=site, check=True)
-        assert (archive/legacy.name).read_bytes() == old_ground and not legacy.exists()
+        subprocess.run(["sh", "-c", command], cwd=site, check=True)
+        assert (archive / legacy.name).read_bytes() == old_ground and not legacy.exists()
 
         result = solve_example(ae, site, inputs)
-        accept_fixture(site, result, 'grade', 'solved', 'earthworks')
+        accept_fixture(site, result, "grade", "solved", "earthworks")
         assert ground.read_bytes() == saved_ground and solution.read_bytes() == saved_solution
-        print('Legacy saved ground: v1 archive retained; first solve regenerated the same current pair')
+        print(
+            "Legacy saved ground: v1 archive retained; first solve regenerated the same current pair"
+        )
 
 
 def survey(store):
     """The saved ground's survey, read independently of the writer: column to intact top."""
-    assert store.startswith(b'AEGS\4'), store[:5]
-    assert zlib.crc32(store[:-4]) == struct.unpack('>I', store[-4:])[0]
-    count, = struct.unpack('>i', store[45:49])
-    rows = [struct.unpack_from('>iiiiB', store, 49 + 17 * i) for i in range(count)]
+    assert store.startswith(b"AEGS\4"), store[:5]
+    assert zlib.crc32(store[:-4]) == struct.unpack(">I", store[-4:])[0]
+    (count,) = struct.unpack(">i", store[45:49])
+    rows = [struct.unpack_from(">iiiiB", store, 49 + 17 * i) for i in range(count)]
     assert rows == sorted(rows), rows
     assert all(flags in range(4) for _, _, _, _, flags in rows), rows
     return {(x, z): y for x, z, y, _, _ in rows}
 
+
 def verify_survey(ae, source):
     """The saved ground records every column of every area, also those no write touches."""
-    seeded = survey((source/'data/stores/earthworks/grade/ground.aeground').read_bytes())
+    seeded = survey((source / "data/stores/earthworks/grade/ground.aeground").read_bytes())
     assert seeded == {(x, z): -61 for x in range(4, 11) for z in range(4, 11)}, seeded
     with tempfile.TemporaryDirectory() as tmp:
-        site = Path(tmp)/'site'
+        site = Path(tmp) / "site"
         shutil.copytree(source, site)
-        design = site/'grade.ae'
-        edited = (design.read_text()
-                  .replace('[10, -56, 10] } }\n  ]\n', '[10, -56, 10] } },\n    { box = { min = [11, -64, 11] max = [12, -52, 12] } }\n  ]\n')
-                  .replace('level = -60 }\n  ]', 'level = -60 },\n    { box = { min = [11, -64, 11] max = [11, -56, 12] } level = -61 }\n  ]'))
-        assert edited.count('[11, -64, 11]') == 2, edited
+        design = site / "grade.ae"
+        edited = (
+            design.read_text()
+            .replace(
+                "[10, -56, 10] } }\n  ]\n",
+                "[10, -56, 10] } },\n    { box = { min = [11, -64, 11] max = [12, -52, 12] } }\n  ]\n",
+            )
+            .replace(
+                "level = -60 }\n  ]",
+                "level = -60 },\n    { box = { min = [11, -64, 11] max = [11, -56, 12] } level = -61 }\n  ]",
+            )
+        )
+        assert edited.count("[11, -64, 11]") == 2, edited
         design.write_text(edited)
-        result = solve_example(ae, site, selectors(site, 'stone'))
-        accept_fixture(site, result, 'grade', 'solved', 'earthworks')
-        surveyed = survey((site/'data/stores/earthworks/grade/ground.aeground').read_bytes())
+        result = solve_example(ae, site, selectors(site, "stone"))
+        accept_fixture(site, result, "grade", "solved", "earthworks")
+        surveyed = survey((site / "data/stores/earthworks/grade/ground.aeground").read_bytes())
         area_two = {column: y for column, y in surveyed.items() if column[0] >= 11}
         assert area_two == {(11, 11): -61, (11, 12): -61, (12, 11): -61, (12, 12): -61}, surveyed
         assert len(surveyed) == 49 + 4, surveyed
-        print('Saved ground survey: Area 2 recorded although its pad keeps the ground')
+        print("Saved ground survey: Area 2 recorded although its pad keeps the ground")
+
 
 def assert_stale_plan(ae, site, inputs):
-    plans = site/'.ae/plans'
-    before = set(plans.glob('p-*'))
-    event = run(ae, site, 'plan', *inputs, expect=1)[-1]
-    assert event['event'] == 'refused' and event['reason'] == 'needs_solve', event
-    assert any(f['code'] == 'AE3005' and f['cause'] == 'stale' and f['name'] == 'grade'
-               and f['standing'] == 'pending' for f in event['findings']), event
-    assert 'path' not in event and set(plans.glob('p-*')) == before, event
+    plans = site / ".ae/plans"
+    before = set(plans.glob("p-*"))
+    event = run(ae, site, "plan", *inputs, expect=1)[-1]
+    assert event["event"] == "refused" and event["reason"] == "needs_solve", event
+    assert any(
+        f["code"] == "AE3005"
+        and f["cause"] == "stale"
+        and f["name"] == "grade"
+        and f["standing"] == "pending"
+        for f in event["findings"]
+    ), event
+    assert "path" not in event and set(plans.glob("p-*")) == before, event
+
 
 def verify_example(ae, site):
-    assert (site/'data/stores/earthworks/grade/ground.aeground').is_file()
-    design = site/'grade.ae'
+    assert (site / "data/stores/earthworks/grade/ground.aeground").is_file()
+    design = site / "grade.ae"
     original = design.read_text()
-    edited = original.replace('max = [10, -56, 10]', 'max = [10, -56, 12]')
+    edited = original.replace("max = [10, -56, 10]", "max = [10, -56, 12]")
     assert edited != original
     design.write_text(edited)
-    inputs = selectors(site, 'stone')
+    inputs = selectors(site, "stone")
     assert_stale_plan(ae, site, inputs)
     solve_example(ae, site, inputs)
 
+
 def restore_golden_design(site):
     """The old hand-written payload is for lowerer tests, never a saved interactive solve."""
-    shutil.copyfile(FIXTURE/'grade.ae', site/'grade.ae')
-    shutil.copyfile(FIXTURE/'data/solved/grade.solved', site/'data/solved/grade.solved')
-    shutil.rmtree(site/'data/stores')
+    shutil.copyfile(FIXTURE / "grade.ae", site / "grade.ae")
+    shutil.copyfile(FIXTURE / "data/solved/grade.solved", site / "data/solved/grade.solved")
+    shutil.rmtree(site / "data/stores")
+
 
 def install(runtime, jar, target):
     """Validate the local component and its solve before publishing the offline site."""
@@ -303,53 +468,102 @@ def install(runtime, jar, target):
 
 
 def hashes(directory):
-    return {str(p.relative_to(directory)):sha(p.read_bytes()) for p in sorted(directory.rglob('*')) if p.is_file()}
+    return {
+        str(p.relative_to(directory)): sha(p.read_bytes())
+        for p in sorted(directory.rglob("*"))
+        if p.is_file()
+    }
+
 
 CROSSING_COLUMNS = [(4, 5), (5, 5), (4, 6), (5, 6)]
 OPENING_FROM, OPENING_TO = -62, -60
 CROSSING_INTACT_TOP = -61
 
+
 def crossing_world(site):
     """A flat one-chunk world of stone, dirt, sand and water blocks with plains biomes for a channel."""
-    blocks = ['minecraft:' + b for b in ('stone','dirt','air','sand','water')]
-    families = {b: {'mod':'minecraft','states':{'default':{},'properties':{}},'traits':{'block_entity':False}} for b in blocks}
+    blocks = ["minecraft:" + b for b in ("stone", "dirt", "air", "sand", "water")]
+    families = {
+        b: {
+            "mod": "minecraft",
+            "states": {"default": {}, "properties": {}},
+            "traits": {"block_entity": False},
+        }
+        for b in blocks
+    }
     for b in blocks[:2] + blocks[3:4]:
-        families[b]['traits']['sturdy'] = [{'faces':['down','up','north','south','west','east'],'when':{}}]
-    families['minecraft:water'] = {'mod':'minecraft','states':{'default':{'level':'0'},'properties':{'level':[str(n) for n in range(16)]}},
-                                   'traits':{'block_entity':False,'replaceable':True}}
-    plains = {'water_color':4159204,'grass_modifier':'none','colormap':{'x':128,'y':128}}
-    registry = {'game':'1.20.1','mods':{'minecraft':'1.20.1'},'blocks':families,'biomes':{'minecraft:plains':plains}}
-    snapshot = {'dimension':'minecraft:overworld','tick':800,'min_y':-64,'height':384,
-                'box':{'cx':0,'cz':0,'count_x':1,'count_z':1}, 'chunks':[{'chunk':[0,0],'status':'ok',
-                'palette':[{'block':b,'properties':{}} for b in blocks[:3]], 'runs':[0,256,1,768,2,97280],
-                'biomes':{'palette':['minecraft:plains'],'runs':[0,1536]}}]}
+        families[b]["traits"]["sturdy"] = [
+            {"faces": ["down", "up", "north", "south", "west", "east"], "when": {}}
+        ]
+    families["minecraft:water"] = {
+        "mod": "minecraft",
+        "states": {"default": {"level": "0"}, "properties": {"level": [str(n) for n in range(16)]}},
+        "traits": {"block_entity": False, "replaceable": True},
+    }
+    plains = {"water_color": 4159204, "grass_modifier": "none", "colormap": {"x": 128, "y": 128}}
+    registry = {
+        "game": "1.20.1",
+        "mods": {"minecraft": "1.20.1"},
+        "blocks": families,
+        "biomes": {"minecraft:plains": plains},
+    }
+    snapshot = {
+        "dimension": "minecraft:overworld",
+        "tick": 800,
+        "min_y": -64,
+        "height": 384,
+        "box": {"cx": 0, "cz": 0, "count_x": 1, "count_z": 1},
+        "chunks": [
+            {
+                "chunk": [0, 0],
+                "status": "ok",
+                "palette": [{"block": b, "properties": {}} for b in blocks[:3]],
+                "runs": [0, 256, 1, 768, 2, 97280],
+                "biomes": {"palette": ["minecraft:plains"], "runs": [0, 1536]},
+            }
+        ],
+    }
     hashes = []
-    for directory,value in [('registry',registry),('snapshots',snapshot)]:
-        data = canonical(value); digest = sha(data); hashes.append(digest)
-        path = site / '.ae' / directory / (digest+'.json'); path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(data)
-    return ('--registry', hashes[0], '--snapshot', hashes[1])
+    for directory, value in [("registry", registry), ("snapshots", snapshot)]:
+        data = canonical(value)
+        digest = sha(data)
+        hashes.append(digest)
+        path = site / ".ae" / directory / (digest + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return ("--registry", hashes[0], "--snapshot", hashes[1])
+
 
 def solved_payload(site, element, member):
     """The payload of an accepted solution, after the job data prefix."""
-    encoded = (site/'data/solved'/(element+'.'+member)).read_bytes()
-    assert encoded.startswith(b'AEJOBDAT\1'), encoded[:9]
-    return encoded[13 + struct.unpack_from('>I', encoded, 9)[0]:]
+    encoded = (site / "data/solved" / (element + "." + member)).read_bytes()
+    assert encoded.startswith(b"AEJOBDAT\1"), encoded[:9]
+    return encoded[13 + struct.unpack_from(">I", encoded, 9)[0] :]
+
 
 def crossing_preview_fill(runtime, site, scratch):
     """Read the accepted writer output with the same Studio part that ships in the component."""
-    lock = json.loads((site/'ae.lock').read_text())
-    digest = lock['components']['earthworks'].removeprefix('sha256:')
-    studio_jar = scratch/'studio.jar'
-    with ZipFile(site/'.ae/components'/(digest+'.jar')) as component:
-        studio_jar.write_bytes(component.read('META-INF/assembly/studio.jar'))
-    jdk = runtime/'jdk/bin'
-    subprocess.run([jdk/'javac', '-cp', studio_jar, '-d', scratch, ROOT/'tests/OpeningPreview.java'],
-                   check=True, timeout=120)
+    lock = json.loads((site / "ae.lock").read_text())
+    digest = lock["components"]["earthworks"].removeprefix("sha256:")
+    studio_jar = scratch / "studio.jar"
+    with ZipFile(site / ".ae/components" / (digest + ".jar")) as component:
+        studio_jar.write_bytes(component.read("META-INF/assembly/studio.jar"))
+    jdk = runtime / "jdk/bin"
+    subprocess.run(
+        [jdk / "javac", "-cp", studio_jar, "-d", scratch, ROOT / "tests/OpeningPreview.java"],
+        check=True,
+        timeout=120,
+    )
     classpath = os.pathsep.join((str(scratch), str(studio_jar)))
-    solved = site/'data/solved/grade.solved'
-    return int(subprocess.check_output([jdk/'java', '-cp', classpath,
-                                       'earthworks.studio.OpeningPreview', solved],
-                                       text=True, timeout=120))
+    solved = site / "data/solved/grade.solved"
+    return int(
+        subprocess.check_output(
+            [jdk / "java", "-cp", classpath, "earthworks.studio.OpeningPreview", solved],
+            text=True,
+            timeout=120,
+        )
+    )
+
 
 def verify_opening_crossing(runtime, target, road_jar):
     """A channel crosses a road through a hand-written opening, solved, accepted and planned for real.
@@ -360,103 +574,152 @@ def verify_opening_crossing(runtime, target, road_jar):
     The fill count must agree in the solve report, Studio preview and actual plan writes.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        site = Path(tmp)/'site'
-        ae = runtime/'ae'
+        site = Path(tmp) / "site"
+        ae = runtime / "ae"
         shutil.copytree(target, site)
-        for stale in ('grade.ae', 'data'):
-            path = site/stale
+        for stale in ("grade.ae", "data"):
+            path = site / stale
             shutil.rmtree(path) if path.is_dir() else path.unlink()
-        (site/'site.ae').write_text(
+        (site / "site.ae").write_text(
             'site earthworks_gate {\n  language = 1\n  uses = ["earthworks", "roadfixture"]\n'
-            '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n')
-        run(ae, site, 'component', 'add', '--file', str(road_jar))
+            '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n'
+        )
+        run(ae, site, "component", "add", "--file", str(road_jar))
         inputs = crossing_world(site)
 
         stations = [[x, -58, z] for x in range(2, 8) for z in (5, 6)]
         openings = [[x, OPENING_FROM, z] for x, z in CROSSING_COLUMNS]
-        (site/'road.ae').write_text(
-            f'fixture_road road {{ stations = {stations} openings = {openings} opening_to = {OPENING_TO} }}\n')
-        road = run(ae, site, 'solve', 'road', '--component', 'roadfixture', '--solver', 'stations', *inputs)[-1]['result']
-        assert road['outcome'] == 'done', road
-        accept_fixture(site, road, 'road', 'formation', 'roadfixture')
-        formation = solved_payload(site, 'road', 'formation')
-        assert formation[:5] == b'AEFM\2', formation[:5]
+        (site / "road.ae").write_text(
+            f"fixture_road road {{ stations = {stations} openings = {openings} opening_to = {OPENING_TO} }}\n"
+        )
+        road = run(
+            ae, site, "solve", "road", "--component", "roadfixture", "--solver", "stations", *inputs
+        )[-1]["result"]
+        assert road["outcome"] == "done", road
+        accept_fixture(site, road, "road", "formation", "roadfixture")
+        formation = solved_payload(site, "road", "formation")
+        assert formation[:5] == b"AEFM\2", formation[:5]
 
-        (site/'grade.ae').write_text(
-            'earthwork grade {\n'
-            '  areas = [{ box = { min = [1, -64, 1] max = [9, -52, 10] } }]\n'
-            '  cut_slope = 3\n  fill_slope = 3\n  replant = none\n  fits = [road, canal]\n}\n'
+        (site / "grade.ae").write_text(
+            "earthwork grade {\n"
+            "  areas = [{ box = { min = [1, -64, 1] max = [9, -52, 10] } }]\n"
+            "  cut_slope = 3\n  fill_slope = 3\n  replant = none\n  fits = [road, canal]\n}\n"
             # The channel walks south, so its second column is on the right of the walk, to the
             # west: it covers x 4 to 5 and z 4 to 7, as the crossing columns expect.
-            'water_body canal { shape = channel points = [[5, 0, 4], [5, 0, 7]] width = 2'
-            ' level = -61 depth = 2 shore = "minecraft:sand" }\n')
-        grade = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                    '--solver', 'earthwork', *inputs)[-1]['result']
-        assert grade['outcome'] == 'done' and not grade['report']['stops'], grade
-        accept_fixture(site, grade, 'grade', 'solved', 'earthworks')
-        payload = solved_payload(site, 'grade', 'solved')
-        assert payload.startswith(b'AEWS\4'), payload[:5]
+            "water_body canal { shape = channel points = [[5, 0, 4], [5, 0, 7]] width = 2"
+            ' level = -61 depth = 2 shore = "minecraft:sand" }\n'
+        )
+        grade = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *inputs,
+        )[-1]["result"]
+        assert grade["outcome"] == "done" and not grade["report"]["stops"], grade
+        accept_fixture(site, grade, "grade", "solved", "earthworks")
+        payload = solved_payload(site, "grade", "solved")
+        assert payload.startswith(b"AEWS\4"), payload[:5]
 
-        event = run(ae, site, 'plan', *inputs)[-1]
+        event = run(ae, site, "plan", *inputs)[-1]
         # The fixture road lowers no forms, so its only finding is that it wrote nothing.
-        assert event['event'] == 'finished', event
-        assert [(f['code'], f['name']) for f in event['findings']] == [('AE5007', 'road')], event
-        manifest = json.loads((site/event['path']/'manifest.json').read_text())
-        assert not manifest['blocking'], manifest
-        cells = [cell for p in sorted((site/event['path']/'cells').glob('*.json'))
-                 for cell in json.loads(p.read_bytes())]
+        assert event["event"] == "finished", event
+        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+        manifest = json.loads((site / event["path"] / "manifest.json").read_text())
+        assert not manifest["blocking"], manifest
+        cells = [
+            cell
+            for p in sorted((site / event["path"] / "cells").glob("*.json"))
+            for cell in json.loads(p.read_bytes())
+        ]
         # Under the road each crossing column keeps the opening: the bed is lined, the natural dirt in
         # the band becomes water, the cell above the water is left alone and the roof is filled.
         for x, z in CROSSING_COLUMNS:
-            column = {cell['at'][1]: cell['to']['block'] for cell in cells
-                      if cell['kind'] == 'write' and cell['at'][0] == x and cell['at'][2] == z}
-            assert column == {-63: 'minecraft:sand', -62: 'minecraft:water', -61: 'minecraft:water',
-                              -59: 'minecraft:dirt', -58: 'minecraft:dirt'}, (x, z, column)
+            column = {
+                cell["at"][1]: cell["to"]["block"]
+                for cell in cells
+                if cell["kind"] == "write" and cell["at"][0] == x and cell["at"][2] == z
+            }
+            assert column == {
+                -63: "minecraft:sand",
+                -62: "minecraft:water",
+                -61: "minecraft:water",
+                -59: "minecraft:dirt",
+                -58: "minecraft:dirt",
+            }, (x, z, column)
 
         # The snapshot is flat. Water and exact clears are at or below the intact ground,
         # so writes above that height count only added terrain.
-        planned_fill = sum(cell['kind'] == 'write' and cell['at'][1] > CROSSING_INTACT_TOP
-                           for cell in cells)
-        summary = re.search(r'\bfill (\d+),', grade['report']['summary'])
-        assert summary, grade['report']
+        planned_fill = sum(
+            cell["kind"] == "write" and cell["at"][1] > CROSSING_INTACT_TOP for cell in cells
+        )
+        summary = re.search(r"\bfill (\d+),", grade["report"]["summary"])
+        assert summary, grade["report"]
         authoring_fill = int(summary[1])
         studio_fill = crossing_preview_fill(runtime, site, Path(tmp))
         assert authoring_fill == studio_fill == planned_fill, (
-            f'opening fill: authoring {authoring_fill}, Studio {studio_fill}, plan {planned_fill}')
-        print('opening crossing: version 4 solved file planned,', len(cells), 'cell records,',
-              planned_fill, 'fill cells in authoring, Studio and the plan')
+            f"opening fill: authoring {authoring_fill}, Studio {studio_fill}, plan {planned_fill}"
+        )
+        print(
+            "opening crossing: version 4 solved file planned,",
+            len(cells),
+            "cell records,",
+            planned_fill,
+            "fill cells in authoring, Studio and the plan",
+        )
+
 
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
-CURVED_RADII = '[4, 2]'  # the inner radii of CURVED_CHANNEL, as the design writes them
+CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
 WATER_YS = (-62, -61)
+
 
 def engine_band(runtime, low, high, corners):
     """The columns of the Engine's walked path band, from the pinned runtime's own extension API."""
-    out = subprocess.run([str(runtime/'jdk/bin/java'), '-cp', str(runtime/'lib/extension-api.jar'),
-                          str(ROOT/'tests/PathBand.java'), str(low), str(high),
-                          *(f'{x},{z},{radius}' for x, z, radius in corners)],
-                         capture_output=True, text=True, check=True, timeout=120).stdout
+    out = subprocess.run(
+        [
+            str(runtime / "jdk/bin/java"),
+            "-cp",
+            str(runtime / "lib/extension-api.jar"),
+            str(ROOT / "tests/PathBand.java"),
+            str(low),
+            str(high),
+            *(f"{x},{z},{radius}" for x, z, radius in corners),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    ).stdout
     return {tuple(map(int, line.split())) for line in out.splitlines()}
+
 
 def curved_channel_site(target, tmp, radius):
     """A one-chunk crossing world with a three-wide channel round two turns of these radii."""
-    site = Path(tmp)/'site'
+    site = Path(tmp) / "site"
     shutil.copytree(target, site)
-    for stale in ('grade.ae', 'data'):
-        path = site/stale
+    for stale in ("grade.ae", "data"):
+        path = site / stale
         shutil.rmtree(path) if path.is_dir() else path.unlink()
-    (site/'site.ae').write_text(
+    (site / "site.ae").write_text(
         'site earthworks_gate {\n  language = 1\n  uses = ["earthworks"]\n'
-        '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n')
-    points = ', '.join(f'[{x}, 0, {z}]' for x, z, _ in CURVED_CHANNEL)
-    (site/'grade.ae').write_text(
-        'earthwork grade {\n'
-        '  areas = [{ box = { min = [0, -64, 0] max = [12, -52, 12] } }]\n'
-        '  cut_slope = 3\n  fill_slope = 3\n  replant = none\n  fits = [canal]\n}\n'
-        f'water_body canal {{ shape = channel points = [{points}] radius = {radius} width = 3'
-        ' level = -61 depth = 2 shore = "minecraft:sand" }\n')
+        '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n'
+    )
+    points = ", ".join(f"[{x}, 0, {z}]" for x, z, _ in CURVED_CHANNEL)
+    (site / "grade.ae").write_text(
+        "earthwork grade {\n"
+        "  areas = [{ box = { min = [0, -64, 0] max = [12, -52, 12] } }]\n"
+        "  cut_slope = 3\n  fill_slope = 3\n  replant = none\n  fits = [canal]\n}\n"
+        f"water_body canal {{ shape = channel points = [{points}] radius = {radius} width = 3"
+        ' level = -61 depth = 2 shore = "minecraft:sand" }\n'
+    )
     return site, crossing_world(site)
+
 
 def verify_curved_channel(runtime, target):
     """A channel's radius binds, solves and plans for real, and its water is the Engine's band.
@@ -466,61 +729,108 @@ def verify_curved_channel(runtime, target):
     the pinned extension API lays for the same corners and radii. A negative entry compiles without
     a finding, so the solve's stop at that entry is what the designer sees.
     """
-    ae = runtime/'ae'
+    ae = runtime / "ae"
     band = engine_band(runtime, -1, 1, CURVED_CHANNEL)
     sharp = engine_band(runtime, -1, 1, [(x, z, 0) for x, z, _ in CURVED_CHANNEL])
     # The ends are sharp, so reading the radii backwards swaps the two inner ones.
     radii = [radius for _, _, radius in CURVED_CHANNEL]
-    swapped = engine_band(runtime, -1, 1, [(x, z, radius) for (x, z, _), radius
-                                           in zip(CURVED_CHANNEL, reversed(radii))])
-    assert band != sharp, 'the radii round nothing'
-    assert band != swapped, 'the order of the radii moves nothing'
-    banks = {(x + dx, z + dz) for x, z in band for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))} - band
+    swapped = engine_band(
+        runtime,
+        -1,
+        1,
+        [(x, z, radius) for (x, z, _), radius in zip(CURVED_CHANNEL, reversed(radii))],
+    )
+    assert band != sharp, "the radii round nothing"
+    assert band != swapped, "the order of the radii moves nothing"
+    banks = {
+        (x + dx, z + dz) for x, z in band for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+    } - band
     with tempfile.TemporaryDirectory() as tmp:
         site, inputs = curved_channel_site(target, tmp, CURVED_RADII)
-        grade = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                    '--solver', 'earthwork', *inputs)[-1]['result']
-        assert grade['outcome'] == 'done' and not grade['report']['stops'], grade
-        accept_fixture(site, grade, 'grade', 'solved', 'earthworks')
-        event = run(ae, site, 'plan', *inputs)[-1]
-        assert event['event'] == 'finished' and event['findings'] == [], event
-        cells = [cell for p in sorted((site/event['path']/'cells').glob('*.json'))
-                 for cell in json.loads(p.read_bytes())]
-        writes = {tuple(cell['at']): cell['to']['block'] for cell in cells if cell['kind'] == 'write'}
+        grade = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *inputs,
+        )[-1]["result"]
+        assert grade["outcome"] == "done" and not grade["report"]["stops"], grade
+        accept_fixture(site, grade, "grade", "solved", "earthworks")
+        event = run(ae, site, "plan", *inputs)[-1]
+        assert event["event"] == "finished" and event["findings"] == [], event
+        cells = [
+            cell
+            for p in sorted((site / event["path"] / "cells").glob("*.json"))
+            for cell in json.loads(p.read_bytes())
+        ]
+        writes = {
+            tuple(cell["at"]): cell["to"]["block"] for cell in cells if cell["kind"] == "write"
+        }
         # Water fills exactly the band's columns from the bed to the level, at no other height.
-        water = {at for at, block in writes.items() if block == 'minecraft:water'}
+        water = {at for at, block in writes.items() if block == "minecraft:water"}
         expected = {(x, y, z) for x, z in band for y in WATER_YS}
         assert water == expected, sorted(water ^ expected)
-        bed = {(x, z) for (x, y, z), block in writes.items() if y == -63 and block == 'minecraft:sand'}
+        bed = {
+            (x, z) for (x, y, z), block in writes.items() if y == -63 and block == "minecraft:sand"
+        }
         assert band <= bed, sorted(band - bed)
         # Each bank holds the water: the crossing world's dirt beside it, lined with the shore.
         for x, z in sorted(banks):
             for y in WATER_YS:
-                assert writes.get((x, y, z)) == 'minecraft:sand', ((x, y, z), writes.get((x, y, z)))
-        print('curved channel: planned water on the Engine band of', len(band), 'columns, lined banks on', len(banks))
+                assert writes.get((x, y, z)) == "minecraft:sand", ((x, y, z), writes.get((x, y, z)))
+        print(
+            "curved channel: planned water on the Engine band of",
+            len(band),
+            "columns, lined banks on",
+            len(banks),
+        )
     for radius, subject, reason in (
-            ('[-4, 2]', {'element': 'canal', 'member': 'radius', 'row': 0}, 'Corner radius 1 for canal is -4 blocks.'),
-            ('[4]', {'element': 'canal', 'member': 'radius'}, 'Corner radii for canal hold 1 entry,')):
+        (
+            "[-4, 2]",
+            {"element": "canal", "member": "radius", "row": 0},
+            "Corner radius 1 for canal is -4 blocks.",
+        ),
+        ("[4]", {"element": "canal", "member": "radius"}, "Corner radii for canal hold 1 entry,"),
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             site, inputs = curved_channel_site(target, tmp, radius)
             # The unsolved earthwork writes nothing; the radius itself gets no finding.
-            event = run(ae, site, 'plan', *inputs)[-1]
-            assert [(f['code'], f['name']) for f in event['findings']] == [('AE5007', 'grade')], event
-            refused = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                          '--solver', 'earthwork', *inputs, expect=1)[-1]
-            assert [(f['code'], f['cause']) for f in refused['findings']] == [('AE8026', 'stopped')], refused
-            result = refused['result']
-            stop, = result['report']['stops']
-            assert result['outcome'] == 'stopped' and stop['subject'] == subject, result
-            assert stop['reason'].startswith(reason), stop
-            print('radius', radius, 'plans without a finding and stops the solve:', stop['reason'])
+            event = run(ae, site, "plan", *inputs)[-1]
+            assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "grade")], (
+                event
+            )
+            refused = run(
+                ae,
+                site,
+                "solve",
+                "grade",
+                "--component",
+                "earthworks",
+                "--solver",
+                "earthwork",
+                *inputs,
+                expect=1,
+            )[-1]
+            assert [(f["code"], f["cause"]) for f in refused["findings"]] == [
+                ("AE8026", "stopped")
+            ], refused
+            result = refused["result"]
+            (stop,) = result["report"]["stops"]
+            assert result["outcome"] == "stopped" and stop["subject"] == subject, result
+            assert stop["reason"].startswith(reason), stop
+            print("radius", radius, "plans without a finding and stops the solve:", stop["reason"])
+
 
 def verify(runtime, target, road_jar=None):
     with private_site(target) as site:
         verify_curved_channel(runtime, site)
         if road_jar is not None:
             verify_opening_crossing(runtime, site, road_jar)
-        ae = runtime/'ae'
+        ae = runtime / "ae"
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
@@ -529,212 +839,236 @@ def verify(runtime, target, road_jar=None):
         verify_legacy_ground_recovery(ae, site)
         verify_example(ae, site)
         restore_golden_design(site)
-        plan = ('plan', *selectors(site, 'bedrock'))
-        docs = site/'grade.ae'; design = docs.read_text(); solved = site/'data/solved/grade.solved'; data = solved.read_bytes()
+        plan = ("plan", *selectors(site, "bedrock"))
+        docs = site / "grade.ae"
+        design = docs.read_text()
+        solved = site / "data/solved/grade.solved"
+        data = solved.read_bytes()
+
         def good():
-            event = run(ae,site,*plan)[-1]; print(event)
-            assert event['event']=='finished' and [(f['code'],f['name']) for f in event['findings']] == []
-            return site/event['path']
-        first = good(); original = hashes(first); shutil.rmtree(first)
-        assert original == hashes(good()); print('repeat plan:',sha(canonical(original)),original)
+            event = run(ae, site, *plan)[-1]
+            print(event)
+            assert (
+                event["event"] == "finished"
+                and [(f["code"], f["name"]) for f in event["findings"]] == []
+            )
+            return site / event["path"]
+
+        first = good()
+        original = hashes(first)
+        shutil.rmtree(first)
+        assert original == hashes(good())
+        print("repeat plan:", sha(canonical(original)), original)
+
         def rejected(code, text):
-            event = run(ae,site,*plan)[-1]; findings = event['findings']; print(findings)
-            assert json.loads((site/event['path']/'manifest.json').read_text())['blocking']
-            assert not any((site/event['path']/'cells').glob('*.json')), 'refused element emitted cells'
-            assert any(f['code']==code and text in json.dumps(f) for f in findings), findings
-        for old,new in [('earthwork grade {','earthwork grade {\n  bench_width = 4'),('height = 1','height = 2'),('level = -61','level = -60')]:
-            docs.write_text(design.replace(old,new)); assert_stale_plan(ae, site, plan[1:])
-        # Both forms bind. Any authored record changes the own digest and requires a new solution.
-        terrace = 'terraces = [{ box = { min = [4,-64,4] max = [10,-56,10] } step = 2 min_width = 4'
-        for fields in ('', ' shape = axis axis = z edge_smooth = 0 edge_slope = 2/6'):
-            docs.write_text(design.replace('earthwork grade {', 'earthwork grade {\n  ' + terrace + fields + ' }]'))
+            event = run(ae, site, *plan)[-1]
+            findings = event["findings"]
+            print(findings)
+            assert json.loads((site / event["path"] / "manifest.json").read_text())["blocking"]
+            assert not any((site / event["path"] / "cells").glob("*.json")), (
+                "refused element emitted cells"
+            )
+            assert any(f["code"] == code and text in json.dumps(f) for f in findings), findings
+
+        for old, new in [
+            ("earthwork grade {", "earthwork grade {\n  bench_width = 4"),
+            ("height = 1", "height = 2"),
+            ("level = -61", "level = -60"),
+        ]:
+            docs.write_text(design.replace(old, new))
             assert_stale_plan(ae, site, plan[1:])
-        docs.write_text(design+'\nsettings earthworks { bench_width = 4 }\n'); assert_stale_plan(ae, site, plan[1:])
-        docs.write_text(design); solved.write_bytes(data[:-1]+bytes([data[-1]^1])); rejected('AE3003','checksum')
+        # Both forms bind. Any authored record changes the own digest and requires a new solution.
+        terrace = "terraces = [{ box = { min = [4,-64,4] max = [10,-56,10] } step = 2 min_width = 4"
+        for fields in ("", " shape = axis axis = z edge_smooth = 0 edge_slope = 2/6"):
+            docs.write_text(
+                design.replace(
+                    "earthwork grade {", "earthwork grade {\n  " + terrace + fields + " }]"
+                )
+            )
+            assert_stale_plan(ae, site, plan[1:])
+        docs.write_text(design + "\nsettings earthworks { bench_width = 4 }\n")
+        assert_stale_plan(ae, site, plan[1:])
+        docs.write_text(design)
+        solved.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        rejected("AE3003", "checksum")
         solved.unlink()
         verify_terrace(ae, site, plan[1:])
+
 
 def verify_terrace(ae, site, selectors):
     """Solve equivalent terraces through the real worker; omission only changes the digest."""
     design = (
-        'earthwork grade {\n'
-        '  areas = [{ box = { min = [4,-63,4] max = [10,-56,10] } }]\n'
-        '  terraces = [{ box = { min = [5,-63,5] max = [9,-56,9] }'
-        ' step = 1 min_width = 2%s }]\n'
-        '}\n'
+        "earthwork grade {\n"
+        "  areas = [{ box = { min = [4,-63,4] max = [10,-56,10] } }]\n"
+        "  terraces = [{ box = { min = [5,-63,5] max = [9,-56,9] }"
+        " step = 1 min_width = 2%s }]\n"
+        "}\n"
     )
 
     def solve(fields):
-        docs = site/'grade.ae'
+        docs = site / "grade.ae"
         source = design % fields
         docs.write_text(source)
-        result = run(ae, site, 'solve', 'grade', '--component', 'earthworks',
-                     '--solver', 'earthwork', *selectors)[-1]['result']
-        assert result['outcome'] == 'done', result
-        solution, = (site/file for file in result['files'] if Path(file).name == 'solution')
+        result = run(
+            ae,
+            site,
+            "solve",
+            "grade",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *selectors,
+        )[-1]["result"]
+        assert result["outcome"] == "done", result
+        (solution,) = (site / file for file in result["files"] if Path(file).name == "solution")
         encoded = solution.read_bytes()
-        assert encoded.startswith(b'AEJOBDAT\1'), result
-        payload = encoded[13 + struct.unpack_from('>I', encoded, 9)[0]:]
-        assert payload.startswith(b'AEWS\3'), result
+        assert encoded.startswith(b"AEJOBDAT\1"), result
+        payload = encoded[13 + struct.unpack_from(">I", encoded, 9)[0] :]
+        assert payload.startswith(b"AEWS\3"), result
 
-        accept_fixture(site, result, 'grade', 'solved', 'earthworks')
+        accept_fixture(site, result, "grade", "solved", "earthworks")
         assert docs.read_text() == source
-        assert (site/'data/solved/grade.solved').read_bytes() == encoded
-        assert (site/'data/stores/earthworks/grade/ground.aeground').is_file()
-        event = run(ae, site, 'plan', *selectors)[-1]
-        manifest = (site/event['path']/'manifest.json').read_bytes()
-        assert not json.loads(manifest)['blocking'], event
+        assert (site / "data/solved/grade.solved").read_bytes() == encoded
+        assert (site / "data/stores/earthworks/grade/ground.aeground").is_file()
+        event = run(ae, site, "plan", *selectors)[-1]
+        manifest = (site / event["path"] / "manifest.json").read_bytes()
+        assert not json.loads(manifest)["blocking"], event
         # The directory owns the history. Moving the pair must admit a re-solve under the new name.
-        docs.write_text(source.replace('earthwork grade {', 'earthwork bank {'))
-        moved = (site/'data/solved/grade.solved').rename(site/'data/solved/bank.solved')
-        owner = (site/'data/stores/earthworks/grade').rename(site/'data/stores/earthworks/bank')
-        renamed = run(ae, site, 'solve', 'bank', '--component', 'earthworks',
-                      '--solver', 'earthwork', *selectors)[-1]['result']
-        assert renamed['outcome'] == 'done', renamed
+        docs.write_text(source.replace("earthwork grade {", "earthwork bank {"))
+        moved = (site / "data/solved/grade.solved").rename(site / "data/solved/bank.solved")
+        owner = (site / "data/stores/earthworks/grade").rename(site / "data/stores/earthworks/bank")
+        renamed = run(
+            ae,
+            site,
+            "solve",
+            "bank",
+            "--component",
+            "earthworks",
+            "--solver",
+            "earthwork",
+            *selectors,
+        )[-1]["result"]
+        assert renamed["outcome"] == "done", renamed
         # Each variant starts a fresh solve, independent of the other variant's history.
-        moved.unlink(); (owner/'ground.aeground').unlink(); owner.rmdir()
+        moved.unlink()
+        (owner / "ground.aeground").unlink()
+        owner.rmdir()
         return payload, manifest
 
-    omitted, omitted_manifest = solve('')
-    explicit, explicit_manifest = solve(' shape = axis axis = z edge_smooth = 8 edge_slope = 1/3')
-    assert omitted[5:37] != explicit[5:37], 'omission changed no own digest'
-    assert omitted[37:-4] == explicit[37:-4], 'equivalent terraces changed the solution operations'
-    assert omitted_manifest != explicit_manifest, 'the plan did not record the design change'
-    print('terrace solve payloads:', sha(omitted), sha(explicit))
-    print('terrace plan manifests:', sha(omitted_manifest), sha(explicit_manifest))
+    omitted, omitted_manifest = solve("")
+    explicit, explicit_manifest = solve(" shape = axis axis = z edge_smooth = 8 edge_slope = 1/3")
+    assert omitted[5:37] != explicit[5:37], "omission changed no own digest"
+    assert omitted[37:-4] == explicit[37:-4], "equivalent terraces changed the solution operations"
+    assert omitted_manifest != explicit_manifest, "the plan did not record the design change"
+    print("terrace solve payloads:", sha(omitted), sha(explicit))
+    print("terrace plan manifests:", sha(omitted_manifest), sha(explicit_manifest))
 
-def presentation_replies(ae, site, targets):
-    """Read member and site setting replies from the real component loaded by ae serve."""
-    with subprocess.Popen([ae, 'serve'], cwd=site, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE) as server:
-        def send(method, params=None, request=None):
-            message = {'jsonrpc': '2.0', 'method': method}
-            if request is not None:
-                message['id'] = request
-            if params is not None:
-                message['params'] = params
-            body = canonical(message)
-            server.stdin.write(f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
-            server.stdin.flush()
-
-        def receive(request):
-            while True:
-                header = server.stdout.readline()
-                assert header.startswith(b'Content-Length: '), header
-                size = int(header.split(b':', 1)[1])
-                assert server.stdout.readline() == b'\r\n'
-                message = json.loads(server.stdout.read(size))
-                if message.get('id') == request:
-                    assert 'result' in message, message
-                    return message['result']
-
-        deadline = Timer(60, server.kill)
-        deadline.start()
-        try:
-            send('initialize', {'rootUri': site.resolve().as_uri(), 'capabilities': {}}, 1)
-            receive(1)
-            send('initialized', {})
-            results = {}
-            for request, (path, line) in enumerate(targets, 2):
-                send('ae/workspace/members',
-                     {'path': path, 'start': {'line': line, 'character': 0}}, request)
-                result = receive(request)
-                results[result['element']['kind']] = result
-            settings = len(targets) + 2
-            send('ae/workspace/settings', {'effective': True}, settings)
-            group, = (group for group in receive(settings)['groups'] if group['group'] == 'earthworks')
-            shutdown = settings + 1
-            send('shutdown', request=shutdown)
-            receive(shutdown)
-            send('exit')
-            assert server.wait(timeout=10) == 0
-            return results, group
-        finally:
-            deadline.cancel()
-            if server.poll() is None:
-                server.kill()
 
 def verify_presentation(ae, site):
     """Compare expected Inspector facts with default and written values from the real server."""
-    geometry = site/'inspector.ae'
+    geometry = site / "inspector.ae"
     geometry.write_text(
-        'water_body pond { shape = lake points = [[5,0,5],[8,0,5],[5,0,8]] level = -60 depth = 1 }\n'
-        'terrace_edge crest { points = [[5,0,5],[8,0,5]] level = -60 }\n')
-    targets = [('grade.ae', 0), ('grade.ae', 11), (geometry.name, 0), (geometry.name, 1)]
+        "water_body pond { shape = lake points = [[5,0,5],[8,0,5],[5,0,8]] level = -60 depth = 1 }\n"
+        "terrace_edge crest { points = [[5,0,5],[8,0,5]] level = -60 }\n"
+    )
+    targets = [("grade.ae", 0), ("grade.ae", 11), (geometry.name, 0), (geometry.name, 1)]
     results, settings = presentation_replies(ae, site, targets)
     geometry.unlink()
 
-    expected = json.loads((ROOT/'tests/presentation.json').read_text())
-    expected_settings = {row[0]: tuple(row[1:]) for row in expected['settings']}
-    expected_links = {row[0]: tuple(row[1:]) for row in expected['links']}
-    expected_geometry = {row[0]: tuple(row[1:]) for row in expected['geometry']}
-    expected_choices = {(row[0], row[1]): tuple(row[2:]) for row in expected['choices']}
-    expected_bounds = {row[0]: tuple(row[1:]) for row in expected['bounds']}
-    assert all(len(expected[name]) == len(table) for name, table in (
-        ('settings', expected_settings), ('links', expected_links),
-        ('geometry', expected_geometry), ('choices', expected_choices),
-        ('bounds', expected_bounds)))
+    expected = json.loads((ROOT / "tests/presentation.json").read_text())
+    expected_settings = {row[0]: tuple(row[1:]) for row in expected["settings"]}
+    expected_links = {row[0]: tuple(row[1:]) for row in expected["links"]}
+    expected_geometry = {row[0]: tuple(row[1:]) for row in expected["geometry"]}
+    expected_choices = {(row[0], row[1]): tuple(row[2:]) for row in expected["choices"]}
+    expected_bounds = {row[0]: tuple(row[1:]) for row in expected["bounds"]}
+    assert all(
+        len(expected[name]) == len(table)
+        for name, table in (
+            ("settings", expected_settings),
+            ("links", expected_links),
+            ("geometry", expected_geometry),
+            ("choices", expected_choices),
+            ("bounds", expected_bounds),
+        )
+    )
 
     actual, actual_choices, actual_links, actual_geometry, actual_bounds = {}, {}, {}, {}, {}
-    site_values = {member['name']: member['effectiveValue'] for member in settings['members']}
+    site_values = {member["name"]: member["effectiveValue"] for member in settings["members"]}
 
     def condition_text(condition):
-        return f"{condition['member']} = {', '.join(condition['words'])}" if condition else ''
+        return f"{condition['member']} = {', '.join(condition['words'])}" if condition else ""
 
-    def collect(path, member, groups, parent_group='', site_setting=False):
-        group = groups[member['group']] if 'group' in member else parent_group
-        actual[path] = (member['label'], member['description'], member.get('unit', ''),
-                        str(member.get('default', '')), group)
-        if 'default' in member:
-            expected_type = int if member['type'] == 'INTEGER' else str
-            assert type(member['default']) is expected_type, (path, member)
-            assert member.get('value') is None and member.get('range') is None, (path, member)
-        bounds = tuple('' if member.get(key) is None else str(member[key])
-                       for key in ('minimum', 'maximum', 'singular'))
+    def collect(path, member, groups, parent_group="", site_setting=False):
+        group = groups[member["group"]] if "group" in member else parent_group
+        actual[path] = (
+            member["label"],
+            member["description"],
+            member.get("unit", ""),
+            str(member.get("default", "")),
+            group,
+        )
+        if "default" in member:
+            expected_type = int if member["type"] == "INTEGER" else str
+            assert type(member["default"]) is expected_type, (path, member)
+            assert member.get("value") is None and member.get("range") is None, (path, member)
+        bounds = tuple(
+            "" if member.get(key) is None else str(member[key])
+            for key in ("minimum", "maximum", "singular")
+        )
         if any(bounds):
             actual_bounds[path] = bounds
-        if 'coordinate' in member or 'inherits' in member:
-            actual_links[path] = (member.get('coordinate', ''), member.get('inherits', ''))
-        if any(key in member for key in ('appliesWhen', 'closedWhen', 'footprint')):
-            if 'footprint' in member:
-                assert member['footprint'] is True, (path, member)
-            actual_geometry[path] = (condition_text(member.get('appliesWhen')),
-                                     condition_text(member.get('closedWhen')),
-                                     'true' if member.get('footprint') else '')
-        if 'inherits' in member:
-            assert 'default' not in member, path
-            assert member['inheritedValue'] == site_values[member['inherits']], (path, member)
+        if "coordinate" in member or "inherits" in member:
+            actual_links[path] = (member.get("coordinate", ""), member.get("inherits", ""))
+        if any(key in member for key in ("appliesWhen", "closedWhen", "footprint")):
+            if "footprint" in member:
+                assert member["footprint"] is True, (path, member)
+            actual_geometry[path] = (
+                condition_text(member.get("appliesWhen")),
+                condition_text(member.get("closedWhen")),
+                "true" if member.get("footprint") else "",
+            )
+        if "inherits" in member:
+            assert "default" not in member, path
+            assert member["inheritedValue"] == site_values[member["inherits"]], (path, member)
         else:
-            assert 'inheritedValue' not in member, path
-        if not site_setting and member['type'] in ('ELEMENTS', 'POSITIONS', 'RECORDS'):
-            assert member['singular'], path
-        assert [choice['word'] for choice in member.get('choices', [])] == (member['words'] or []), path
-        for choice in member.get('choices', []):
-            actual_choices[path, choice['word']] = (choice['label'], choice['description'])
+            assert "inheritedValue" not in member, path
+        if not site_setting and member["type"] in ("ELEMENTS", "POSITIONS", "RECORDS"):
+            assert member["singular"], path
+        assert [choice["word"] for choice in member.get("choices", [])] == (
+            member["words"] or []
+        ), path
+        for choice in member.get("choices", []):
+            actual_choices[path, choice["word"]] = (choice["label"], choice["description"])
         if not site_setting:
-            for field in member.get('fields') or []:
-                collect(path + '.' + field['name'], field, groups, group)
+            for field in member.get("fields") or []:
+                collect(path + "." + field["name"], field, groups, group)
 
     def collect_group(kind, result, site_setting=False):
-        groups = {group['id']: group['label'] for group in result['groups']}
-        expected_groups = dict.fromkeys(row[4] for path, row in expected_settings.items()
-                                       if path.startswith(kind + '.'))
+        groups = {group["id"]: group["label"] for group in result["groups"]}
+        expected_groups = dict.fromkeys(
+            row[4] for path, row in expected_settings.items() if path.startswith(kind + ".")
+        )
         assert list(groups.values()) == list(expected_groups), (kind, groups, list(expected_groups))
-        for member in result['members']:
-            collect(kind + '.' + member['name'], member, groups, site_setting=site_setting)
+        for member in result["members"]:
+            collect(kind + "." + member["name"], member, groups, site_setting=site_setting)
 
     for kind, result in results.items():
         collect_group(kind, result)
-    collect_group('earthworks', settings, site_setting=True)
-    assert settings['block'] is None, settings
-    for member in settings['members']:
-        source = 'default' if 'default' in member else 'unset'
-        assert member['valueSource'] == source, member
-        assert member['effectiveValue'] == member.get('default'), member
-        assert member['value'] is None and member['range'] is None, member
+    collect_group("earthworks", settings, site_setting=True)
+    assert settings["block"] is None, settings
+    for member in settings["members"]:
+        source = "default" if "default" in member else "unset"
+        assert member["valueSource"] == source, member
+        assert member["effectiveValue"] == member.get("default"), member
+        assert member["value"] is None and member["range"] is None, member
 
     for name in expected_settings.keys() | actual.keys():
-        assert expected_settings.get(name) == actual.get(name), (name, expected_settings.get(name), actual.get(name))
+        assert expected_settings.get(name) == actual.get(name), (
+            name,
+            expected_settings.get(name),
+            actual.get(name),
+        )
     for name in expected_choices.keys() | actual_choices.keys():
         assert expected_choices.get(name) == actual_choices.get(name), name
 
@@ -742,53 +1076,76 @@ def verify_presentation(ae, site):
     assert expected_geometry == actual_geometry, (expected_geometry, actual_geometry)
     for name in expected_bounds.keys() | actual_bounds.keys():
         assert expected_bounds.get(name) == actual_bounds.get(name), (
-            name, expected_bounds.get(name), actual_bounds.get(name))
+            name,
+            expected_bounds.get(name),
+            actual_bounds.get(name),
+        )
     verify_written_settings(ae, site)
-    print_presentation(results['earthwork'], settings)
+    print_presentation(results["earthwork"], settings)
+
 
 def verify_written_settings(ae, site):
     """A real settings block changes the inherited value without hiding an element override."""
-    settings_file = site/'settings.ae'
-    design_file = site/'grade.ae'
+    settings_file = site / "settings.ae"
+    design_file = site / "grade.ae"
     design = design_file.read_bytes()
-    settings_file.write_text('settings earthworks { cut_slope = 1/2 clear = all }\n')
-    design_file.write_bytes(design.replace(b'earthwork grade {', b'earthwork grade { cut_slope = 3/4'))
+    settings_file.write_text("settings earthworks { cut_slope = 1/2 clear = all }\n")
+    design_file.write_bytes(
+        design.replace(b"earthwork grade {", b"earthwork grade { cut_slope = 3/4")
+    )
     try:
         results, settings = presentation_replies(ae, site, [(design_file.name, 0)])
-        assert settings['block']['path'] == settings_file.name, settings
-        expected = {'cut_slope': '1/2', 'clear': 'all'}
-        written = {member['name']: member for member in settings['members']
-                   if member['valueSource'] == 'written'}
+        assert settings["block"]["path"] == settings_file.name, settings
+        expected = {"cut_slope": "1/2", "clear": "all"}
+        written = {
+            member["name"]: member
+            for member in settings["members"]
+            if member["valueSource"] == "written"
+        }
         assert written.keys() == expected.keys(), written
         for name, value in expected.items():
             member = written[name]
-            assert member['value'] == member['effectiveValue'] == value and member['range'], member
-        members = {member['name']: member for member in results['earthwork']['members']}
-        assert members['cut_slope']['value'] == '3/4', members['cut_slope']
-        assert members['clear']['value'] is None, members['clear']
+            assert member["value"] == member["effectiveValue"] == value and member["range"], member
+        members = {member["name"]: member for member in results["earthwork"]["members"]}
+        assert members["cut_slope"]["value"] == "3/4", members["cut_slope"]
+        assert members["clear"]["value"] is None, members["clear"]
         for name, value in expected.items():
-            assert members[name]['inheritedValue'] == value, members[name]
+            assert members[name]["inheritedValue"] == value, members[name]
     finally:
         design_file.write_bytes(design)
         settings_file.unlink()
 
-def print_presentation(grade, settings):
-    members = {member['name']: member for member in grade['members']}
-    level, = (field for field in members['pads']['fields'] if field['name'] == 'level')
-    facts = ('label', 'effectiveValue', 'valueSource')
-    sample = {
-        'pads.level': {'coordinate': level['coordinate'], 'value': members['pads']['value'][0]['level']},
-        'cut_slope': {key: members['cut_slope'][key] for key in ('inherits', 'inheritedValue')},
-    }
-    print('ae/workspace/members:', json.dumps(sample, sort_keys=True))
-    print('ae/workspace/settings:', json.dumps({
-        member['name']: {key: member[key] for key in facts} for member in settings['members']
-    }, sort_keys=True))
 
-if __name__ == '__main__':
-    command,*args = sys.argv[1:]
-    if command == 'golden':
-        path = FIXTURE/'data/solved/grade.solved'; path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(golden())
-    elif command == 'install': install(*map(Path,args))
-    elif command == 'verify': verify(*map(Path,args))
-    else: raise SystemExit('expected golden, install or verify')
+def print_presentation(grade, settings):
+    members = {member["name"]: member for member in grade["members"]}
+    (level,) = (field for field in members["pads"]["fields"] if field["name"] == "level")
+    facts = ("label", "effectiveValue", "valueSource")
+    sample = {
+        "pads.level": {
+            "coordinate": level["coordinate"],
+            "value": members["pads"]["value"][0]["level"],
+        },
+        "cut_slope": {key: members["cut_slope"][key] for key in ("inherits", "inheritedValue")},
+    }
+    print("ae/workspace/members:", json.dumps(sample, sort_keys=True))
+    print(
+        "ae/workspace/settings:",
+        json.dumps(
+            {member["name"]: {key: member[key] for key in facts} for member in settings["members"]},
+            sort_keys=True,
+        ),
+    )
+
+
+if __name__ == "__main__":
+    command, *args = sys.argv[1:]
+    if command == "golden":
+        path = FIXTURE / "data/solved/grade.solved"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(golden())
+    elif command == "install":
+        install(*map(Path, args))
+    elif command == "verify":
+        verify(*map(Path, args))
+    else:
+        raise SystemExit("expected golden, install or verify")

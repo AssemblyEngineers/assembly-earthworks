@@ -3,7 +3,8 @@ import json
 import os
 from pathlib import Path
 import shutil
-from fixture import DEFAULT_RUNTIME, ROOT, canonical, hashes, restore_golden_design, run, sha, validate_runtime
+from fixture import ROOT, canonical, hashes, restore_golden_design, run, sha, validate_runtime
+from fixture_runtime import DEFAULT_RUNTIME
 
 HOME = Path.home()
 SITE = ROOT / 'build/gate'

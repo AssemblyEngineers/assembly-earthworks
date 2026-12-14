@@ -4,7 +4,8 @@ import json
 import os
 from pathlib import Path
 import shutil
-from fixture import DEFAULT_RUNTIME, ROOT, accept_fixture, hashes, run, physics_pack
+from fixture import ROOT, accept_fixture, hashes, run, physics_pack
+from fixture_runtime import DEFAULT_RUNTIME
 from hills_capture import Capture
 from hills_cases import CASES, earth
 from start_hills import HILLS, SITE, SEED
