@@ -21,6 +21,21 @@ tasks.test {
     systemProperty 'java.awt.headless', 'true'
     workingDir rootProject.projectDir
     systemProperty 'earthworks.ae', "${rootProject.runtime}/ae"
+
+    inputs.dir(rootProject.file('fixture')).withPropertyName('sourceFixtures')
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree('tests') {
+        include 'pad_fixture.py', 'fixture.py', 'fixture_*.py'
+    }).withPropertyName('fixtureScripts').withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.componentJar).withPropertyName('earthworksComponent')
+        .withPathSensitivity(PathSensitivity.NONE)
+    // The pad fixture copies the installed components and their lock before it runs the solver.
+    inputs.files(rootProject.fileTree(rootProject.fixtureDirectory) {
+        include 'ae.lock', '.ae/components/**'
+    }).withPropertyName('installedComponents').withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.file('gradle/engine-runtime.json'), rootProject.fileTree(rootProject.runtime) {
+        include 'ae', 'candidate.json', '.installed', 'lib/*.jar', 'jdk/**'
+    }).withPropertyName('engineRuntime').withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // Optional host-side capture. Neither Studio nor the screenshot harness enters the component.

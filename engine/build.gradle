@@ -7,12 +7,7 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-def authoringJar = project(':authoring').tasks.named('jar', Jar).flatMap { it.archiveFile }
-tasks.jar {
-    archiveFileName = 'earthworks.jar'
-    from rootProject.file('component.json')
-    from(authoringJar) { into 'META-INF/assembly' }
-}
+tasks.jar { destinationDirectory = layout.buildDirectory.dir('libs') }
 
 tasks.test {
     useJUnitPlatform()

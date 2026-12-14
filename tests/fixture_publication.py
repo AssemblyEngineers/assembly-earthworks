@@ -8,13 +8,20 @@ from pathlib import Path
 import shutil
 import tempfile
 
+from fixture_runtime import sha
 
-def _fixture_identity(directory, site_text):
-    """Only the generated Earthworks fixture may be retired or recovered."""
+
+OWNERSHIP_MARKER = ".earthworks-fixture"
+# Exact site.ae fingerprints from releases that published without an ownership marker.
+LEGACY_SITE_DIGESTS = frozenset({
+    "f3bcbac4a3a945400b49c212688a8422ef80f862acbbc9f2a92c6499ad564ee8",
+})
+
+
+def _site_header(directory):
+    """Recognize the fixture layout without requiring the previous component versions."""
     if directory.is_symlink():
         raise ValueError(f"Refusing to replace a symbolic link: {directory}")
-    if not directory.exists():
-        return None
     site = directory / "site.ae"
     lock = directory / "ae.lock"
     try:
@@ -25,19 +32,39 @@ def _fixture_identity(directory, site_text):
             if (
                 isinstance(components, dict)
                 and set(components) == {"earthworks", "vanilla_1_20_1"}
-                and site.read_bytes() == site_text
             ):
-                stat = directory.stat()
-                return stat.st_dev, stat.st_ino
+                return site.read_bytes()
     except (OSError, ValueError, TypeError, KeyError) as error:
         raise ValueError(f"Cannot identify the fixture at {directory}") from error
     raise ValueError(f"Refusing to replace an unrelated directory: {directory}")
 
 
-def _recover(target, previous, site_text):
+def _ownership_record(site_digest):
+    return f"earthworks-fixture-v1 {site_digest}\n".encode("ascii")
+
+
+def _fixture_identity(directory):
+    """Only a recognized generation may be retired or recovered, regardless of the next template."""
+    if not directory.exists() and not directory.is_symlink():
+        return None
+    digest = sha(_site_header(directory))
+    marker = directory / OWNERSHIP_MARKER
+    if marker.is_symlink():
+        raise ValueError(f"Refusing a symbolic link for fixture ownership: {marker}")
+    if marker.exists():
+        owned = marker.is_file() and marker.read_bytes() == _ownership_record(digest)
+    else:
+        owned = digest in LEGACY_SITE_DIGESTS
+    if not owned:
+        raise ValueError(f"Refusing to replace an unrelated directory: {directory}")
+    stat = directory.stat()
+    return stat.st_dev, stat.st_ino
+
+
+def _recover(target, previous):
     """After a stopped process either rename may have been the last completed operation."""
-    current = _fixture_identity(target, site_text)
-    backup = _fixture_identity(previous, site_text)
+    current = _fixture_identity(target)
+    backup = _fixture_identity(previous)
     if backup is None:
         return current
     if current is None:
@@ -84,14 +111,17 @@ def staging_site(target, generated, site_text):
     with _publication_lock(target, fcntl.LOCK_EX):
         if not replaceable and target.exists():
             raise ValueError("Only build/fixture can be replaced")
-        current = _recover(target, previous, site_text) if replaceable else None
+        current = _recover(target, previous) if replaceable else None
         with tempfile.TemporaryDirectory(prefix=f".{target.name}.", dir=target.parent) as folder:
             site = Path(folder) / "site"
             site.mkdir()
             yield site
-            if _fixture_identity(site, site_text) is None:
-                raise ValueError("The prepared fixture is missing")
-            if _fixture_identity(target, site_text) != current:
+            if _site_header(site) != site_text:
+                raise ValueError("The prepared fixture does not match the requested template")
+            # The record travels with the verified directory through either publication rename.
+            with (site / OWNERSHIP_MARKER).open("xb") as marker:
+                marker.write(_ownership_record(sha(site_text)))
+            if _fixture_identity(target) != current:
                 raise ValueError("The fixture directory changed during installation")
             if current is None:
                 site.rename(target)
@@ -105,5 +135,5 @@ def staging_site(target, generated, site_text):
                 if not target.exists() and not target.is_symlink():
                     previous.rename(target)
                 raise
-            if _fixture_identity(previous, site_text) == current:
+            if _fixture_identity(previous) == current:
                 shutil.rmtree(previous)

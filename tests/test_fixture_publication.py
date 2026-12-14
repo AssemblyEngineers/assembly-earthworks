@@ -15,6 +15,16 @@ import fixture
 import fixture_publication
 
 
+# Keep the last unmarked public template independent of the current fixture source.
+LEGACY_TEMPLATE = b'''site earthworks_gate {
+  language = 1
+  uses = ["earthworks"]
+  dimension = "minecraft:overworld"
+  bounds = { min = [0, -64, 0] max = [15, 8, 15] }
+}
+'''
+
+
 class FixturePublicationTest(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
@@ -25,6 +35,11 @@ class FixturePublicationTest(unittest.TestCase):
         self.target = self.root / "build/fixture"
         self.target.parent.mkdir()
         self.backup = self.target.with_name(".fixture.previous")
+        self.marker = self.target / fixture_publication.OWNERSHIP_MARKER
+        self.templates = self.root / "templates"
+        shutil.copytree(fixture.FIXTURE, self.templates)
+        self.template = self.templates / "site.ae"
+        stack.enter_context(patch.object(fixture, "FIXTURE", self.templates))
         self.pack = b"pinned test pack"
         stack.enter_context(patch.object(fixture, "PACK_DIGEST", fixture.sha(self.pack)))
         self.components = {
@@ -153,6 +168,64 @@ class FixturePublicationTest(unittest.TestCase):
             self.install()
         self.assertEqual((self.target / "solution").read_text(), "previous")
 
+    def test_replaces_a_marked_fixture_after_the_template_changes(self):
+        self.template.write_bytes(LEGACY_TEMPLATE + b"\n")
+        self.previous()
+        updated = self.template.read_bytes() + b"\n"
+        self.template.write_bytes(updated)
+
+        self.install()
+
+        self.assertEqual((self.target / "site.ae").read_bytes(), updated)
+        self.assertEqual((self.target / "solution").read_text(), "verified")
+        self.assertFalse(self.backup.exists())
+
+    def test_replaces_an_unmarked_fixture_from_the_public_template(self):
+        self.template.write_bytes(LEGACY_TEMPLATE)
+        self.previous()
+        self.marker.unlink()
+        updated = LEGACY_TEMPLATE + b"\n"
+        self.template.write_bytes(updated)
+
+        self.install()
+
+        self.assertEqual((self.target / "site.ae").read_bytes(), updated)
+        self.assertTrue(self.marker.is_file())
+        self.assertFalse(self.backup.exists())
+
+    def test_recovers_an_unmarked_backup_before_installing_a_new_template(self):
+        self.template.write_bytes(LEGACY_TEMPLATE)
+        self.previous()
+        self.marker.unlink()
+        self.target.rename(self.backup)
+        updated = LEGACY_TEMPLATE + b"\n"
+        self.template.write_bytes(updated)
+        self.seed.side_effect = RuntimeError("solver stopped")
+
+        with self.assertRaisesRegex(RuntimeError, "solver stopped"):
+            self.install()
+
+        self.assertEqual((self.target / "site.ae").read_bytes(), LEGACY_TEMPLATE)
+        self.assertEqual((self.target / "solution").read_text(), "previous")
+        self.assertFalse(self.backup.exists())
+
+        self.seed.side_effect = self.solve
+        self.install()
+        self.assertEqual((self.target / "site.ae").read_bytes(), updated)
+
+    def test_refuses_a_staged_site_that_differs_from_the_requested_template(self):
+        self.previous()
+        previous = (self.target / "site.ae").read_bytes()
+
+        def change_site(ae, site):
+            (site / "site.ae").write_bytes(self.template.read_bytes() + b"\n")
+
+        self.seed.side_effect = change_site
+        with self.assertRaisesRegex(ValueError, "requested template"):
+            self.install()
+        self.assertEqual((self.target / "site.ae").read_bytes(), previous)
+        self.assertEqual((self.target / "solution").read_text(), "previous")
+
     def test_unrelated_directories_and_links_are_not_replaced(self):
         outside = self.root / "outside"
         outside.mkdir()
@@ -170,6 +243,44 @@ class FixturePublicationTest(unittest.TestCase):
         self.assertEqual((self.target / "unrelated").read_text(), "keep")
         self.assertEqual((outside / "important").read_text(), "keep")
 
+    def test_an_unmarked_site_with_a_different_header_does_not_prove_ownership(self):
+        self.template.write_bytes(LEGACY_TEMPLATE + b"\n")
+        self.previous()
+        self.marker.unlink()
+
+        with self.assertRaisesRegex(ValueError, "unrelated directory"):
+            self.install()
+        self.assertEqual((self.target / "solution").read_text(), "previous")
+
+    def test_a_marker_cannot_authorize_a_modified_site_header(self):
+        self.previous()
+        edited = self.template.read_bytes() + b"\n"
+        self.template.write_bytes(edited)
+        (self.target / "site.ae").write_bytes(edited)
+
+        with self.assertRaisesRegex(ValueError, "unrelated directory"):
+            self.install()
+        self.assertEqual((self.target / "site.ae").read_bytes(), edited)
+
+    def test_a_symbolic_link_cannot_supply_the_ownership_record(self):
+        self.template.write_bytes(LEGACY_TEMPLATE)
+        self.previous()
+        outside = self.marker.rename(self.root / "publication-record")
+        self.marker.symlink_to(outside)
+
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
+            self.install()
+        self.assertEqual(self.marker.resolve(), outside)
+
+    def test_an_unsupported_marker_cannot_fall_back_to_the_public_template(self):
+        self.template.write_bytes(LEGACY_TEMPLATE)
+        self.previous()
+        self.marker.write_text(f"earthworks-fixture-v2 {fixture.sha(LEGACY_TEMPLATE)}\n")
+
+        with self.assertRaisesRegex(ValueError, "unrelated directory"):
+            self.install()
+        self.assertEqual((self.target / "solution").read_text(), "previous")
+
     def test_refuses_an_unrecognized_backup_even_with_a_valid_current_site(self):
         self.previous()
         self.backup.mkdir()
@@ -178,6 +289,16 @@ class FixturePublicationTest(unittest.TestCase):
             self.install()
         self.assertEqual((self.backup / "other").read_text(), "keep")
         self.assertEqual((self.target / "solution").read_text(), "previous")
+
+    def test_refuses_a_symbolic_link_in_the_recovery_slot(self):
+        self.previous()
+        displaced = self.target.rename(self.root / "displaced")
+        self.backup.symlink_to(displaced, target_is_directory=True)
+
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
+            self.install()
+        self.assertFalse(self.target.exists())
+        self.assertEqual((displaced / "solution").read_text(), "previous")
 
     def test_bad_component_lock_keeps_the_previous_site(self):
         self.previous()
