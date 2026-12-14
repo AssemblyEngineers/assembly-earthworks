@@ -42,7 +42,7 @@ final class ReviewWorkspace implements StudioContext {
   final List<Contributions.ToolbarGroup> groups = new ArrayList<>();
   final List<Contributions.ShapeTool> shapeTools = new ArrayList<>();
   Contributions.LevelRanges levelRanges;
-  Optional<Map<String, String>> boundSettings = Optional.empty();
+  Optional<Contributions.LevelSettings> boundSettings = Optional.empty();
   final List<String> drawnMembers = new ArrayList<>();
   final List<Contributions.InspectorSection> sections = new ArrayList<>();
   final List<String> controlRows = new ArrayList<>();

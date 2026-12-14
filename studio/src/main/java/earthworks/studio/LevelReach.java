@@ -1,6 +1,7 @@
 package earthworks.studio;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.api.Background;
@@ -91,12 +92,35 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   @Override
   public Optional<Contributions.ReachableLevels> levelRange(
       Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
-    return levelRange(address, footprint, Map.of());
+    return query(address, footprint, Map.of());
   }
 
-  /// For a host that retains effective settings with the queried element. The values must come from
-  /// the binding for the queried design revision, including defaults and element overrides.
+  @Override
   public Optional<Contributions.ReachableLevels> levelRange(
+      Jobs.Subject address,
+      Optional<Contributions.Footprint> footprint,
+      Contributions.LevelSettings settings) {
+    return query(address, footprint, gradeSettings(settings));
+  }
+
+  /// Only the first four settings admit an element override. Shore policy belongs to the site.
+  /// Ignore unrelated values so changing a material does not restart a grade search.
+  private static Map<String, String> gradeSettings(Contributions.LevelSettings settings) {
+    var site = settings.groups().getOrDefault("earthworks", Map.of());
+    var values = new HashMap<String, String>();
+    for (var name : List.of("cut_slope", "fill_slope", "bench_every", "bench_width")) {
+      var value = settings.members().getOrDefault(name, site.get(name));
+      if (value == null) return Map.of();
+      values.put(name, value);
+    }
+    for (var name : List.of("shore_hold", "shore_blend")) {
+      if (!site.containsKey(name)) return Map.of();
+      values.put(name, site.get(name));
+    }
+    return Map.copyOf(values);
+  }
+
+  private Optional<Contributions.ReachableLevels> query(
       Jobs.Subject address,
       Optional<Contributions.Footprint> footprint,
       Map<String, String> effectiveSettings) {
@@ -120,6 +144,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   /// Cancels the matching unfinished pick. A different row or footprint may already be in use.
+  @Override
   public void cancelLevelRange(Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
     if (active != null && active.query.equals(new Query(address, footprint))) cancelActive();
   }
@@ -127,7 +152,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private void useBinding(Map<String, String> effectiveSettings) {
     if (!binding.equals(effectiveSettings)) {
       forgetCalculation();
-      binding = Map.copyOf(effectiveSettings);
+      binding = effectiveSettings;
     }
   }
 

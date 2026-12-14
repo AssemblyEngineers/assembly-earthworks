@@ -1,7 +1,7 @@
 def overrideApi = providers.environmentVariable('AE_STUDIO_API')
 def studioApi = overrideApi.isPresent()
         ? files(rootProject.file(overrideApi.get()))
-        : 'org.assemblyengine:studio-api:1.7.0'
+        : 'org.assemblyengine:studio-api:1.8.0'
 if (overrideApi.isPresent() && !rootProject.file(overrideApi.get()).isFile()) {
     throw new GradleException("AE_STUDIO_API names a missing jar: ${overrideApi.get()}")
 }

@@ -5,5 +5,5 @@
   "exports": [],
   "requires": ["vanilla_1_20_1"],
   "authoring": {"api": "0.2.2", "entry": "earthworks.authoring.Library", "exports": ["earthworks.authoring"]},
-  "studio": {"api": "1.6.0", "entry": "earthworks.studio.EarthworksStudio"}
+  "studio": {"api": "1.8.0", "entry": "earthworks.studio.EarthworksStudio"}
 }

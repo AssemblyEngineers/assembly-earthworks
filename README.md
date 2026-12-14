@@ -6,7 +6,7 @@ Earthworks is an Assembly Engine extension for planning cut, fill and surface ch
 
 Use a Java 25 toolchain and the Gradle 9.8.1 wrapper. Compilation resolves
 `org.assemblyengine:extension-api:0.5.22` and `authoring-api:0.2.2` from the Engine GitHub
-Packages repository and `org.assemblyengine:studio-api:1.7.0` from the Studio GitHub Packages
+Packages repository and `org.assemblyengine:studio-api:1.8.0` from the Studio GitHub Packages
 repository. Set the Gradle properties `githubPackagesUsername` and `githubPackagesPassword`
 to a GitHub username and a token with package-read access, for example in your user Gradle
 properties or through `ORG_GRADLE_PROJECT_githubPackagesUsername` and
@@ -15,8 +15,9 @@ properties or through `ORG_GRADLE_PROJECT_githubPackagesUsername` and
 For offline or CI builds, `-PapiRepository=/absolute/path/to/maven` selects a single local
 Maven repository containing all three API modules and their metadata. It replaces both GitHub
 Packages repositories for these modules. Offline builds also need the other dependencies in Gradle's cache.
-`AE_STUDIO_API` may instead name a Studio API 1.7.0 jar. Earthworks declares Studio API 1.6.0
-and uses services available in both versions. Studio 1.7 accepts that declaration.
+Set `AE_STUDIO_API` to the path of a local Studio API 1.8.0 jar to test an unpublished build.
+The pad level picker uses the effective element and site settings supplied by that API.
+It checks the level in the background and cancels the search when a drawing ends.
 
 ```sh
 # Compiles and assembles without an Engine runtime or Studio checkout.

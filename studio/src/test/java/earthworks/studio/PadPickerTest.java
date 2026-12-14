@@ -93,6 +93,35 @@ class PadPickerTest {
   }
 
   @Test
+  void theEarthworkOverridesTheSiteSlopeWithoutTakingOverItsShorePolicy() throws Exception {
+    saveFlatSurvey(GENTLE);
+    var settings =
+        new Contributions.LevelSettings(
+            Map.of("cut_slope", "1/4", "fill_slope", "1/4", "shore_hold", "invalid"),
+            Map.of(
+                "earthworks", slopes("1").groups().get("earthworks"),
+                "unrelated", Map.of("shore_blend", "invalid")));
+
+    checkPicker(
+        design(5, GENTLE),
+        settings,
+        result -> assertEquals(new Contributions.LevelRange(4, 6), result));
+  }
+
+  @Test
+  void incompleteSiteSettingsCannotBeReplacedByValuesFromAnotherGroup() throws Exception {
+    saveFlatSurvey(GENTLE);
+    var settings =
+        new Contributions.LevelSettings(
+            Map.of("cut_slope", "1/4", "fill_slope", "1/4"),
+            Map.of("other", slopes("1").groups().get("earthworks")));
+    checkPicker(
+        design(5, GENTLE),
+        settings,
+        result -> assertInstanceOf(Contributions.UncheckedLevel.class, result));
+  }
+
+  @Test
   void missingBindingLeavesThePadUncheckedEvenWithASavedSurvey() throws Exception {
     saveFlatSurvey(GENTLE);
 
@@ -172,7 +201,7 @@ class PadPickerTest {
         host -> {
           assertEquals(Optional.empty(), draft(host));
           host.work();
-          ((LevelReach) host.levelRanges).cancelLevelRange(DRAFT, Optional.of(EDGE));
+          host.levelRanges.cancelLevelRange(DRAFT, Optional.of(EDGE));
           host.deliver();
           assertEquals(Optional.empty(), draft(host));
 
@@ -207,7 +236,7 @@ class PadPickerTest {
     var module = new EarthworksStudio();
     SwingUtilities.invokeAndWait(() -> {
       module.start(host);
-      var callback = (LevelReach) host.levelRanges;
+      var callback = host.levelRanges;
       try {
         host.drain();
         assertEquals(Optional.empty(), level(host));
@@ -222,7 +251,9 @@ class PadPickerTest {
   }
 
   private void checkPicker(
-      String design, Map<String, String> bound, Consumer<Contributions.ReachableLevels> check)
+      String design,
+      Contributions.LevelSettings bound,
+      Consumer<Contributions.ReachableLevels> check)
       throws Exception {
     withPicker(
         design,
@@ -235,7 +266,7 @@ class PadPickerTest {
   }
 
   private void withPicker(
-      String design, Optional<Map<String, String>> bound, Consumer<ReviewWorkspace> check)
+      String design, Optional<Contributions.LevelSettings> bound, Consumer<ReviewWorkspace> check)
       throws Exception {
     var host = pickerHost(design, bound);
     var module = new EarthworksStudio();
@@ -262,11 +293,10 @@ class PadPickerTest {
   private static Optional<Contributions.ReachableLevels> query(
       ReviewWorkspace host, Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
     if (host.boundSettings.isEmpty()) return host.levelRanges.levelRange(address, footprint);
-    return ((LevelReach) host.levelRanges)
-        .levelRange(address, footprint, host.boundSettings.orElseThrow());
+    return host.levelRanges.levelRange(address, footprint, host.boundSettings.orElseThrow());
   }
 
-  private ReviewWorkspace pickerHost(String design, Optional<Map<String, String>> bound)
+  private ReviewWorkspace pickerHost(String design, Optional<Contributions.LevelSettings> bound)
       throws IOException {
     var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
     host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.STALE));
@@ -277,20 +307,25 @@ class PadPickerTest {
     return host;
   }
 
-  private static Map<String, String> slopes(String slope) {
-    return Map.of(
-        "cut_slope",
-        slope,
-        "fill_slope",
-        slope,
-        "bench_every",
-        "0",
-        "bench_width",
-        "3",
-        "shore_hold",
-        "12",
-        "shore_blend",
-        "20");
+  private static Contributions.LevelSettings slopes(String slope) {
+    return siteGrades(
+        Map.of(
+            "cut_slope",
+            slope,
+            "fill_slope",
+            slope,
+            "bench_every",
+            "0",
+            "bench_width",
+            "3",
+            "shore_hold",
+            "12",
+            "shore_blend",
+            "20"));
+  }
+
+  private static Contributions.LevelSettings siteGrades(Map<String, String> grades) {
+    return new Contributions.LevelSettings(Map.of(), Map.of("earthworks", grades));
   }
 
   private static boolean offers(Contributions.ReachableLevels result, int level) {
@@ -328,11 +363,13 @@ class PadPickerTest {
   }
 
   /// Read the effective grade scalars from the same Engine session.
-  private Map<String, String> retainedGradeSettings() throws Exception {
+  private Contributions.LevelSettings retainedGradeSettings() throws Exception {
     var fields = new Properties();
     fields.load(new StringReader(run("settings")));
-    return fields.stringPropertyNames().stream()
-        .collect(java.util.stream.Collectors.toUnmodifiableMap(name -> name, fields::getProperty));
+    return siteGrades(
+        fields.stringPropertyNames().stream()
+            .collect(
+                java.util.stream.Collectors.toUnmodifiableMap(name -> name, fields::getProperty)));
   }
 
   private String run(String operation) throws Exception {
