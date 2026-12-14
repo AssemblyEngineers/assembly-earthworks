@@ -397,19 +397,22 @@ class StudioContributionsTest {
     String file = "plots/grade.ae";
     String name = water ? "water_2" : "landform_2";
     String kind = water ? "water_body" : "landform";
+    String original = "earthwork grade {\n  areas = []\n  fits = [berm] # preserve\n}\n";
     String finished =
-        "earthwork grade {\n  areas = []\n  fits = [berm] # preserve\n}\n\n"
+        original
+            + "\n"
             + kind
             + " "
             + name
-            + " { points = [[0,0,0], [3,0,4], [4,0,2]] }\n";
+            + " {\n  points = [[0, 0, 0], [3, 0, 4], [4, 0, 2]]\n}\n";
 
     SwingUtilities.invokeAndWait(() -> {
       host.select("grade", file);
-      host.buffer(file, "earthwork grade { areas = [] fits = [berm] }");
+      host.buffer(file, original);
       module.start(host);
       host.drain();
       try {
+        assertTrue(host.tools.get(toolId).unavailableReason().get().isEmpty());
         var before = host.selection().current();
         host.buffer(file, finished);
         host.select(name, file);

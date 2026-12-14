@@ -16,8 +16,7 @@ record SelectedEarthwork(
     Optional<Workspace.SolveState> solveState,
     GroundRead ground,
     Optional<SiteFiles.AppliedReceipt> legacyReceipt,
-    Optional<PadDesign> reach)
-    implements Reading {
+    Optional<PadDesign> reach) {
   /// Bounded by the Studio process, not by a fabricated set of sampled or truncated columns.
   static final int MAX_SOLVED_BYTES = 64 * 1024 * 1024;
 
@@ -58,7 +57,10 @@ record SelectedEarthwork(
           files.legacyStorePresent()
               ? Optional.of(files.appliedReceipt(block.name()))
               : Optional.<SiteFiles.AppliedReceipt>empty();
-      return from(design.blocks(), block, state, ground, legacyReceipt);
+      var earthwork = from(design.blocks(), block, state, ground, legacyReceipt);
+      var drawing =
+          new FittedDrawing(path, block.name(), text, design.fitInsertion(block, earthwork.fits()));
+      return new Reading.Loaded(earthwork, drawing);
     } catch (IllegalArgumentException unreadable) {
       return Reading.Unseen.UNREADABLE;
     }

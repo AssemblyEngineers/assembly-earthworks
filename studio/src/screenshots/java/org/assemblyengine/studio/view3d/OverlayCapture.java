@@ -84,6 +84,7 @@ public final class OverlayCapture extends JPanel {
         new Dimension(getWidth(), getHeight()),
         List.of(),
         false,
-        true);
+        true,
+        _ -> {});
   }
 }

@@ -10,12 +10,13 @@ import earthworks.studio.SurveyBox.Cell;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.AbstractList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import org.assemblyengine.studio.api.ProfileSource.Line;
 import org.assemblyengine.studio.api.ProfileSource.Point;
 import org.assemblyengine.studio.api.Registration;
@@ -155,8 +156,38 @@ class SurfaceReviewTest {
   void independentlyFramedRepeatedColumnsAreRefusedBeforeDrawing() throws Exception {
     var column = new Column(4, 5, 1, 3);
     var repeated = LayeredFixture.solution(2, column, column);
+    var reversed = LayeredFixture.solution(2, column, new Column(4, -5, 1, 3));
     assertThrows(IOException.class, () -> FrozenSurface.read(repeated));
+    assertThrows(IOException.class, () -> FrozenSurface.read(reversed));
     assertThrows(IOException.class, () -> FrozenSurface.read(Arrays.copyOf(repeated, 12)));
+  }
+
+  @Test
+  void equalVolumesDistinguishDisjointExtentsAndOppositeChangesAtOnePosition() throws Exception {
+    var before =
+        FrozenSurface.read(
+            LayeredFixture.solution(
+                2,
+                new Column(-5, 8, 0, 1),
+                new Column(0, -3, 0, 3),
+                new Column(0, 2, 4, 2),
+                new Column(1, 0, 0, 1)));
+    var after =
+        FrozenSurface.read(
+            LayeredFixture.solution(
+                2,
+                new Column(-4, 0, 2, 0),
+                new Column(0, -3, 1, 4),
+                new Column(0, 2, 2, 3),
+                new Column(2, 0, 0, 1)));
+
+    assertEquals(before.cut(), after.cut());
+    assertEquals(before.fill(), after.fill());
+    assertEquals(5, FrozenSurface.cellsMoved(before, after));
+    assertEquals(5, FrozenSurface.cellsMoved(after, before));
+    assertEquals(
+        "Same counts, different cells: 5 cells moved",
+        TerrainComparison.of(after, Optional.of(before)).compact());
   }
 
   @Test
@@ -177,7 +208,10 @@ class SurfaceReviewTest {
 
   @Test
   void oversizedLayersAreNeverPartial() {
-    var columns = Collections.nCopies(EarthworkOverlay.MAX_PRIMITIVES + 1, new Column(0, 0, 0, 1));
+    var columns =
+        IntStream.rangeClosed(0, EarthworkOverlay.MAX_PRIMITIVES)
+            .mapToObj(x -> new Column(x, 0, 0, 1))
+            .toList();
     var surface = new FrozenSurface(columns, 0, columns.size());
     assertEquals(
         Optional.empty(), EarthworkOverlay.displacement(surface, EarthworkOverlay.Terrain.CURRENT));
@@ -185,9 +219,11 @@ class SurfaceReviewTest {
   }
 
   @Test
-  void cancellationStopsTheChecksumShadingAndSectionScans() throws IOException {
+  void cancellationStopsTheChecksumShadingSectionAndComparisonScans() throws IOException {
     var bytes = LayeredFixture.solution(3);
     var surface = FrozenSurface.read(bytes);
+    var reads = new AtomicInteger();
+    var saved = new FrozenSurface(countedColumns(100_000, reads, 0), 0, 100_000);
     Thread.currentThread().interrupt();
     try {
       assertThrows(CancellationException.class, () -> FrozenSurface.read(bytes));
@@ -199,9 +235,45 @@ class SurfaceReviewTest {
           () ->
               TerrainSection.along(
                   surface, new Cell(5, 0, 5), new Cell(6, 0, 5), EarthworkOverlay.Terrain.CURRENT));
+      assertThrows(CancellationException.class, () -> FrozenSurface.cellsMoved(saved, surface));
+      assertEquals(0, reads.get(), "saved columns read after cancellation");
     } finally {
       Thread.interrupted();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void cancellationStopsBothTheSavedAdvanceAndTheProposedTail(boolean scanSaved) {
+    var reads = new AtomicInteger();
+    int cancelAfter = scanSaved ? 1 : 2;
+    var scan = new FrozenSurface(countedColumns(100, reads, cancelAfter), 0, 100);
+    var single = new FrozenSurface(List.of(new Column(scanSaved ? 50 : -1, 0, 0, 1)), 0, 1);
+
+    try {
+      assertThrows(
+          CancellationException.class,
+          () -> FrozenSurface.cellsMoved(scanSaved ? scan : single, scanSaved ? single : scan));
+      assertEquals(cancelAfter, reads.get());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  /// Counts reads independently of timing while standing in for an ordered saved surface.
+  private static List<Column> countedColumns(int count, AtomicInteger reads, int cancelAfter) {
+    return new AbstractList<>() {
+      @Override
+      public Column get(int index) {
+        if (reads.incrementAndGet() == cancelAfter) Thread.currentThread().interrupt();
+        return new Column(index, 0, 0, 1);
+      }
+
+      @Override
+      public int size() {
+        return count;
+      }
+    };
   }
 
   @Test

@@ -10,6 +10,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,7 +31,7 @@ class DesignLayoutTest {
         """
             .replace("\n", "\r\n");
 
-    String edited = DesignFile.read(source).appendFit("grade", "water_1").orElseThrow();
+    String edited = insertFit(source, "water_1").orElseThrow();
 
     assertEquals(
         source.replace("berm # first", "berm, # first").replace("  ]", "    water_1\r\n  ]"),
@@ -50,9 +51,20 @@ class DesignLayoutTest {
   }
 
   private static String appendFit(String source, int number) {
-    var document = DesignFile.read(source);
     String name = String.format(Locale.ROOT, "fitted_%02d", number);
-    return document.appendFit("grade", name).orElseThrow();
+    return insertFit(source, name).orElseThrow();
+  }
+
+  /// Applies the prepared spans directly so this suite can pin layout independently of the host.
+  static Optional<String> insertFit(String source, String name) {
+    var document = DesignFile.read(source);
+    var block = document.earthwork("grade").orElseThrow();
+    var fits = block.body().values().get("fits");
+    var names =
+        fits == null
+            ? List.<String>of()
+            : fits.items().stream().map(DesignFile.Value::word).toList();
+    return document.fitInsertion(block, names).insert(source, name);
   }
 
   /// The line ` fits = [...]` is 119 code points for ten names and 130 for eleven.

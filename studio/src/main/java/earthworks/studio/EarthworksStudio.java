@@ -11,7 +11,6 @@ import java.util.Set;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
-import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.StudioContext;
@@ -33,6 +32,7 @@ public final class EarthworksStudio implements StudioModule {
   private Registration sectionReading;
   private Registration detailsSection;
   private SelectedEarthwork selected;
+  private FittedDrawing fittedDrawing;
   private boolean resolving;
   private String designFailure = "";
   private boolean unreadable;
@@ -147,12 +147,12 @@ public final class EarthworksStudio implements StudioModule {
         this::solve);
   }
 
-  /// Grade and fitted tools can start a new element; the host checks for an open, editable file.
+  /// Grade and fitted tools can start a new element after any selected design has been read. The
+  /// host checks for an open, editable file.
   private Optional<String> unavailable(TerrainCommand command) {
-    if (command.fitted()) return Optional.empty();
-
     var readIssue = designUnavailable();
-    if (readIssue.isPresent() || command == TerrainCommand.GRADE) return readIssue;
+    if (readIssue.isPresent() || command == TerrainCommand.GRADE || command.fitted())
+      return readIssue;
     if (selected == null) return Optional.of(SELECT_EARTHWORK);
     if (command == TerrainCommand.SECTION && displayed == null)
       return Optional.of("Solve the selected earthwork to draw a section through its surface.");
@@ -262,26 +262,13 @@ public final class EarthworksStudio implements StudioModule {
             this::failed);
   }
 
-  /// The worker creates just the fitted block. Add its reference in the same undo step.
+  /// The host already applied the append and may have invalidated the selection read. Retain the
+  /// last prepared spans across that invalidation; only the verified append can use them.
   private void fitFinished(TerrainCommand command, Viewport.Finished finished) {
-    var before = finished.before().elements();
-    var after = finished.after().elements();
-    if (before.size() != 1 || after.size() != 1 || finished.design().isEmpty()) return;
-
-    var source = before.getFirst();
-    var fit = after.getFirst();
-    var design = finished.design().orElseThrow();
-    var file = Optional.of(design.file());
-    if (source.id().equals(fit.id()) || !source.file().equals(file) || !fit.file().equals(file))
-      return;
-
-    DesignFile.read(design.text())
-        .appendFit(source.id(), fit.id())
-        .ifPresent(edited -> {
-          var replacement = new ProposedEdits.Replace(design.file(), design.text(), edited);
-          var proposal = new ProposedEdits.Proposal(command.resultLabel(), List.of(replacement));
-          context.proposedEdits().oneUndoStep(command.id, proposal);
-        });
+    if (fittedDrawing == null) return;
+    fittedDrawing
+        .joinedEdit(command, finished)
+        .ifPresent(proposal -> context.proposedEdits().oneUndoStep(command.id, proposal));
   }
 
   private void sectionFinished(Viewport.Finished finished) {
@@ -351,8 +338,9 @@ public final class EarthworksStudio implements StudioModule {
                 () -> SelectedEarthwork.read(files, path, element),
                 result -> {
                   resolving = false;
-                  if (result instanceof SelectedEarthwork earthwork) {
-                    loaded(earthwork);
+                  if (result instanceof Reading.Loaded ready) {
+                    fittedDrawing = ready.drawing();
+                    loaded(ready.earthwork());
                     return;
                   }
                   // The engine reports the syntax finding; the module just has nothing to show.
@@ -362,7 +350,8 @@ public final class EarthworksStudio implements StudioModule {
                 failure -> {
                   resolving = false;
                   designFailure =
-                      "The selected design file could not be read. Open a readable design file.";
+                      "Studio could not read the selected design file. Check its permissions or"
+                          + " use a smaller design file.";
                   failed(failure);
                 });
   }
@@ -595,6 +584,7 @@ public final class EarthworksStudio implements StudioModule {
   @Override
   public void close() {
     if (context == null) return;
+    fittedDrawing = null;
     if (reading != null) reading.close();
     if (sectionReading != null) sectionReading.close();
     if (levelReach != null) levelReach.close();

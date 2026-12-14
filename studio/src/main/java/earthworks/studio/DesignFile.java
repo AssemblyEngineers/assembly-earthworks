@@ -6,9 +6,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /// Reads design members and preserves source spans for adding a fitted element's name.
 record DesignFile(String text, List<Block> blocks) {
@@ -86,82 +86,124 @@ record DesignFile(String text, List<Block> blocks) {
     return matches.stream().findFirst();
   }
 
-  /// Links a newly drawn element without changing the surrounding design or duplicating a fit.
-  Optional<String> appendFit(String earthwork, String name) {
-    return earthwork(earthwork).flatMap(block -> appendFit(block, name));
+  /// Layout for one selected earthwork. The offsets belong to the exact text passed to read.
+  record FitInsertion(Set<String> names, NameSplice inline, NameSplice wrapped, int inlineLimit) {
+    private FitInsertion(Set<String> names, NameSplice splice) {
+      this(names, splice, splice, Integer.MAX_VALUE);
+    }
+
+    Optional<String> insert(String text, String name) {
+      if (!WORD.matcher(name).matches() || names.contains(name)) return Optional.empty();
+      var splice = name.length() <= inlineLimit ? inline : wrapped;
+      return Optional.of(splice.insert(text, name));
+    }
   }
 
-  /// Keeps an existing name list's comments and wraps inline lists at the canonical limit.
-  private Optional<String> appendFit(Block block, String item) {
-    String unit = unit();
-    String member = "fits";
-    Value value = block.body().values().get(member);
-    if (value == null) {
-      String indent = memberIndent(block);
-      int before = indent.length() + member.length() + " = ".length();
-      return Optional.of(
-          insertMember(block, member, scalarList(List.of(item), indent, before, unit)));
+  /// One splice around the new name. A separate comma keeps a multiline item's comment in place.
+  private record NameSplice(int start, int end, int comma, String prefix, String suffix) {
+    private NameSplice(int start, int end, String prefix, String suffix) {
+      this(start, end, start, prefix, suffix);
     }
-    Items list = listMember(value, member);
-    if (list.values().stream().anyMatch(existing -> existing.scalar().equals(item)))
-      return Optional.empty();
+
+    String insert(String text, String name) {
+      var result =
+          new StringBuilder(
+              text.length()
+                  - (end - start)
+                  + prefix.length()
+                  + name.length()
+                  + suffix.length()
+                  + 1);
+      result.append(text, 0, comma);
+      if (comma != start) result.append(',');
+      return result
+          .append(text, comma, start)
+          .append(prefix)
+          .append(name)
+          .append(suffix)
+          .append(text, end, text.length())
+          .toString();
+    }
+  }
+
+  /// Prepares both layouts before the drawing supplies its name. Only the name length can change
+  /// the choice between an inline list and the formatter's one-name-per-line layout.
+  FitInsertion fitInsertion(Block block, List<String> names) {
+    String unit = unit();
+    String newline = text.contains("\r\n") ? "\r\n" : "\n";
+    Value value = block.body().values().get("fits");
+    if (value == null) return newFitMember(block, unit, newline);
+
+    Items list = listMember(value);
+    var existing = Set.copyOf(names);
     String listIndent = indentation(list.open());
+    String itemIndent = listIndent + unit;
+    boolean hasLayout = hasLayoutText(list);
     if (list.values().isEmpty()) {
-      if (hasLayoutText(list)) return Optional.of(insertAtClose(list, listIndent + unit, item));
-      return Optional.of(
-          replaceList(list, scalarList(List.of(item), listIndent, before(list), unit)));
+      if (hasLayout) return atClosingBracket(list, existing, itemIndent, newline);
+      return replaceFitList(list, names, existing, listIndent, itemIndent, newline);
     }
     if (ownLine(list.close())) {
-      String itemIndent =
-          ownLine(list.lastStart()) ? indentation(list.lastStart()) : listIndent + unit;
-      return Optional.of(insertAtClose(list, itemIndent, item));
+      if (ownLine(list.lastStart())) itemIndent = indentation(list.lastStart());
+      return atClosingBracket(list, existing, itemIndent, newline);
     }
-    if (hasLayoutText(list)) return Optional.of(insert(list.lastEnd(), ", " + item));
-    var items = new ArrayList<String>();
-    for (Value existing : list.values()) items.add(existing.scalar());
-    items.add(item);
-    return Optional.of(replaceList(list, scalarList(items, listIndent, before(list), unit)));
+    if (hasLayout)
+      return new FitInsertion(existing, new NameSplice(list.lastEnd(), list.lastEnd(), ", ", ""));
+    return replaceFitList(list, names, existing, listIndent, itemIndent, newline);
   }
 
-  /// A long fits list uses one name to a line, matching the design formatter.
-  private static String scalarList(List<String> items, String indent, int before, String unit) {
-    String oneLine = items.stream().collect(Collectors.joining(", ", "[", "]"));
-    if (before + oneLine.codePointCount(0, oneLine.length()) <= LINE_LIMIT) return oneLine;
-    String inner = indent + unit;
-    return items.stream().map(item -> inner + item).collect(Collectors.joining(",\n", "[\n", "\n"))
-        + indent
-        + "]";
-  }
-
-  private static Items listMember(Value value, String member) {
+  private static Items listMember(Value value) {
     if (value instanceof Items list) return list;
-    throw new IllegalArgumentException(member + " must be a list.");
+    throw new IllegalArgumentException("fits must be a list.");
   }
 
   /// Creates a member on its own line before the block's closing brace.
-  private String insertMember(Block block, String member, String value) {
+  private FitInsertion newFitMember(Block block, String unit, String newline) {
     int close = block.body().close();
-    String line = memberIndent(block) + member + " = " + value + "\n";
-    if (ownLine(close)) return insert(lineStart(close), line);
-    // A block written on one line gives up the space before its brace to the new line.
-    int start = close;
+    String blockIndent = indentation(close);
+    String memberIndent = blockIndent + unit;
+    String member = memberIndent + "fits = [";
+    boolean separateLine = ownLine(close);
+    int end = separateLine ? lineStart(close) : close;
+    int start = end;
     while (start > 0 && (text.charAt(start - 1) == ' ' || text.charAt(start - 1) == '\t')) start--;
-    String addition = "\n" + line + indentation(close);
-    return text.substring(0, start) + lineEnding(addition) + text.substring(close);
+    String prefix = (separateLine ? "" : newline) + member;
+    String suffix = "]" + newline + (separateLine ? "" : blockIndent);
+    return new FitInsertion(
+        Set.of(),
+        new NameSplice(start, end, prefix, suffix),
+        new NameSplice(
+            start, end, prefix + newline + memberIndent + unit, newline + memberIndent + suffix),
+        LINE_LIMIT - member.length() - 1);
   }
 
-  /// Puts an item on its own line before a closing bracket that has its own line, and separates it
-  /// from the item above with a comma that stays beside that item, ahead of any comment.
-  private String insertAtClose(Items list, String itemIndent, String item) {
-    String added = insert(lineStart(list.close()), itemIndent + item + "\n");
-    if (list.values().isEmpty()) return added;
-    return added.substring(0, list.lastEnd()) + "," + added.substring(list.lastEnd());
+  /// The comma goes immediately after the previous name, even if a comment follows it.
+  private FitInsertion atClosingBracket(
+      Items list, Set<String> existing, String itemIndent, String newline) {
+    int start = lineStart(list.close());
+    int comma = list.values().isEmpty() ? start : list.lastEnd();
+    return new FitInsertion(existing, new NameSplice(start, start, comma, itemIndent, newline));
   }
 
-  private String replaceList(Items list, String replacement) {
-    return text.substring(0, list.open())
-        + lineEnding(replacement)
-        + text.substring(list.close() + 1);
+  /// An inline list without comments can be reflowed without losing any source information.
+  private FitInsertion replaceFitList(
+      Items list,
+      List<String> names,
+      Set<String> existing,
+      String indent,
+      String itemIndent,
+      String newline) {
+    var inline = new StringBuilder("[");
+    var wrapped = new StringBuilder("[").append(newline).append(itemIndent);
+    for (String name : names) {
+      inline.append(name).append(", ");
+      wrapped.append(name).append(',').append(newline).append(itemIndent);
+    }
+    return new FitInsertion(
+        existing,
+        new NameSplice(list.open(), list.close() + 1, inline.toString(), "]"),
+        new NameSplice(list.open(), list.close() + 1, wrapped.toString(), newline + indent + "]"),
+        LINE_LIMIT - before(list) - inline.length() - 1);
   }
 
   /// True when a comment, or text that might be one, sits between the brackets.
@@ -173,10 +215,6 @@ record DesignFile(String text, List<Block> blocks) {
   /// The code points on a list's line ahead of its opening bracket.
   private int before(Items list) {
     return text.codePointCount(lineStart(list.open()), list.open());
-  }
-
-  private String memberIndent(Block block) {
-    return indentation(block.body().close()) + unit();
   }
 
   /// The file's own step of indentation: its smallest, so a continuation line never sets it. A file
@@ -206,15 +244,6 @@ record DesignFile(String text, List<Block> blocks) {
   /// True when nothing but indentation comes before the offset on its line.
   private boolean ownLine(int offset) {
     return text.substring(lineStart(offset), offset).isBlank();
-  }
-
-  private String insert(int offset, String addition) {
-    return text.substring(0, offset) + lineEnding(addition) + text.substring(offset);
-  }
-
-  /// An inserted line ends as the file's lines do, so a CRLF file stays CRLF.
-  private String lineEnding(String addition) {
-    return text.contains("\r\n") ? addition.replace("\n", "\r\n") : addition;
   }
 
   /// A forward-only token reader. Delimiters in strings and comments are never edit positions.

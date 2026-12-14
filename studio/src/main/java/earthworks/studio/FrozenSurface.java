@@ -8,8 +8,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
@@ -18,7 +18,8 @@ import java.util.zip.CRC32;
 /// Heights recorded in a frozen solution. Exact vegetation and material writes are not earth
 /// volume. `content` fingerprints everything the solution writes (materials, faces and plants as
 /// well as heights) but not the design inputs it was made from, so two solves of different designs
-/// with the same result share it. It is empty for a surface not read from a file.
+/// with the same result share it. It is empty for a surface not read from a file. Columns are in
+/// strictly increasing signed (x, z) order.
 record FrozenSurface(List<Column> columns, long cut, long fill, String content, ExactEdits exact) {
   record ExactEdits(CellLocations cleared, CellLocations placed, CellLocations restored) {
     static final ExactEdits NONE =
@@ -233,28 +234,52 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
   /// of change. When the two cut the same number of cells and fill the same number, as many cells
   /// left the earlier result as joined this one, so this is how many moved.
   static long cellsMoved(FrozenSurface before, FrozenSurface after) {
-    var earlier = new HashMap<Long, Column>();
-    for (var column : before.columns()) earlier.put(key(column), column);
+    checkActive();
+    var earlier = before.columns().iterator();
+    var later = after.columns().iterator();
+    Column current = nextColumn(later);
+    if (current == null) return 0;
+
+    Column previous = nextColumn(earlier);
     long moved = 0;
-    for (var column : after.columns()) {
-      checkActive();
-      var old = earlier.get(key(column));
-      var prior =
-          old != null && old.cutting() == column.cutting() ? old.displacement() : List.<Band>of();
-      for (var band : column.displacement()) {
-        moved += band.size();
-        for (var previous : prior) moved -= band.overlap(previous);
-      }
+    while (current != null) {
+      // A saved-only column contributes no new displacement. Leave any saved-only tail unread.
+      while (previous != null && comparePosition(previous, current) < 0)
+        previous = nextColumn(earlier);
+      var matching = previous != null && comparePosition(previous, current) == 0 ? previous : null;
+      moved += addedCells(matching, current);
+      current = nextColumn(later);
     }
     return moved;
   }
 
-  private static long key(Column column) {
-    return (long) column.x() << 32 | (column.z() & 0xffffffffL);
+  /// Checks cancellation before consuming either reader, including any proposed-only tail.
+  private static Column nextColumn(Iterator<Column> columns) {
+    checkActive();
+    return columns.hasNext() ? columns.next() : null;
+  }
+
+  /// A proposed-only column, or a change from cut to fill (or vice versa), has no prior overlap.
+  private static long addedCells(Column previous, Column current) {
+    var prior =
+        previous != null && previous.cutting() == current.cutting()
+            ? previous.displacement()
+            : List.<Band>of();
+    long added = 0;
+    for (var band : current.displacement()) {
+      added += band.size();
+      for (var old : prior) added -= band.overlap(old);
+    }
+    return added;
+  }
+
+  private static int comparePosition(Column first, Column second) {
+    int x = Integer.compare(first.x(), second.x());
+    return x != 0 ? x : Integer.compare(first.z(), second.z());
   }
 
   private static void requireSuccessor(Column before, Column after) throws IOException {
-    if (after.x() < before.x() || after.x() == before.x() && after.z() <= before.z())
+    if (comparePosition(before, after) >= 0)
       throw new IOException("Solved columns repeat or are out of order.");
   }
 

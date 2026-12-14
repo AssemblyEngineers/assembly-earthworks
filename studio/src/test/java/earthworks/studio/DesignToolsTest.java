@@ -40,9 +40,7 @@ class DesignToolsTest {
 
         landform landform_1 { shape = hill points = [] height = 1 }
         """;
-    var file = DesignFile.read(source);
-
-    String edited = file.appendFit("grade", "landform_1").orElseThrow();
+    String edited = DesignLayoutTest.insertFit(source, "landform_1").orElseThrow();
 
     assertEquals(
         """
@@ -57,9 +55,8 @@ class DesignToolsTest {
 
   @Test
   void aFitAlreadyInTheListDoesNotRequestAnotherEdit() {
-    var file = DesignFile.read("earthwork grade { areas = [] fits = [water_1] }");
-
-    var edit = file.appendFit("grade", "water_1");
+    String source = "earthwork grade { areas = [] fits = [water_1] }";
+    var edit = DesignLayoutTest.insertFit(source, "water_1");
 
     assertTrue(edit.isEmpty());
   }

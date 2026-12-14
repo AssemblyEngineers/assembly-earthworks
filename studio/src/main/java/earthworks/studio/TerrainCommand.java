@@ -98,6 +98,15 @@ enum TerrainCommand {
     return this == LANDFORM || this == LANDFORM_LINE || this == WATER || this == WATER_CHANNEL;
   }
 
+  /// The only kind that this fitted command can append as a new drawing.
+  String fittedKind() {
+    return switch (this) {
+      case LANDFORM, LANDFORM_LINE -> "landform";
+      case WATER, WATER_CHANNEL -> "water_body";
+      default -> throw new IllegalStateException("Expected a fitted drawing.");
+    };
+  }
+
   boolean paletteOnly() {
     return this == LANDFORM_LINE || this == WATER_CHANNEL;
   }

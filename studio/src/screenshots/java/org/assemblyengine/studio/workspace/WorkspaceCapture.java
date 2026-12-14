@@ -66,7 +66,7 @@ public final class WorkspaceCapture implements ActionContext, AutoCloseable {
             selection,
             (_, _) -> {},
             name -> name.equals("grade") ? stops : List.of(),
-            _ -> {},
+            (_, _) -> {},
             _ -> {});
 
     for (var action : registered.values())

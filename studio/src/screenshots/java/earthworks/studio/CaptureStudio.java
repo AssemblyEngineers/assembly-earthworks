@@ -44,6 +44,8 @@ final class CaptureStudio {
   /// Runs the host's vector renderer on the event thread without starting OpenGL.
   public static void main(String[] args) throws Exception {
     Files.createDirectories(OUTPUT);
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+    FixtureDiscovery.verify(new ReviewWorkspace(new StudioTokens()));
     for (Theme theme : Theme.values()) {
       var capture =
           new FutureTask<Void>(() -> {
@@ -240,7 +242,7 @@ final class CaptureStudio {
       throw new AssertionError("Landforms to fit does not scroll in the host Inspector");
     frame.fits(List.of("berm"));
 
-    host.buffer("grade.ae", "earthwork grade { areas = [] fits = [\"berm\"] }");
+    host.buffer("grade.ae", "earthwork grade { areas = [] fits = [berm] }");
     host.binary.put("data/solved/grade.solved", saved);
     host.binary.put("data/stores/earthworks/grade/ground.aeground", new byte[] {1});
     host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.STALE));
