@@ -139,8 +139,7 @@ tasks.register('fixtureSite', Exec) {
     commandLine 'python3', 'tests/fixture.py', 'install', runtime,
         componentJar.get().asFile, fixtureDirectory.get().asFile
 }
-// The real plan of a version 4 solved file needs the example road component, which holds the
-// hand-written opening that a channel crosses.
+// The plan fixture fits a channel through an opening contributed by the road component.
 def roadJar = layout.buildDirectory.file('libs/roadfixture.jar')
 tasks.register('planTest', Exec) {
     dependsOn 'fixtureSite', ':roadEngine:roadJar'
@@ -153,6 +152,13 @@ tasks.register('basinHistoryTest', Exec) {
     dependsOn 'fixtureSite'
     commandLine 'python3', 'tests/basin_history.py', runtime, fixtureDirectory.get().asFile
 }
+tasks.register('wetContactTest', Exec) {
+    group = 'verification'
+    description = 'Checks dry excavation and stale wet faces in offline captures.'
+    dependsOn 'fixtureSite', ':roadEngine:roadJar'
+    commandLine 'python3', 'tests/wet_contact.py', runtime, fixtureDirectory.get().asFile,
+        roadJar.get().asFile
+}
 tasks.register('overlapTest', Exec) {
     dependsOn 'fixtureSite'
     commandLine 'python3', 'tests/overlap.py', runtime, fixtureDirectory.get().asFile
@@ -160,6 +166,6 @@ tasks.register('overlapTest', Exec) {
 
 tasks.assemble { dependsOn earthworksJar, ':roadEngine:roadJar' }
 tasks.check {
-    dependsOn 'fixtureTests', 'planTest', 'basinHistoryTest', 'overlapTest', ':roadEngine:roadJar'
+    dependsOn 'fixtureTests', 'planTest', 'basinHistoryTest', 'wetContactTest', 'overlapTest', ':roadEngine:roadJar'
     dependsOn subprojects.collect { it.tasks.named('check') }
 }

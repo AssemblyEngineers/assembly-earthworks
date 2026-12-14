@@ -40,7 +40,8 @@ final class Materials {
       int faces = grade.faceMask[i];
       if (grade.hasOpening[i]) {
         rows.add(openedRow(ground, grade, i, y, donors[i], states));
-      } else if (grade.water != null && grade.water.needsLining(i, grade, y)) {
+      } else if (grade.water != null
+          && grade.water.usesStandaloneLining(i, y, grade.isFittedFormation[i])) {
         var lining = grade.water.lining(i, y);
         if (y != before || faces != 0 || !lining.isEmpty()) {
           rows.add(new Layered(ground.worldX[i], ground.worldZ[i], before, y, faces, lining));
@@ -196,7 +197,7 @@ final class Materials {
     Arrays.fill(donors, UNSAMPLED);
     if (grade.water != null) {
       for (int i = 0; i < ground.columnCount; i++) {
-        if (grade.water.needsLining(i, grade, target[i])) {
+        if (grade.water.usesStandaloneLining(i, target[i], grade.isFittedFormation[i])) {
           donors[i] = BASIN;
         }
       }

@@ -4,8 +4,6 @@ import static earthworks.authoring.Grade.heldGround;
 import static earthworks.authoring.Grade.heldGroundSubject;
 import static earthworks.authoring.Grade.numberText;
 import static earthworks.authoring.Ground.AIR;
-import static earthworks.authoring.Ground.DX;
-import static earthworks.authoring.Ground.DZ;
 import static earthworks.authoring.Ground.SOIL;
 import static earthworks.authoring.Ground.air;
 import static earthworks.authoring.Ground.fluid;
@@ -102,7 +100,7 @@ final class TerrainCheck {
 
     removeVegetation(reconstructedCells, vegetation);
     for (var row : edits.rows()) {
-      applyColumn(reconstructedCells, finalTopY, soilCheckColumns, row, exact);
+      applyColumn(reconstructedCells, finalTopY, row, exact);
     }
     if (!exact.openingClears().isEmpty()) {
       throw stopped(
@@ -115,13 +113,11 @@ final class TerrainCheck {
       water.verify(reconstructedCells, edits.sources(), biomes);
     }
 
-    // Support applies to every changed surface. Only after checking it may a lined bed
-    // leave the soil mask: its specified shore material is not terrestrial soil.
+    // Support applies to every changed surface, including those with specified lining.
     for (int i = 0; i < surveyedGround.columnCount; i++) {
       verifySurface(reconstructedCells[i], finalTopY, i);
-      if (water != null && water.isBedColumn(i)) {
-        soilCheckColumns[i] = false;
-      }
+      soilCheckColumns[i] =
+          finalTopY[i] != surveyedGround.intactTopY[i] && !usesStandaloneLining(i, finalTopY[i]);
     }
     verifySoil(finalTopY, reconstructedCells, soilCheckColumns);
     return exact;
@@ -275,11 +271,7 @@ final class TerrainCheck {
 
   /// Replays a column's natural cut and material writes before measuring its actual new surface.
   private void applyColumn(
-      String[][] reconstructedCells,
-      int[] finalTopY,
-      boolean[] soilCheckColumns,
-      Layered row,
-      WriteFootprint exact) {
+      String[][] reconstructedCells, int[] finalTopY, Layered row, WriteFootprint exact) {
     int column = surveyedGround.at(row.x(), row.z());
     if (column < 0) {
       throw surveyedGround.noAreaCovers(row.x(), row.intactY(), row.z());
@@ -309,8 +301,7 @@ final class TerrainCheck {
 
     int top = verifyReplayedHeight(blocks, column, intact, target);
     finalTopY[column] = top;
-    soilCheckColumns[column] = intact != top;
-    if (soilCheckColumns[column] && target < surveyedGround.maxY) {
+    if (intact != top && target < surveyedGround.maxY) {
       String above = blocks[target + 1 - surveyedGround.minY];
       if (!air(above) && !fluid(above) && !Forest.crown(above)) {
         throw surveyedGround.stop(
@@ -350,6 +341,7 @@ final class TerrainCheck {
         throw stopped(cell, "An opening clear is missing or does not match the surveyed ground.");
       }
       writeAllowed(column, y);
+      verifyDryExcavation(column, y, "opening");
       blocks[y - surveyedGround.minY] = AIR;
     }
   }
@@ -435,7 +427,7 @@ final class TerrainCheck {
   private void applyCut(String[] blocks, int column, int target, int intact) {
     for (int y = target + 1; y <= intact; y++) {
       writeAllowed(column, y);
-      verifyDryCut(column, y);
+      verifyDryExcavation(column, y, "cut");
       String existing = blocks[y - surveyedGround.minY];
       if (!surveyedGround.natural.contains(existing) && !air(existing)) {
         throw surveyedGround.stop("The cut cannot remove this block: " + existing + ".", column, y);
@@ -634,19 +626,11 @@ final class TerrainCheck {
     return surveyedGround.natural.contains(block) || fluid(block) || Forest.organism(block);
   }
 
-  /// A cut may not meet fluid on any of its six faces, even below the surface.
-  private void verifyDryCut(int column, int y) {
-    int x = surveyedGround.worldX[column];
-    int z = surveyedGround.worldZ[column];
-    if (surveyedGround.waterAt(x, y, z)
-        || surveyedGround.waterAt(x, y + 1, z)
-        || surveyedGround.waterAt(x, y - 1, z)) {
-      throw surveyedGround.stop("The cut touches water, lava or another wet block.", column, y);
-    }
-    for (int direction = 0; direction < 4; direction++) {
-      if (surveyedGround.waterAt(x + DX[direction], y, z + DZ[direction])) {
-        throw surveyedGround.stop("The cut touches water, lava or another wet block.", column, y);
-      }
+  /// Dry excavation must leave captured fluid sealed, even below the intact surface.
+  private void verifyDryExcavation(int column, int y, String operation) {
+    if (surveyedGround.hasWetContact(column, y)) {
+      throw surveyedGround.stop(
+          "The " + operation + " touches water, lava or another wet block.", column, y);
     }
   }
 
@@ -775,7 +759,7 @@ final class TerrainCheck {
     Map<List<String>, Integer> profiles = new HashMap<>();
     Map<String, Integer> surfaces = new HashMap<>();
     for (int i = rim.nextSetBit(0); i >= 0; i = rim.nextSetBit(i + 1)) {
-      if (surveyedGround.wet[i] || isLining(i, finalTopY[i])) {
+      if (surveyedGround.wet[i] || usesStandaloneLining(i, finalTopY[i])) {
         continue;
       }
       int y = surveyedGround.intactTopY[i];
@@ -808,15 +792,9 @@ final class TerrainCheck {
     return profiles.keySet().stream().min(order).orElseThrow();
   }
 
-  /// Excludes deliberate linings: the water design supplies their material, so they cannot testify
-  /// to the soil profile of intact dry ground.
-  private boolean isLining(int column, int target) {
-    return water != null
-        && (water.isBedColumn(column)
-            || water.isBankColumn(column)
-                && !isFittedFormation[column]
-                && target == surveyedGround.intactTopY[column]
-                && !surveyedGround.kept[column]);
+  /// Lined surfaces use their specified material and contribute neither a patch member nor a vote.
+  private boolean usesStandaloneLining(int column, int target) {
+    return water != null && water.usesStandaloneLining(column, target, isFittedFormation[column]);
   }
 
   /// Compares layers in surface-to-backing order, giving a strict order even for tied votes.

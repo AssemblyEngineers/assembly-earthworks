@@ -506,20 +506,44 @@ final class Ground {
   /// Records the exact captured state for plan preflight, including when the intact survey replayed
   /// an original here. The Engine does not record the survey's block ID reads.
   void observeCapturedState(int column, int y) {
+    observeCapturedState(worldX[column], y, worldZ[column]);
+  }
+
+  private void observeCapturedState(int x, int y, int z) {
     try {
-      capturedWorld.blockState(worldX[column], y, worldZ[column]);
+      capturedWorld.blockState(x, y, z);
     } catch (IllegalStateException unknown) {
-      throw stop(
-          "The ground capture is missing a block needed to check water containment. Details: "
+      throw new Refusal(
+          "The ground capture is missing a block needed to check water contact or containment. "
               + unknown.getMessage(),
-          column,
-          y);
+          cell(x, y, z));
     }
   }
 
-  /// Conservatively infers waterlogging from the captured water level or a face neighbour.
+  /// Checks the excavated cell and all six faces against intact ground before replay introduces any
+  /// planned water. Exact observations bind the result to the current capture even when accepted
+  /// history supplies an original block for the check.
+  boolean hasWetContact(int column, int y) {
+    int x = worldX[column];
+    int z = worldZ[column];
+    if (waterAt(x, y, z, true) || waterAt(x, y + 1, z, true) || waterAt(x, y - 1, z, true)) {
+      return true;
+    }
+    for (int direction = 0; direction < DX.length; direction++) {
+      if (waterAt(x + DX[direction], y, z + DZ[direction], true)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   boolean waterAt(int x, int y, int z) {
-    String block = read(x, y, z);
+    return waterAt(x, y, z, false);
+  }
+
+  /// Conservatively infers waterlogging from the captured water level or a face neighbour.
+  private boolean waterAt(int x, int y, int z, boolean observe) {
+    String block = readWaterEvidence(x, y, z, observe);
     if (fluid(block)) {
       return true;
     }
@@ -531,11 +555,21 @@ final class Ground {
     }
 
     for (int direction = 0; direction < DX.length; direction++) {
-      if (fluid(read(x + DX[direction], y, z + DZ[direction]))) {
+      if (fluid(readWaterEvidence(x + DX[direction], y, z + DZ[direction], observe))) {
         return true;
       }
     }
-    return fluid(read(x, y - 1, z)) || fluid(read(x, y + 1, z));
+    return fluid(readWaterEvidence(x, y - 1, z, observe))
+        || fluid(readWaterEvidence(x, y + 1, z, observe));
+  }
+
+  /// Observes local inputs to the waterlogging inference when they can affect a plan.
+  private String readWaterEvidence(int x, int y, int z, boolean observe) {
+    String block = read(x, y, z);
+    if (observe) {
+      observeCapturedState(x, y, z);
+    }
+    return block;
   }
 
   boolean in(Box box, int column) {

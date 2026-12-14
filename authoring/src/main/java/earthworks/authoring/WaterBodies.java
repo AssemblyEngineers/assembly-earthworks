@@ -474,22 +474,23 @@ final class WaterBodies {
     return body != null && y > body.bedTopY && y <= body.sourceTopY;
   }
 
-  /// Keeps fitted formations, changed bank heights and protected banks out of the lining pass.
+  /// Identifies columns whose surface comes from the water lining instead of the soil profile.
   ///
-  /// A bed under an opening is lined by its fitted row, which also fills the road above it.
-  boolean needsLining(int column, Grade grade, int target) {
-    return isBedColumn(column) && !grade.hasOpening[column]
-        || isBankColumn(column)
-            && !grade.isFittedFormation[column]
-            && target == surveyedGround.intactTopY[column]
-            && !surveyedGround.kept[column];
+  /// Footprint validation requires an opening where a bed crosses a fitted column. The fitted row
+  /// lines that bed below the opening, and its roof stays part of the surrounding soil patch.
+  boolean usesStandaloneLining(int column, int target, boolean fittedFormation) {
+    return !fittedFormation
+        && (isBedColumn(column)
+            || isBankColumn(column)
+                && target == surveyedGround.intactTopY[column]
+                && !surveyedGround.kept[column]);
   }
 
   /// Lines only natural bank faces that survive grading and are not already the shore material.
   boolean replacesSurface(int column, Grade grade, int target) {
     var body = bodyByBankColumn[column];
     if (body == null
-        || !needsLining(column, grade, target)
+        || !usesStandaloneLining(column, target, grade.isFittedFormation[column])
         || target <= body.bedTopY
         || target > body.sourceTopY + 1) {
       return false;

@@ -165,6 +165,32 @@ final class OpeningTest {
     }
 
     @Test
+    void aChannelDoesNotSplitTheSoilVoteOfARaisedRoad() throws Exception {
+      for (int x = 6; x <= 10; x++) {
+        for (int z = 0; z <= 10; z++) {
+          world.captureBlock(x, 5, z, "minecraft:stone");
+          world.captureBlock(x, 4, z, "minecraft:stone");
+        }
+      }
+      var road = roadStripOpenAt(BED_Y + 1, LEVEL + 1, CROSSING);
+      world.allowSlopes(3);
+      world.fitRoadOnly(road);
+      var roadOnly = world.apply(solved(world.solve(solver)));
+
+      world.fitRoadAndChannel(road);
+      var crossing = world.apply(solved(world.solve(solver)));
+
+      assertWatertight(crossing);
+      for (int x = 2; x <= 7; x++) {
+        assertEquals("minecraft:grass_block", at(roadOnly, x, ROAD_TOP, 5));
+        assertEquals(at(roadOnly, x, ROAD_TOP, 5), at(crossing, x, ROAD_TOP, 5));
+        assertEquals(at(roadOnly, x, ROAD_TOP - 1, 5), at(crossing, x, ROAD_TOP - 1, 5));
+      }
+      assertEquals("minecraft:sand", at(crossing, 4, BED_Y, 5), "bed beneath the roof");
+      assertEquals("minecraft:sand", at(crossing, 4, BED_Y, 4), "standalone bed");
+    }
+
+    @Test
     void openingMayEndAtTheWaterLevel() throws Exception {
       world.fitRoadAndChannel(roadStripOpenAt(BED_Y + 1, LEVEL, CROSSING));
       world.allowSlopes(3);
@@ -409,6 +435,20 @@ final class OpeningTest {
       String reason = stopReason(world.solve());
 
       assertTrue(reason.contains("protection"), reason);
+    }
+
+    @Test
+    void refusesToOpenAFaceOfWaterBelowIntactGround() throws Exception {
+      world.fitRoadOnly(roadBlock().opening(5, 5, 3, 4));
+      world.captureBlock(6, 3, 5, WATER);
+      world.allowSlopes(5);
+
+      var stopped = assertInstanceOf(Stopped.class, world.solve());
+
+      assertEquals(1, stopped.stops().size());
+      var stop = stopped.stops().getFirst();
+      assertEquals(Ground.cell(5, 3, 5), stop.box());
+      assertTrue(stop.reason().contains("The opening touches water"), stop::reason);
     }
 
     @Test
