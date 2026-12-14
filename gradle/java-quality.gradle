@@ -13,6 +13,13 @@ sourceRoots.addAll(['build-logic/src', 'gate-checks/src', 'fixtures', 'conforman
 // Nested test projects contribute their own src roots above. Omit their build directories.
 sourceRoots.add(fileTree('tests') { include '*.java' })
 
+// With parallel execution a root check can otherwise read a subproject mid-format.
+// Ordering keeps standalone checks read-only when no formatter was requested.
+def formatters = allprojects.collect { project ->
+    project.tasks.matching { it.name == 'spotlessApply' }
+}
+tasks.withType(Checkstyle).configureEach { mustRunAfter formatters }
+
 def javaQuality = tasks.register('javaQuality', Checkstyle) {
     group = 'verification'
     description = 'Checks Java style, method length and control flow across the repository.'
