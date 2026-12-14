@@ -1,5 +1,4 @@
 """Independent golden payload, a one-chunk offline site, and real ae plan assertions."""
-import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -12,9 +11,9 @@ import sys
 import tempfile
 from threading import Timer
 import zlib
-from urllib.parse import unquote, urlparse
 from zipfile import ZipFile
 
+from fixture_acceptance import accept_fixture
 from fixture_publication import private_site, staging_site
 from fixture_runtime import (
     DEFAULT_RUNTIME,
@@ -80,68 +79,6 @@ def run(ae,site,*args,expect=0):
     if result.returncode != expect:
         raise AssertionError(f'{args}: wanted {expect}, got {result.returncode}\n{result.stdout}\n{result.stderr}')
     return [json.loads(line) for line in result.stdout.splitlines()]
-
-def accept_fixture(site, result, element, member, component):
-    """Consume a closed-document offer in an exclusively owned test site, never a user's site."""
-    site = site.resolve(strict=True)
-    assert result['outcome'] == 'done' and result['refused'] is None, result
-    solved, *stores = result['edit']['documentChanges']
-    job = result['job']
-    assert re.fullmatch('[a-f0-9]{64}', job) and re.fullmatch('[a-z][a-z0-9_]*', element)
-    stage = site/'.ae/jobs'/job
-    def path(uri):
-        parsed = urlparse(uri)
-        assert parsed.scheme == 'file' and not (parsed.netloc or parsed.query or parsed.fragment), uri
-        p = Path(unquote(parsed.path))
-        assert p.is_relative_to(site) and p == p.resolve(), p
-        return p
-    def digest(data): return 'sha256:' + sha(data)
-    lock = site/'.ae/solver-store-accept.lock'
-    with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'r+b') as held:
-        fcntl.lockf(held, fcntl.LOCK_EX)
-        assert not (site/'.ae/solver-store-accept.pending').exists()
-        assert solved['kind'] == 'solvedFile' and solved['version'] is None
-        doc = path(solved['designUri'])
-        assert doc == site/(element+'.ae') and digest(doc.read_bytes()) == solved['designFingerprint']
-        source = path(solved['oldUri']); dest = path(solved['newUri'])
-        assert source == stage/'solution' and dest == site/'data/solved'/(element+'.'+member)
-        payload = source.read_bytes()
-        assert digest(payload) == solved['solutionFingerprint']
-        assert (digest(dest.read_bytes()) if dest.exists() else None) == solved['previousFingerprint']
-        updates = {dest: payload}
-        if component == 'earthworks':
-            store, = stores
-            directory = 'data/stores/earthworks'; root = site/directory
-            assert root == root.resolve() and store['kind'] == 'solverStore' and store['directory'] == directory
-            assert all(store[k] == solved[k] for k in ('solutionFingerprint','designFingerprint'))
-            entries = []
-            for p in sorted(root.rglob('*'), key=lambda p: p.relative_to(root).as_posix()):
-                assert p == p.resolve()
-                if p.is_file(): entries.append([p.relative_to(root).as_posix(), digest(p.read_bytes())])
-            assert digest(canonical(entries)) == store['fingerprint']
-            ground, = store['files']; name = element+'/ground.aeground'
-            src = path(ground['oldUri']); dst = path(ground['newUri'])
-            assert ground['path'] == name and src == stage/'store'/name and dst == root/name
-            updates[dst] = src.read_bytes()
-            assert digest(updates[dst]) == ground['fingerprint']
-        else:
-            assert component == 'roadfixture' and not stores
-        previous = {p: p.read_bytes() if p.exists() else None for p in updates}
-        created = set()
-        try:
-            for p, data in updates.items():
-                parent = p.parent
-                while not parent.exists():
-                    created.add(parent); parent = parent.parent
-                p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(data)
-        except OSError:
-            for p, old in previous.items():
-                if old is None: p.unlink(missing_ok=True)
-                else: p.write_bytes(old)
-            for d in sorted(created, key=lambda p: len(p.parts), reverse=True):
-                if d.exists(): d.rmdir()
-            raise
-    return sha(payload)
 
 def selectors(site, backing):
     registry, snapshot = world(site, backing)
@@ -303,9 +240,6 @@ def verify_survey(ae, source):
                   .replace('level = -60 }\n  ]', 'level = -60 },\n    { box = { min = [11, -64, 11] max = [11, -56, 12] } level = -61 }\n  ]'))
         assert edited.count('[11, -64, 11]') == 2, edited
         design.write_text(edited)
-        # A fresh pair, as accept_fixture only accepts into an empty store.
-        shutil.rmtree(site/'data/stores')
-        (site/'data/solved/grade.solved').unlink()
         result = solve_example(ae, site, selectors(site, 'stone'))
         accept_fixture(site, result, 'grade', 'solved', 'earthworks')
         surveyed = survey((site/'data/stores/earthworks/grade/ground.aeground').read_bytes())

@@ -94,6 +94,9 @@ compares its water with the band that the runtime's own extension API lays for t
 (`tests/PathBand.java`). It checks own, named (`fits` and `edges`), settings and payload
 changes. Refused plans carry a blocking manifest, not necessarily a nonzero exit status.
 Data-only elements declared with `ElementKind.dataOnly` receive no `AE5007 sets_no_cells` finding, so the flat fixture plans with no findings.
+The `basinHistoryTest` task simulates later captures from the plan's writes. It checks a
+change of lining before and after the new plan takes effect, exact restoration after removal,
+and refusal to plan when the water level, bank or supporting ground has changed.
 The fixture also asks `ae serve` for each kind's Inspector settings and for the site settings.
 It checks the wording, units, defaults, groups, minimums, maximums, item names, choices,
 coordinates and inherited values against the expected presentation data.

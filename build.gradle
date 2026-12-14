@@ -139,6 +139,12 @@ tasks.register('planTest', Exec) {
     commandLine 'python3', 'tests/fixture.py', 'verify', runtime, fixture.get().asFile,
         roadJar.get().asFile
 }
+tasks.register('basinHistoryTest', Exec) {
+    group = 'verification'
+    description = 'Checks water containment and exact restoration across offline captures.'
+    dependsOn 'fixtureSite'
+    commandLine 'python3', 'tests/basin_history.py', runtime, fixture.get().asFile
+}
 tasks.register('overlapTest', Exec) {
     dependsOn 'fixtureSite'
     commandLine 'python3', 'tests/overlap.py', runtime, fixture.get().asFile
@@ -146,6 +152,6 @@ tasks.register('overlapTest', Exec) {
 
 tasks.assemble { dependsOn ':engine:jar', ':roadEngine:roadJar' }
 tasks.check {
-    dependsOn 'fixtureTests', 'planTest', 'overlapTest', ':roadEngine:roadJar'
+    dependsOn 'fixtureTests', 'planTest', 'basinHistoryTest', 'overlapTest', ':roadEngine:roadJar'
     dependsOn subprojects.collect { it.tasks.named('check') }
 }
