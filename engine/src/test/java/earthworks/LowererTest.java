@@ -45,7 +45,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/// Pins the forms and refusals from all three frozen solution versions without a world.
+/// Pins the legacy layouts and payload refusals without a world.
 final class LowererTest {
   private static final BlockState DIRT = new BlockState("minecraft:dirt", Map.of());
   private static final BlockState PLANT =
@@ -488,8 +488,8 @@ final class LowererTest {
             () -> versionFour(new OpenedColumn(base, 2, 3, 5), ExactEdits.NONE),
             "Saved solution is damaged: a column opening count of 2 at x=0, z=0."),
         new MalformedPayload(
-            "v5 is not supported",
-            () -> versionWithNumber(5, FILL),
+            "v6 is not supported",
+            () -> versionWithNumber(6, FILL),
             "Saved solution uses an unsupported file type or version."));
   }
 

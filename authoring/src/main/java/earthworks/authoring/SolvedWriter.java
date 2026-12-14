@@ -23,6 +23,7 @@ public final class SolvedWriter {
   private static final int UNIFORM_VERSION = 1;
   private static final int LAYERED_EXACT_VERSION = 3;
   private static final int LAYERED_OPENINGS_VERSION = 4;
+  private static final int LAYERED_RESTORATIONS_VERSION = 5;
   private static final int DIGEST_BYTES = 32;
   private static final int MAX_TOKEN_BYTES = 255;
 
@@ -40,6 +41,9 @@ public final class SolvedWriter {
 
   /// Associates an exact cell with its replacement state or its expected state for removal.
   public record Placement(Cell cell, BlockState material) {}
+
+  /// Reinstates the exact original state at a retired write, guarded by its verified predecessor.
+  record Restoration(Cell cell, BlockState predecessor, BlockState original) {}
 
   private static final Comparator<Cell> CELL_ORDER =
       Comparator.comparingInt(Cell::x).thenComparingInt(Cell::z).thenComparingInt(Cell::y);
@@ -126,19 +130,21 @@ public final class SolvedWriter {
     }
   }
 
-  /// Writes strictly ordered `(x, z)` rows and their already-ordered runs, sorting only the exact
-  /// removals and placements.
+  /// V5 follows the v4 layout and appends sorted restoration cells with predecessor and original
+  /// palette indexes. Ordinary clears and placements keep their previous wire layout.
   static void layered(
       OutputStream output,
       Element captured,
       List<Layered> rows,
       List<Placement> clears,
-      List<Placement> placements)
+      List<Placement> placements,
+      List<Restoration> restorations)
       throws IOException {
     var removals = sorted(clears, Comparator.comparing(Placement::cell, CELL_ORDER));
     var additions = sorted(placements, Comparator.comparing(Placement::cell, CELL_ORDER));
+    var retired = sorted(restorations, Comparator.comparing(Restoration::cell, CELL_ORDER));
 
-    // Preserve first use across canonical rows and runs, then exact removals, then placements.
+    // Palette order follows the first reference in the wire layout.
     var palette = new LinkedHashMap<BlockState, Integer>();
     for (var column : rows) {
       for (var run : column.runs) {
@@ -151,15 +157,30 @@ public final class SolvedWriter {
     for (var addition : additions) {
       palette.computeIfAbsent(addition.material, _ -> palette.size());
     }
+    for (var restoration : retired) {
+      palette.computeIfAbsent(restoration.predecessor, _ -> palette.size());
+      palette.computeIfAbsent(restoration.original, _ -> palette.size());
+    }
 
     var checksum = new CRC32();
     var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
-    boolean anyOpening = rows.stream().anyMatch(Layered::hasOpening);
-    header(data, captured, palette, anyOpening ? LAYERED_OPENINGS_VERSION : LAYERED_EXACT_VERSION);
-    writeLayeredColumns(data, rows, palette, anyOpening);
+    int version = layeredVersion(rows, retired);
+    header(data, captured, palette, version);
+    writeLayeredColumns(data, rows, palette, version >= LAYERED_OPENINGS_VERSION);
     writePlacements(data, removals, palette);
     writePlacements(data, additions, palette);
+    if (version == LAYERED_RESTORATIONS_VERSION) {
+      writeRestorations(data, retired, palette);
+    }
     writeChecksum(output, checksum);
+  }
+
+  /// Solutions with no restorations still use the smallest layout that carries their rows.
+  private static int layeredVersion(List<Layered> rows, List<Restoration> restorations) {
+    if (!restorations.isEmpty()) return LAYERED_RESTORATIONS_VERSION;
+    return rows.stream().anyMatch(Layered::hasOpening)
+        ? LAYERED_OPENINGS_VERSION
+        : LAYERED_EXACT_VERSION;
   }
 
   /// Emits material runs in their column order, after the column bounds, grade faces and, in
@@ -199,6 +220,18 @@ public final class SolvedWriter {
     for (var placement : placements) {
       cell(data, placement.cell);
       data.writeInt(palette.get(placement.material));
+    }
+  }
+
+  /// Stores the exact predecessor before the state it authorizes the cell to restore.
+  private static void writeRestorations(
+      DataOutput data, List<Restoration> restorations, Map<BlockState, Integer> palette)
+      throws IOException {
+    data.writeInt(restorations.size());
+    for (var restoration : restorations) {
+      cell(data, restoration.cell);
+      data.writeInt(palette.get(restoration.predecessor));
+      data.writeInt(palette.get(restoration.original));
     }
   }
 

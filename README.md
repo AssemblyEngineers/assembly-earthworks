@@ -147,7 +147,28 @@ The v3 solver surveys built and unknown blocks before it writes a solution. Put 
 **Re-solving previously graded land:** accept the proposed solution and saved
 ground together. The saved ground keeps full
 original columns, including vegetation, under `data/stores/earthworks/`. A re-solve overlays
-those originals and explicitly restores discontinued edits.
+those originals and explicitly restores discontinued edits. For each write it checks the capture
+against the original, the accepted target, and the exact state validated during the accepted
+solve. Accepting a proposal therefore preserves evidence of work already present in the capture.
+Repeated solves against the same capture are deterministic. A new capture can change the evidence
+and can show that a restoration has already finished.
+
+The solver checks each retired write against the complete write footprint before publishing.
+A restoration uses the original state including its properties, and only its own cell admits
+the validated predecessor's block ID. Ordinary material runs and placements keep the usual fill
+guard. The solver requires level 0 for an authored water source, and the Engine binds the solver's
+saved solution to its capture. Planning against a different snapshot requires another solve.
+
+The solved payload (AEWS) uses v5 only when it has restorations. V5 extends the v4 layout after
+the placements with a count and records of five big-endian integers in strict `(x, z, y)` order.
+The last two integers are palette references to the witnessed predecessor and exact original,
+in that order. A restoration whose original is air lowers to a guarded removal.
+
+Saved ground (AEGS) v5 keeps the v4 survey header and original runs. Each touched Y is followed by
+the proposed target and witnessed state as two big-endian palette references. States enter the
+palette on first use in column and then elevation order, with original runs before writes in
+each column. AEGS v4 still suffices when the targets fit its ID-based layout and every witnessed
+state equals the original. The readers continue to accept earlier supported versions.
 
 If the ground file is missing, copy `data/stores/earthworks/<element>/ground.aeground` from the site
 folder where the matching solve was accepted, or from a backup of that folder. Copy it to

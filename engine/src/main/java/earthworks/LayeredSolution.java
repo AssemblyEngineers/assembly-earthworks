@@ -2,6 +2,7 @@ package earthworks;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
@@ -9,11 +10,11 @@ import org.assemblyengine.extension.api.Rational;
 import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.lowering.LoweringRefusal;
 import org.assemblyengine.extension.api.lowering.Part;
+import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 
-/// Reads layered terrain from AEWS v2 to v4. Versions 3 and 4 permit exact cell edits beside
-/// material runs, and only version 4 gives a row an opening: a band of cells that no material run
-/// may touch and that fill need not cover.
+/// Reads layered terrain from AEWS v2 to v5. V3 adds exact cell edits beside material runs, v4 adds
+/// openings that runs leave empty, and v5 adds retired writes with cell-specific guards.
 final class LayeredSolution {
   private static final long BELOW_WIRE_HEIGHTS = -2147483649L;
   private static final int ALL_CARDINAL_FACES = 15;
@@ -56,7 +57,7 @@ final class LayeredSolution {
       // An empty band has its lower end above its upper end.
       int openingFrom = 1;
       int openingTo = 0;
-      if (file.version == OPENINGS_VERSION) {
+      if (file.version >= OPENINGS_VERSION) {
         int openings = file.readSignedInt("layered columns");
         if (openings < 0 || openings > 1) {
           throw Payload.corrupt("a column opening count of " + openings + atColumn(x, z));
@@ -187,8 +188,11 @@ final class LayeredSolution {
     private static final int CLEAR_SECTION = 0;
     private static final int PLACEMENT_SECTION = 1;
     private static final int EXACT_CELL_BYTES = 16;
-    // These cuts are pending, not occupied: placements may claim one cell of a cut, but removals
-    // in a pending cut are rejected. Occupancy covers material runs and exact writes only.
+    private static final int RESTORATION_BYTES = 20;
+    private static final BlockState WATER_SOURCE =
+        new BlockState("minecraft:water", Map.ofEntries(Map.entry("level", "0")));
+    // Pending cuts leave cells available to authored placements. V5 also records emitted cut
+    // segments in occupancy so a restoration cannot claim any excavated cell.
     private final TreeMap<Long, Box> remainingCuts = new TreeMap<>();
     private final TreeMap<Long, List<Box>> occupied = new TreeMap<>();
     private final LayeredSolution solution;
@@ -217,18 +221,69 @@ final class LayeredSolution {
       intervals.add(box);
     }
 
-    /// Clears precede placements; emitting the remaining cuts last assigns each excavated cell to
-    /// exactly one form while keeping the validated column order.
+    /// Clears and placements retain their wire order. Restorations are disjoint from excavation, so
+    /// they need no cut splitting. Remaining cuts still follow validated column order.
     private void read() throws LoweringRefusal {
       readSection(CLEAR_SECTION);
       readSection(PLACEMENT_SECTION);
+      if (solution.file.version == Payload.RESTORATIONS_VERSION) readRestorations();
       // Column-key order is exactly the declaration order validated above.
       for (Box cut : remainingCuts.values()) {
         if (cut != null) solution.forms.add(new Form.Removal(cut, solution.natural));
       }
     }
 
-    /// Cell order is checked independently in each section; occupancy spans both sections.
+    /// A retired cell can only replace its predecessor and cannot share any current write.
+    private void readRestorations() throws LoweringRefusal {
+      var file = solution.file;
+      String section = "restorations";
+      int count = file.count(section, RESTORATION_BYTES);
+      long previousKey = 0;
+      int previousY = 0;
+      for (int i = 0; i < count; i++) {
+        int x = file.readSignedInt(section);
+        int z = file.readSignedInt(section);
+        int y = file.readSignedInt(section);
+        Part predecessor = Terrain.readPart(file, solution.palette, "restoration predecessor");
+        Part original = Terrain.readPart(file, solution.palette, "restoration original");
+        long key = Terrain.key(x, z);
+        if (i > 0 && !Terrain.precedes(previousKey, previousY, key, y)) {
+          throw Payload.corrupt(
+              "restorations are out of order or repeated" + atColumn(x, z) + ", y=" + y);
+        }
+        previousKey = key;
+        previousY = y;
+        Box cell = solution.area.checkedBox(x, z, y, y);
+        if (containsHeight(remainingCuts.get(key), y)) {
+          throw Payload.corrupt(
+              "a restoration overlaps a ground cut" + atColumn(x, z) + ", y=" + y);
+        }
+        occupy(key, cell, "a restoration");
+        emitRestoration(cell, predecessor, original);
+      }
+    }
+
+    /// The pinned planner matches IDs. Only an explicit source is valid water evidence, and its ID
+    /// is admitted at that restoration cell alone.
+    private void emitRestoration(Box cell, Part predecessor, Part original) throws LoweringRefusal {
+      var expected = predecessor.content();
+      String block = expected.block();
+      if (WATER_SOURCE.block().equals(block) && !WATER_SOURCE.equals(expected)) {
+        throw Payload.corrupt("a water restoration predecessor is not a source");
+      }
+      var over = List.of(block);
+      if ("minecraft:air".equals(original.content().block())) {
+        solution.forms.add(new Form.Removal(cell, over));
+      } else {
+        solution.forms.add(new Form.GuardedSolid(cell, original, over));
+      }
+    }
+
+    private static boolean containsHeight(Box box, int y) {
+      return box != null && box.min().y() <= y && y <= box.max().y();
+    }
+
+    /// Cell order is checked independently in each section, and occupancy spans all sections.
     private void readSection(int section) throws LoweringRefusal {
       Payload file = solution.file;
       String label =
@@ -267,7 +322,7 @@ final class LayeredSolution {
     /// A placement inside excavation consumes one cut cell. A redundant removal there is corrupt.
     private void splitCut(long columnKey, int x, int z, int y, int section) throws LoweringRefusal {
       Box cut = remainingCuts.get(columnKey);
-      if (cut == null || y < cut.min().y() || y > cut.max().y()) return;
+      if (!containsHeight(cut, y)) return;
       if (section == CLEAR_SECTION) {
         throw Payload.corrupt(
             "a version 3 removal overlaps a ground cut" + atColumn(x, z) + ", y=" + y);
@@ -275,6 +330,9 @@ final class LayeredSolution {
 
       if (y > cut.min().y()) {
         var lower = solution.area.checkedBox(x, z, (int) cut.min().y(), y - 1);
+        if (solution.file.version == Payload.RESTORATIONS_VERSION) {
+          occupy(columnKey, lower, "a ground cut");
+        }
         solution.forms.add(new Form.Removal(lower, solution.natural));
       }
       // The allow-listed map has no remove operation. An exhausted cut has no remaining box.

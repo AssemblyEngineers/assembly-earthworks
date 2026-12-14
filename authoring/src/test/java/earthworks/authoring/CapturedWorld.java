@@ -748,6 +748,11 @@ final class CapturedWorld {
     return fitBasin(shape, shape.points, 2, null);
   }
 
+  /// Figures the same basin with a different lining without moving its water.
+  Element fitBasin(BasinShape shape, String shore) {
+    return fitBasin(shape, shape.points, 2, null, shore);
+  }
+
   /// Fits a channel through points whose corners are rounded by `radius`, or sharp when it is null,
   /// with the level and depth of the basin fixture.
   Element fitChannel(List<Position> points, long width, List<Long> radius) {
@@ -760,6 +765,11 @@ final class CapturedWorld {
   }
 
   private Element fitBasin(BasinShape shape, List<Position> points, long width, List<Long> radius) {
+    return fitBasin(shape, points, width, radius, "minecraft:sand");
+  }
+
+  private Element fitBasin(
+      BasinShape shape, List<Position> points, long width, List<Long> radius, String shore) {
     var body =
         proxy(
             Element.class,
@@ -797,7 +807,7 @@ final class CapturedWorld {
                       };
                   case "resourceId" -> {
                     requireMember(args, "shore");
-                    yield "minecraft:sand";
+                    yield shore;
                   }
                   case "dataFile" -> {
                     requireMember(args, "formation");

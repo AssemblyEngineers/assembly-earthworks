@@ -18,6 +18,8 @@ record SurveyedGround(int minY, int maxY, boolean complete, List<Column> columns
   private static final int MAGIC = 0x41454753;
   private static final int TOPS_ONLY_VERSION = 3;
   private static final int SURVEY_VERSION = 4;
+  // Version 5 changes write history after the survey. Its survey prefix is unchanged.
+  private static final int WITNESSED_VERSION = 5;
   private static final int DIGEST_BYTES = 32;
   private static final int TOP_ONLY_BYTES = 3 * Integer.BYTES;
   private static final int COLUMN_BYTES = 4 * Integer.BYTES + 1;
@@ -35,14 +37,14 @@ record SurveyedGround(int minY, int maxY, boolean complete, List<Column> columns
     try {
       if (data.getInt() != MAGIC) return Optional.empty();
       int version = data.get();
-      if (version != TOPS_ONLY_VERSION && version != SURVEY_VERSION) return Optional.empty();
+      if (version < TOPS_ONLY_VERSION || version > WITNESSED_VERSION) return Optional.empty();
       var digest = new byte[DIGEST_BYTES];
       data.get(digest);
       if (!Arrays.equals(digest, sha256(solved))) return Optional.empty();
       int minY = data.getInt();
       int maxY = data.getInt();
       if (minY > maxY) return Optional.empty();
-      return columns(data, minY, maxY, version == SURVEY_VERSION);
+      return columns(data, minY, maxY, version >= SURVEY_VERSION);
     } catch (BufferUnderflowException truncated) {
       return Optional.empty();
     }

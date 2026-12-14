@@ -60,7 +60,16 @@ final class LayeredFixture {
         new int[] {6, 5, -58, -60, 0, 0, 0});
   }
 
+  static byte[] restored(int... records) throws IOException {
+    return payload(
+        5, records, new int[] {5, 5, -61, -56, 0, 1, -59, -58, 2, -60, -60, 0, -57, -56, 0});
+  }
+
   private static byte[] encode(int version, int[]... rows) throws IOException {
+    return payload(version, new int[0], rows);
+  }
+
+  private static byte[] payload(int version, int[] restorations, int[]... rows) throws IOException {
     byte[] uniform = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
     var envelope = ByteBuffer.wrap(uniform);
     int contextBytes = envelope.getInt(CONTEXT_LENGTH_OFFSET);
@@ -72,18 +81,23 @@ final class LayeredFixture {
     data.writeByte(version);
     // Own digest followed by the two named digest lists, empty in this example.
     data.write(new byte[DIGEST_BYTES]);
-    words(data, 0, 0, 1);
+    words(data, 0, 0, version == 5 ? 2 : 1);
     byte[] dirt = "minecraft:dirt".getBytes(StandardCharsets.US_ASCII);
     data.writeByte(dirt.length);
     data.write(dirt);
     words(data, 0);
-
+    if (version == 5) {
+      data.writeByte("minecraft:stone".length());
+      data.writeBytes("minecraft:stone");
+      words(data, 0);
+    }
     words(data, rows.length);
     for (int[] row : rows) words(data, row);
     if (version >= WITH_VEGETATION) {
       words(data, 1, 4, 4, -59, 0);
       words(data, 1, 6, 6, -60, 0);
     }
+    if (version == 5) words(data, restorations);
     var checksum = new CRC32();
     checksum.update(bytes.toByteArray(), payload, bytes.size() - payload);
     data.writeInt((int) checksum.getValue());

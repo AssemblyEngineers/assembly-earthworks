@@ -19,7 +19,12 @@ import java.util.zip.CRC32;
 /// volume. `content` fingerprints everything the solution writes (materials, faces and plants as
 /// well as heights) but not the design inputs it was made from, so two solves of different designs
 /// with the same result share it. It is empty for a surface not read from a file.
-record FrozenSurface(List<Column> columns, long cut, long fill, String content) {
+record FrozenSurface(List<Column> columns, long cut, long fill, String content, ExactEdits exact) {
+  record ExactEdits(CellLocations cleared, CellLocations placed, CellLocations restored) {
+    static final ExactEdits NONE =
+        new ExactEdits(CellLocations.EMPTY, CellLocations.EMPTY, CellLocations.EMPTY);
+  }
+
   /// A band of cells expressed as vertex heights, with an exclusive upper bound.
   record Band(long from, long to) {
     long size() {
@@ -54,26 +59,41 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content) 
   }
 
   FrozenSurface(List<Column> columns, long cut, long fill) {
-    this(columns, cut, fill, "");
+    this(columns, cut, fill, "", ExactEdits.NONE);
   }
 
   private static final byte[] ENVELOPE = "AEJOBDAT".getBytes(StandardCharsets.US_ASCII);
   private static final int AEWS = 0x41455753;
   private static final int DIGEST_BYTES = 32;
   private static final int MATERIAL_INTERVAL_BYTES = 3 * Integer.BYTES;
-  private static final int PLACEMENT_BYTES = 4 * Integer.BYTES;
 
-  /// Sizes of the fixed column header and vegetation-clear records in each supported payload.
+  /// Exact cell edits follow the height columns. An opening changes the column header even when its
+  /// opening count is zero.
   private enum Layout {
-    UNIFORM(5, 3),
-    LAYERED(6, 0),
-    LAYERED_WITH_VEGETATION(6, 4),
-    LAYERED_WITH_OPENINGS(7, 4);
-    final int columnBytes, clearBytes;
+    UNIFORM(5),
+    LAYERED(6),
+    LAYERED_WITH_VEGETATION(6),
+    LAYERED_WITH_OPENINGS(7),
+    LAYERED_WITH_RESTORATIONS(7);
+    final int columnBytes;
 
-    Layout(int columnWords, int clearWords) {
+    Layout(int columnWords) {
       columnBytes = columnWords * Integer.BYTES;
-      clearBytes = clearWords * Integer.BYTES;
+    }
+
+    boolean hasOpenings() {
+      return this == LAYERED_WITH_OPENINGS || this == LAYERED_WITH_RESTORATIONS;
+    }
+
+    ExactEdits exactEdits(ByteBuffer input, int paletteSize) throws IOException {
+      if (this == LAYERED) return ExactEdits.NONE;
+      var cleared = CellLocations.read(input, this == UNIFORM ? 0 : 1, paletteSize);
+      var placed = CellLocations.read(input, 1, paletteSize);
+      var restored =
+          this == LAYERED_WITH_RESTORATIONS
+              ? CellLocations.read(input, 2, paletteSize)
+              : CellLocations.EMPTY;
+      return new ExactEdits(cleared, placed, restored);
     }
 
     static Layout read(ByteBuffer input) throws IOException {
@@ -83,6 +103,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content) 
         case 2 -> LAYERED;
         case 3 -> LAYERED_WITH_VEGETATION;
         case 4 -> LAYERED_WITH_OPENINGS;
+        case 5 -> LAYERED_WITH_RESTORATIONS;
         default ->
             throw new IOException("Unsupported Earthworks solution version " + version + ".");
       };
@@ -140,7 +161,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content) 
     skip(input, input.getInt(), DIGEST_BYTES);
     // The input fingerprints above change with any design edit; what follows is what is written.
     String content = digest(input.duplicate());
-    skipPalette(input);
+    int paletteSize = skipPalette(input);
 
     int count = count(input, layout.columnBytes);
     checkActive();
@@ -158,12 +179,9 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content) 
       }
     }
 
-    if (layout.clearBytes != 0) {
-      skip(input, input.getInt(), layout.clearBytes);
-      skip(input, input.getInt(), PLACEMENT_BYTES);
-    }
+    var exact = layout.exactEdits(input, paletteSize);
     if (input.hasRemaining()) throw new IOException("Unexpected bytes after the solved terrain.");
-    return new FrozenSurface(Collections.unmodifiableList(columns), cut, fill, content);
+    return new FrozenSurface(Collections.unmodifiableList(columns), cut, fill, content, exact);
   }
 
   /// The v4 opening count and bounds sit between the face mask and material runs.
@@ -173,8 +191,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content) 
     int intact = input.getInt();
     int target = input.getInt();
     input.getInt(); // Palette index in v1, face mask in layered layouts.
-    Optional<Band> opening =
-        layout == Layout.LAYERED_WITH_OPENINGS ? readOpening(input, target) : Optional.empty();
+    Optional<Band> opening = layout.hasOpenings() ? readOpening(input, target) : Optional.empty();
     if (layout != Layout.UNIFORM) skip(input, input.getInt(), MATERIAL_INTERVAL_BYTES);
     return new Column(x, z, intact, target, opening);
   }
@@ -232,7 +249,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content) 
   }
 
   /// Skips length-prefixed block ids and property pairs without allocating material strings.
-  private static void skipPalette(ByteBuffer input) throws IOException {
+  private static int skipPalette(ByteBuffer input) throws IOException {
     int entries = count(input, 2 + Integer.BYTES);
     for (int i = 0; i < entries; i++) {
       checkActive();
@@ -244,6 +261,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content) 
         skipToken(input);
       }
     }
+    return entries;
   }
 
   static void checkActive() {

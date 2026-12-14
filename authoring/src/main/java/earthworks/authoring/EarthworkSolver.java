@@ -73,11 +73,17 @@ final class EarthworkSolver implements Solver {
 
       WaterBodies.Biomes surfaceClimate =
           biomes == null ? (x, y, z) -> WaterBodies.climate(capturedWorld, x, y, z) : biomes;
-      check.verify(edits, surfaceClimate);
+      var footprint = check.verify(edits, surfaceClimate);
+      var clears = edits.clearsForFreeze();
+      var placements = edits.placementsForFreeze();
+      var restorations = history.recordWritesAndPlanRestorations(ground, rows, clears, placements);
+      check.verifyRestorations(footprint, restorations);
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
 
       history.recordSurvey(ground, candidate, rules.terracePins);
-      return freeze(element, ground, edits, history, job);
+      var bytes = new ByteArrayOutputStream();
+      SolvedWriter.layered(bytes, element, rows, clears, placements, restorations);
+      return freeze(element, ground, edits, history, job, ByteBuffer.wrap(bytes.toByteArray()));
     } catch (Refusal refused) {
       return new Stopped(refused.getMessage(), List.of(refused.stop()));
     } catch (IOException impossible) {
@@ -180,23 +186,18 @@ final class EarthworkSolver implements Solver {
     }
   }
 
-  /// Freezes the layered rows and exact writes, including restorations of retired writes.
+  /// Pairs the checked payload with its proposed history for review.
   private static Solution freeze(
-      Element element, Ground ground, TerrainEdits edits, SolveHistory history, Job job)
+      Element element,
+      Ground ground,
+      TerrainEdits edits,
+      SolveHistory history,
+      Job job,
+      ByteBuffer payload)
       throws IOException {
-    var rows = edits.rows();
-    var placements = edits.placementsForFreeze();
-    var clears = edits.clearsForFreeze();
-    var restorations = history.recordWritesAndPlanRestorations(ground, rows, clears, placements);
-    clears.addAll(restorations.clears());
-    placements.addAll(restorations.placements());
-
-    var bytes = new ByteArrayOutputStream();
-    SolvedWriter.layered(bytes, element, rows, clears, placements);
-
     long cutVolume = 0;
     long fillVolume = 0;
-    for (var row : rows) {
+    for (var row : edits.rows()) {
       cutVolume += Math.max(0L, (long) row.intactY() - row.targetY());
       fillVolume += fillCells(row);
     }
@@ -216,7 +217,6 @@ final class EarthworkSolver implements Solver {
             + ", retained trees "
             + edits.vegetation().stops().size()
             + ".";
-    var payload = ByteBuffer.wrap(bytes.toByteArray());
     var storeFile =
         new StoreFile(CapturedStore.ground(element.name()), history.encodeProposal(payload));
     return new Solution(

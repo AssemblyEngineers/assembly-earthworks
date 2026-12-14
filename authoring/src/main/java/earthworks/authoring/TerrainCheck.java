@@ -17,6 +17,7 @@ import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;
+import earthworks.authoring.SolvedWriter.Restoration;
 import earthworks.authoring.SolvedWriter.Run;
 import earthworks.authoring.TerrainEdits.Vegetation;
 import java.math.BigInteger;
@@ -89,7 +90,7 @@ final class TerrainCheck {
   }
 
   /// Checks reconstructed writes first, then support, profiles and soil in the final surface.
-  void verify(TerrainEdits edits, WaterBodies.Biomes biomes) {
+  WriteFootprint verify(TerrainEdits edits, WaterBodies.Biomes biomes) {
     var vegetation = edits.vegetation();
     verifyStructures(vegetation);
     var exact = verifyFootprint(edits);
@@ -123,13 +124,33 @@ final class TerrainCheck {
       }
     }
     verifySoil(finalTopY, reconstructedCells, soilCheckColumns);
+    return exact;
   }
 
-  /// Tracks opening clears until consumed and identifies cells that a source will replace.
-  private record OpeningEdits(Map<Cell, Placement> openingClears, Set<Cell> sources) {}
+  /// Tracks ownership across all writes, including restorations added after the terrain replay.
+  record WriteFootprint(
+      Map<Long, Layered> rows,
+      Set<Cell> claimed,
+      Map<Cell, Placement> openingClears,
+      Set<Cell> sources) {}
+
+  /// Restorations must be disjoint from every terrain edit. The replay already incorporates their
+  /// original terrain, so applying them again would leave the reconstructed terrain intact.
+  void verifyRestorations(WriteFootprint footprint, List<Restoration> restorations) {
+    for (var restoration : restorations) {
+      var cell = restoration.cell();
+      claim(footprint.claimed(), footprint.rows(), cell, false);
+      if (!restoration
+          .original()
+          .block()
+          .equals(surveyedGround.read(cell.x(), cell.y(), cell.z()))) {
+        throw stopped(cell, "A restoration does not match the original ground.");
+      }
+    }
+  }
 
   /// Establishes a single owner per exact write. Placements can replace cuts.
-  private OpeningEdits verifyFootprint(TerrainEdits edits) {
+  private WriteFootprint verifyFootprint(TerrainEdits edits) {
     var rows = indexRows(edits.rows());
     var claimed = new HashSet<Cell>();
     var openings = new LinkedHashMap<Cell, Placement>();
@@ -137,21 +158,21 @@ final class TerrainCheck {
     var land = edits.vegetation();
     for (var clear : land.clears()) {
       Cell cell = clear.cell();
-      claim(claimed, rows, cell, true);
+      claim(claimed, rows, cell, false);
       if (!land.displaced().contains(new ForestCell(cell.x(), cell.y(), cell.z()))
           || !expectedClear(clear, surveyedGround.read(cell.x(), cell.y(), cell.z()))) {
         throw stopped(cell, "A vegetation clear does not match the displaced plant.");
       }
     }
     for (var clear : edits.openingClears()) {
-      claim(claimed, rows, clear.cell(), true);
+      claim(claimed, rows, clear.cell(), false);
       openings.put(clear.cell(), clear);
     }
     for (var planting : land.plantings()) {
-      claim(claimed, rows, planting.cell(), false);
+      claim(claimed, rows, planting.cell(), true);
     }
     for (var source : edits.sources()) {
-      claim(claimed, rows, source.cell(), false);
+      claim(claimed, rows, source.cell(), true);
       if (water == null) {
         throw stopped(source.cell(), "The proposed water source cannot be placed here.");
       }
@@ -163,7 +184,7 @@ final class TerrainCheck {
         throw stopped(cell, "Displaced vegetation has no clear or replacement.");
       }
     }
-    return new OpeningEdits(openings, sources);
+    return new WriteFootprint(rows, claimed, openings, sources);
   }
 
   /// Checks row order and interval ownership before indexing rows for the exact edits.
@@ -191,7 +212,7 @@ final class TerrainCheck {
   }
 
   /// Assigns an exact cell without allowing a run or another exact operation to write it too.
-  private void claim(Set<Cell> claimed, Map<Long, Layered> rows, Cell cell, boolean clear) {
+  private void claim(Set<Cell> claimed, Map<Long, Layered> rows, Cell cell, boolean canReplaceCut) {
     int column = surveyedGround.at(cell.x(), cell.z());
     if (column < 0) {
       throw surveyedGround.noAreaCovers(cell.x(), cell.y(), cell.z());
@@ -199,7 +220,7 @@ final class TerrainCheck {
     writeAllowed(column, cell.y());
     var row = rows.get(key(cell.x(), cell.z()));
     boolean inCut = row != null && cell.y() > row.targetY() && cell.y() <= row.intactY();
-    if (!claimed.add(cell) || inRun(row, cell.y()) || clear && inCut) {
+    if (!claimed.add(cell) || inRun(row, cell.y()) || !canReplaceCut && inCut) {
       throw stopped(cell, "The terrain change has conflicting edits at this cell.");
     }
   }
@@ -258,7 +279,7 @@ final class TerrainCheck {
       int[] finalTopY,
       boolean[] soilCheckColumns,
       Layered row,
-      OpeningEdits exact) {
+      WriteFootprint exact) {
     int column = surveyedGround.at(row.x(), row.z());
     if (column < 0) {
       throw surveyedGround.noAreaCovers(row.x(), row.intactY(), row.z());
@@ -305,7 +326,7 @@ final class TerrainCheck {
   }
 
   /// Checks the captured removals against the opening. A source can replace natural ground there.
-  private void applyOpening(String[] blocks, int column, Layered row, OpeningEdits exact) {
+  private void applyOpening(String[] blocks, int column, Layered row, WriteFootprint exact) {
     if (!hasOpening[column]) {
       return;
     }

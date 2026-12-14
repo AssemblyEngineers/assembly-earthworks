@@ -238,8 +238,10 @@ class StudioContributionsTest {
         host.drain();
         assertTerrain(host, "proposal-preview", "Proposed", "earth-fill", "12", "3");
         assertFalse(host.overlays.containsKey("cut-fill"));
-        assertEquals("Cut 0 → 12 · Fill 3 unchanged", host.review().summary());
-        assertEquals("Cut 0 → 12", host.review().compactSummary());
+        // The proposal also clears a plant and places one exact block outside the cut.
+        assertEquals(
+            "Cut 0 → 12 · Clear 0 → 1 · Place 0 → 1 · Fill 3 unchanged", host.review().summary());
+        assertEquals("Cut 0 → 12 · Clear 0 → 1 · Place 0 → 1", host.review().compactSummary());
 
         host.showReviewSide(Jobs.PreviewSide.BEFORE);
         host.drain();
@@ -321,6 +323,16 @@ class StudioContributionsTest {
     assertEquals("Same counts, different cells: 1 cell moved", review.compactSummary());
     assertEquals("Same result as before: cut 0, fill 3", same.summary());
     assertEquals("Same result as before", same.compactSummary());
+  }
+
+  @Test
+  void movingARestorationIsVisibleEvenWhenCutAndFillStayTheSame() throws Exception {
+    var before = LayeredFixture.restored(1, 3, 7, -59, 0, 1);
+    var moved = LayeredFixture.restored(1, 4, 7, -59, 0, 1);
+    var review = reviewAgainst("data/solved/grade.solved", before, moved);
+
+    assertEquals("1 restoration moved", review.compactSummary());
+    assertEquals("1 restoration moved · Cut 0 · Fill 3", review.summary());
   }
 
   private static Jobs.Preview reviewAgainst(String path, byte[] saved, byte[] proposed)

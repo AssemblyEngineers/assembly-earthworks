@@ -115,6 +115,23 @@ class SurfaceReviewTest {
   }
 
   @Test
+  void restorationsCarryNoVolumeAndAreValidatedBeforeShading() throws Exception {
+    var restored = FrozenSurface.read(LayeredFixture.restored(1, 3, 7, -59, 0, 1));
+    assertEquals(3, restored.fill());
+    assertEquals(0, restored.cut());
+    assertEquals(
+        Optional.of(new FrozenSurface.Band(-59, -57)), restored.columns().getFirst().opening());
+
+    assertThrows(
+        IOException.class, () -> FrozenSurface.read(LayeredFixture.restored(1, 3, 7, -59, 0)));
+    assertThrows(
+        IOException.class, () -> FrozenSurface.read(LayeredFixture.restored(1, 3, 7, -59, 2, 0)));
+    assertThrows(
+        IOException.class,
+        () -> FrozenSurface.read(LayeredFixture.restored(2, 3, 7, -59, 0, 1, 3, 7, -59, 1, 0)));
+  }
+
+  @Test
   void damagedChecksumRefusesAllShading() throws Exception {
     byte[] file = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
     file[file.length - 1] ^= 1;

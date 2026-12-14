@@ -30,7 +30,7 @@ class SurveyedGroundTest {
       output.writeInt(survey.length);
       for (int[] column : survey) {
         for (int i = 0; i < (version == 3 ? 3 : 4); i++) output.writeInt(column[i]);
-        if (version == 4) output.writeByte(column[4]);
+        if (version >= 4) output.writeByte(column[4]);
       }
     }
     output.writeInt(0);
@@ -59,9 +59,10 @@ class SurveyedGroundTest {
         survey);
   }
 
-  @Test
-  void readsShapedHeightsShoreSeedsAndTerracePinsFromVersionFour() throws Exception {
-    byte[] saved = store(4, SOLVED, new int[] {11, 11, -61, -60, 3});
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {4, 5})
+  void readsShapedHeightsShoreSeedsAndTerracePins(int version) throws Exception {
+    byte[] saved = store(version, SOLVED, new int[] {11, 11, -61, -60, 3});
 
     var survey = SurveyedGround.read(saved, SOLVED).orElseThrow();
 
@@ -71,7 +72,7 @@ class SurveyedGroundTest {
         survey);
     assertEquals(
         Optional.empty(),
-        SurveyedGround.read(store(4, SOLVED, new int[] {11, 11, -61, -60, 4}), SOLVED));
+        SurveyedGround.read(store(version, SOLVED, new int[] {11, 11, -61, -60, 4}), SOLVED));
   }
 
   @Test

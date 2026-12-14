@@ -879,8 +879,7 @@ final class SolverTest {
         assertEquals(intactBlock(y), restored.block(), () -> "retired cell " + retired);
       }
 
-      assertEquals(moved.data(), host.propose().data());
-      assertEquals(movedStore, host.pending);
+      assertRepeatedProposal(host, new EarthworkSolver());
     }
 
     @Test
@@ -914,8 +913,15 @@ final class SolverTest {
       assertEquals("minecraft:grass_block", host.state(4, 8, 5).block());
       assertEquals(Ground.AIR, host.state(4, 6, 5).block());
       assertEquals(new BlockState("minecraft:water", Map.of("level", "0")), host.state(4, 5, 5));
-      assertEquals(opened.data(), host.propose(warm).data());
-      assertEquals(proposedStore, host.pending);
+      assertRepeatedProposal(host, warm);
+    }
+
+    /// Proposal bytes stay stable for the same capture, including after a restoration has applied.
+    private void assertRepeatedProposal(HistoryJob host, EarthworkSolver solver) {
+      var first = host.propose(solver);
+      var store = host.pending;
+      assertEquals(first.data(), host.propose(solver).data());
+      assertEquals(store, host.pending);
     }
 
     /// A road strip wide enough for the channel to cross four of its columns.
@@ -960,11 +966,8 @@ final class SolverTest {
       host.accept(host.propose());
       var restored = host.apply();
 
-      assertTrue(restored.contains(new Position(3, 7, 5)));
-      for (var cell : restored) {
-        int y = (int) cell.y();
-        assertEquals(intactBlock(y), host.state((int) cell.x(), y, (int) cell.z()).block());
-      }
+      assertTrue(restored.isEmpty());
+      assertEquals(Ground.AIR, host.state(3, 7, 5).block());
     }
 
     /// Requires both reviewed files and refuses if an old write cannot be safely restored.
@@ -1051,7 +1054,7 @@ final class SolverTest {
       host.accept(host.propose());
       assertTrue(host.apply().contains(cell));
       host.properties.put(cell, new BlockState("minecraft:grass_block", Map.of("snowy", "false")));
-      host.propose();
+      host.accept(host.propose());
 
       var snowy = new BlockState("minecraft:grass_block", Map.of("snowy", "true"));
       host.properties.put(cell, snowy);
@@ -1084,6 +1087,60 @@ final class SolverTest {
       assertEquals(Ground.cell(4, 5, 5), refusal.box());
       assertTrue(refusal.reason().contains("level=1"), refusal::reason);
       assertEquals(flowing, host.state(4, 5, 5));
+    }
+
+    @Test
+    void anAcceptedButUnappliedLiningRetainsTheAppliedLiningAsEvidence() throws Exception {
+      var host = new HistoryJob();
+      var warm = new EarthworkSolver((x, y, z) -> WaterBodies.Climate.STABLE);
+      world.captureBlock(4, 3, 5, "minecraft:dirt");
+      world.fitBasin(BasinShape.CHANNEL, "minecraft:clay");
+      host.accept(host.propose(warm));
+      host.apply();
+      assertEquals("minecraft:clay", host.state(4, 3, 5).block());
+
+      world.fitBasin(BasinShape.CHANNEL, "minecraft:stone");
+      var proposed = host.propose(warm);
+      host.accept(proposed);
+      var repeated = host.propose(warm);
+
+      assertEquals("minecraft:clay", host.state(4, 3, 5).block());
+      assertEquals(proposed.data(), repeated.data());
+      host.accept(repeated);
+      host.apply();
+      assertEquals("minecraft:stone", host.state(4, 3, 5).block());
+    }
+
+    @Test
+    void retiringAFittedBasinRestoresEverySourceOverOriginalSolid() throws Exception {
+      var host = new HistoryJob();
+      var warm = new EarthworkSolver((x, y, z) -> WaterBodies.Climate.STABLE);
+      var originalGrass = new BlockState("minecraft:grass_block", Map.of("snowy", "true"));
+      var dirt = new BlockState("minecraft:dirt", Map.of());
+      for (int x = 4; x <= 5; x++) {
+        for (int z = 4; z <= 7; z++) {
+          host.properties.put(new Position(x, 5, z), originalGrass);
+        }
+      }
+      world.fitBasin(BasinShape.CHANNEL);
+      host.accept(host.propose(warm));
+      host.apply();
+      var sources =
+          host.properties.entrySet().stream()
+              .filter(entry -> entry.getValue().equals(WaterBodies.SOURCE))
+              .map(Map.Entry::getKey)
+              .sorted(RESTORE_ORDER)
+              .toList();
+      assertEquals(16, sources.size());
+
+      world.fitNothing();
+      host.accept(host.propose(warm));
+      host.apply();
+
+      for (var source : sources) {
+        var restored = host.state((int) source.x(), (int) source.y(), (int) source.z());
+        assertEquals(source.y() == 5 ? originalGrass : dirt, restored, source::toString);
+      }
     }
 
     /// Narrowing an Area so it no longer covers a retired column leaves no Area row to change.
@@ -1198,7 +1255,8 @@ final class SolverTest {
 
       assertEquals(trunk, column.original(-1));
       assertEquals(Ground.AIR, column.original(0).block());
-      assertEquals(Map.of(-1, Ground.AIR), column.formerTargetIdsByY());
+      assertEquals(Ground.AIR, column.writes().get(-1).target().block());
+      assertEquals(trunk, column.writes().get(-1).witnessed());
       assertEquals(
           Map.of(
               Ground.key(-6, 8), new IntactGround.SurveyColumn(-1, 0, true, false),
@@ -1215,7 +1273,7 @@ final class SolverTest {
       var ground = IntactGround.decode(ByteBuffer.wrap(wire), pairedSolution(), -1, 0);
 
       var column = ground.columns.get(Ground.key(-5, 8));
-      assertEquals(Map.of(-1, Ground.AIR), column.formerTargetIdsByY());
+      assertEquals(Ground.AIR, column.writes().get(-1).target().block());
       assertTrue(ground.survey.isEmpty());
     }
 
@@ -1226,7 +1284,7 @@ final class SolverTest {
       var ground = IntactGround.decode(ByteBuffer.wrap(wire), pairedSolution(), -1, 0);
 
       assertEquals(
-          Map.of(-1, Ground.AIR), ground.columns.get(Ground.key(-5, 8)).formerTargetIdsByY());
+          Ground.AIR, ground.columns.get(Ground.key(-5, 8)).writes().get(-1).target().block());
       assertEquals(-1, ground.survey.get(Ground.key(-6, 8)).intact());
     }
 

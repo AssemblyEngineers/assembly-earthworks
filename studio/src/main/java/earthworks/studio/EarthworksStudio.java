@@ -5,7 +5,6 @@ import earthworks.studio.SurveyBox.Cell;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -456,7 +455,7 @@ public final class EarthworksStudio implements StudioModule {
     Jobs.Preview prepare(Jobs.ProposedData result) throws Exception {
       var surface = FrozenSurface.read(result.read(SelectedEarthwork.MAX_SOLVED_BYTES));
       var before = readSaved(earthwork, files);
-      var prior = before.map(Projection::surface);
+      var difference = TerrainComparison.of(surface, before.map(Projection::surface));
       var after =
           new Projection(
               surface, Terrain.PROPOSED, EarthworkOverlay.displacement(surface, Terrain.PROPOSED));
@@ -465,8 +464,8 @@ public final class EarthworksStudio implements StudioModule {
       return new Jobs.Preview(
           before.map(Projection::overlay).orElse(bareGround),
           after.overlay(),
-          summary(surface, prior),
-          compactSummary(surface, prior),
+          difference.summary(),
+          difference.compact(),
           side -> show(side == Jobs.PreviewSide.BEFORE ? before.orElse(null) : after));
     }
 
@@ -485,66 +484,6 @@ public final class EarthworksStudio implements StudioModule {
       if (outcome.equals("accepted")) reload();
       else publishTerrain();
     }
-  }
-
-  /// The difference leads, because that is what decides whether to accept: the totals alone make a
-  /// builder compare two numbers from memory.
-  private static String summary(FrozenSurface proposed, Optional<FrozenSurface> before) {
-    if (before.isEmpty())
-      return String.format(Locale.ROOT, "Cut %d · Fill %d", proposed.cut(), proposed.fill());
-    var prior = before.orElseThrow();
-    boolean cut = proposed.cut() != prior.cut();
-    boolean fill = proposed.fill() != prior.fill();
-    if (!cut && !fill) {
-      return sameCountsDifference(proposed, prior)
-          .map(difference -> difference + " · Cut " + proposed.cut() + " · Fill " + proposed.fill())
-          .orElseGet(() ->
-              String.format(
-                  Locale.ROOT,
-                  "Same result as before: cut %d, fill %d",
-                  proposed.cut(),
-                  proposed.fill()));
-    }
-    var changed = new java.util.ArrayList<String>(2);
-    if (cut) changed.add(change("Cut", prior.cut(), proposed.cut()));
-    if (fill) changed.add(change("Fill", prior.fill(), proposed.fill()));
-    var text = String.join(" · ", changed);
-    if (!cut) text += " · Cut " + proposed.cut() + " unchanged";
-    if (!fill) text += " · Fill " + proposed.fill() + " unchanged";
-    return text;
-  }
-
-  /// The same, without what did not change, for the narrow Review dock.
-  private static String compactSummary(FrozenSurface proposed, Optional<FrozenSurface> before) {
-    if (before.isEmpty())
-      return String.format(Locale.ROOT, "Cut %d · Fill %d", proposed.cut(), proposed.fill());
-    var prior = before.orElseThrow();
-    boolean cut = proposed.cut() != prior.cut();
-    boolean fill = proposed.fill() != prior.fill();
-    if (!cut && !fill) return sameCountsDifference(proposed, prior).orElse("Same result as before");
-    var changed = new java.util.ArrayList<String>(2);
-    if (cut) changed.add(change("Cut", prior.cut(), proposed.cut()));
-    if (fill) changed.add(change("Fill", prior.fill(), proposed.fill()));
-    return String.join(" · ", changed);
-  }
-
-  /// What differs between two results that cut and fill the same number of cells, or empty when
-  /// they write the same. Equal counts can hide cells that moved, or the same cells in other
-  /// materials or with other plants, so neither counts nor heights alone say a result is the same.
-  private static Optional<String> sameCountsDifference(
-      FrozenSurface proposed, FrozenSurface prior) {
-    long moved = FrozenSurface.cellsMoved(prior, proposed);
-    if (moved > 0)
-      return Optional.of(
-          "Same counts, different cells: " + moved + (moved == 1 ? " cell" : " cells") + " moved");
-    boolean fingerprinted = !proposed.content().isEmpty() && !prior.content().isEmpty();
-    if (fingerprinted && !proposed.content().equals(prior.content()))
-      return Optional.of("Same cells, different materials or plants");
-    return Optional.empty();
-  }
-
-  private static String change(String name, long was, long now) {
-    return name + " " + was + " → " + now;
   }
 
   /// The Inspector and Profile follow the same selected revision as the world preview.

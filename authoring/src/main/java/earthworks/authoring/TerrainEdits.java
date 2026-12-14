@@ -67,14 +67,14 @@ record TerrainEdits(
     return new TerrainEdits(rows, vegetation, openingClears, sources);
   }
 
-  /// Copies the validated clears for the encoder to append disjoint restorations.
+  /// Combines the authored clear sections in their replay order.
   List<Placement> clearsForFreeze() {
     var clears = new ArrayList<>(vegetation.clears());
     clears.addAll(openingClears);
     return clears;
   }
 
-  /// Copies the validated placements for the encoder to append disjoint restorations.
+  /// Combines the authored placement sections in their replay order.
   List<Placement> placementsForFreeze() {
     var placements = new ArrayList<>(vegetation.plantings());
     placements.addAll(sources);
