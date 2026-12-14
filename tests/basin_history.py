@@ -6,15 +6,13 @@ import shutil
 import sys
 from pathlib import Path
 
+from fixture_capture import crossing_world, save_capture
 from fixture_publication import private_site
 
 from fixture import (
     accept_fixture,
     assert_stale_plan,
-    canonical,
-    crossing_world,
     run,
-    sha,
     solved_payload,
 )
 
@@ -28,13 +26,6 @@ FLOWING = {"block": "minecraft:water", "properties": {"level": "1"}}
 CHANNEL = {(x, y, z) for x in (4, 5) for y in (-62, -61) for z in range(4, 8)}
 SOLUTION = Path("data/solved/grade.solved")
 GROUND = Path("data/stores/earthworks/grade/ground.aeground")
-
-
-def save_capture(directory, value):
-    encoded = canonical(value)
-    digest = sha(encoded)
-    (directory / (digest + ".json")).write_bytes(encoded)
-    return digest
 
 
 class Basin:

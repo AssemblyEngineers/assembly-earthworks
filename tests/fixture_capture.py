@@ -1,0 +1,91 @@
+"""Create deterministic one-chunk captures with a configurable surface and soil depth."""
+
+import json
+from pathlib import Path
+
+from fixture_runtime import sha
+
+MIN_Y = -64
+HEIGHT = 384
+PLANE = 16 * 16
+
+
+def canonical(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+
+
+def save_capture(directory: Path, value):
+    data = canonical(value)
+    digest = sha(data)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / (digest + ".json")).write_bytes(data)
+    return digest
+
+
+def family(sturdy):
+    traits = {"block_entity": False}
+    if sturdy:
+        traits["sturdy"] = [{"faces": ["down", "up", "north", "south", "west", "east"], "when": {}}]
+    return {
+        "mod": "minecraft",
+        "states": {"default": {}, "properties": {}},
+        "traits": traits,
+    }
+
+
+def water_blocks(registry, chunk):
+    blocks = registry["blocks"]
+    blocks["minecraft:sand"] = family(True)
+    blocks["minecraft:water"] = {
+        "mod": "minecraft",
+        "states": {"default": {"level": "0"}, "properties": {"level": [str(n) for n in range(16)]}},
+        "traits": {"block_entity": False, "replaceable": True},
+    }
+    plains = {"water_color": 4159204, "grass_modifier": "none", "colormap": {"x": 128, "y": 128}}
+    registry["biomes"] = {"minecraft:plains": plains}
+    chunk["biomes"] = {"palette": ["minecraft:plains"], "runs": [0, HEIGHT * 4]}
+
+
+def world(site, backing="bedrock", *, ground_y=-61, soil_depth=3, water=False):
+    """Return the registry and snapshot IDs. The surface is the topmost dirt block."""
+    layers = ground_y - MIN_Y + 1
+    if not 0 < soil_depth < layers < HEIGHT:
+        raise ValueError("Expected positive layers of backing, dirt and air")
+    families = {
+        "minecraft:" + backing: family(True),
+        "minecraft:dirt": family(True),
+        "minecraft:air": family(False),
+    }
+    registry = {"game": "1.20.1", "mods": {"minecraft": "1.20.1"}, "blocks": families}
+    chunk = {
+        "chunk": [0, 0],
+        "status": "ok",
+        "palette": [{"block": block, "properties": {}} for block in families],
+        "runs": [
+            0,
+            PLANE * (layers - soil_depth),
+            1,
+            PLANE * soil_depth,
+            2,
+            PLANE * (HEIGHT - layers),
+        ],
+    }
+    if water:
+        water_blocks(registry, chunk)
+    snapshot = {
+        "dimension": "minecraft:overworld",
+        "tick": 800,
+        "min_y": MIN_Y,
+        "height": HEIGHT,
+        "box": {"cx": 0, "cz": 0, "count_x": 1, "count_z": 1},
+        "chunks": [chunk],
+    }
+    return (
+        save_capture(site / ".ae/registry", registry),
+        save_capture(site / ".ae/snapshots", snapshot),
+    )
+
+
+def crossing_world(site):
+    registry, snapshot = world(site, "stone", water=True)
+    return "--registry", registry, "--snapshot", snapshot

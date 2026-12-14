@@ -14,6 +14,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from fixture_acceptance import accept_fixture
+from fixture_capture import canonical, crossing_world, world
 from fixture_publication import private_site, staging_site
 from fixture_runtime import (
     PACK_DIGEST,
@@ -25,10 +26,6 @@ from fixture_runtime import (
 from fixture_session import presentation_replies
 
 FIXTURE = ROOT / "fixture"
-
-
-def canonical(value):
-    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
 
 
 def word(n):
@@ -87,47 +84,6 @@ def golden():
         }
     )
     return b"AEJOBDAT\1" + word(len(context)) + context + payload
-
-
-def world(site, backing="bedrock"):
-    blocks = ["minecraft:" + b for b in (backing, "dirt", "air")]
-    families = {
-        b: {
-            "mod": "minecraft",
-            "states": {"default": {}, "properties": {}},
-            "traits": {"block_entity": False},
-        }
-        for b in blocks
-    }
-    for b in blocks[:2]:
-        families[b]["traits"]["sturdy"] = [
-            {"faces": ["down", "up", "north", "south", "west", "east"], "when": {}}
-        ]
-    registry = {"game": "1.20.1", "mods": {"minecraft": "1.20.1"}, "blocks": families}
-    snapshot = {
-        "dimension": "minecraft:overworld",
-        "tick": 800,
-        "min_y": -64,
-        "height": 384,
-        "box": {"cx": 0, "cz": 0, "count_x": 1, "count_z": 1},
-        "chunks": [
-            {
-                "chunk": [0, 0],
-                "status": "ok",
-                "palette": [{"block": b, "properties": {}} for b in blocks],
-                "runs": [0, 256, 1, 768, 2, 97280],
-            }
-        ],
-    }
-    hashes = []
-    for directory, value in [("registry", registry), ("snapshots", snapshot)]:
-        data = canonical(value)
-        digest = sha(data)
-        hashes.append(digest)
-        path = site / ".ae" / directory / (digest + ".json")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-    return hashes
 
 
 def run(ae, site, *args, expect=0):
@@ -478,60 +434,6 @@ def hashes(directory):
 CROSSING_COLUMNS = [(4, 5), (5, 5), (4, 6), (5, 6)]
 OPENING_FROM, OPENING_TO = -62, -60
 CROSSING_INTACT_TOP = -61
-
-
-def crossing_world(site):
-    """A flat one-chunk world of stone, dirt, sand and water blocks with plains biomes for a channel."""
-    blocks = ["minecraft:" + b for b in ("stone", "dirt", "air", "sand", "water")]
-    families = {
-        b: {
-            "mod": "minecraft",
-            "states": {"default": {}, "properties": {}},
-            "traits": {"block_entity": False},
-        }
-        for b in blocks
-    }
-    for b in blocks[:2] + blocks[3:4]:
-        families[b]["traits"]["sturdy"] = [
-            {"faces": ["down", "up", "north", "south", "west", "east"], "when": {}}
-        ]
-    families["minecraft:water"] = {
-        "mod": "minecraft",
-        "states": {"default": {"level": "0"}, "properties": {"level": [str(n) for n in range(16)]}},
-        "traits": {"block_entity": False, "replaceable": True},
-    }
-    plains = {"water_color": 4159204, "grass_modifier": "none", "colormap": {"x": 128, "y": 128}}
-    registry = {
-        "game": "1.20.1",
-        "mods": {"minecraft": "1.20.1"},
-        "blocks": families,
-        "biomes": {"minecraft:plains": plains},
-    }
-    snapshot = {
-        "dimension": "minecraft:overworld",
-        "tick": 800,
-        "min_y": -64,
-        "height": 384,
-        "box": {"cx": 0, "cz": 0, "count_x": 1, "count_z": 1},
-        "chunks": [
-            {
-                "chunk": [0, 0],
-                "status": "ok",
-                "palette": [{"block": b, "properties": {}} for b in blocks[:3]],
-                "runs": [0, 256, 1, 768, 2, 97280],
-                "biomes": {"palette": ["minecraft:plains"], "runs": [0, 1536]},
-            }
-        ],
-    }
-    hashes = []
-    for directory, value in [("registry", registry), ("snapshots", snapshot)]:
-        data = canonical(value)
-        digest = sha(data)
-        hashes.append(digest)
-        path = site / ".ae" / directory / (digest + ".json")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-    return ("--registry", hashes[0], "--snapshot", hashes[1])
 
 
 def solved_payload(site, element, member):
