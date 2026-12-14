@@ -14,9 +14,9 @@ properties or through `ORG_GRADLE_PROJECT_githubPackagesUsername` and
 
 For offline or CI builds, `-PapiRepository=/absolute/path/to/maven` selects a single local
 Maven repository containing all three API modules and their metadata. It replaces both GitHub
-Packages repositories for these modules; other dependencies must also be cached or available.
+Packages repositories for these modules. Offline builds also need the other dependencies in Gradle's cache.
 `AE_STUDIO_API` may instead name a Studio API 1.7.0 jar. Earthworks declares Studio API 1.6.0
-and uses no 1.7-only services; Studio 1.7 accepts that declaration.
+and uses services available in both versions. Studio 1.7 accepts that declaration.
 
 ```sh
 # Compiles and assembles without an Engine runtime or Studio checkout.
@@ -29,34 +29,48 @@ Integration checks additionally need Python 3.10 or newer and the Engine runtime
 `gradle/engine-runtime.json`. Set `AE_RUNTIME` to its installation if it is not at the default
 home-relative path. Use the Studio commit named by `studioInstaller` in that file and run
 `./gradlew :app:installEngine` from its checkout. When upgrading Engine, update both
-commits together so that CI builds the same runtime as a local checkout. The
-fixture checks the revision and module inventory of an installed runtime; for a candidate it
-verifies the revision and both API jar hashes. Studio's `.installed` marker has no hashes and
-therefore does not attest to installed bytes. The checks also require the pinned vanilla physics
-pack: set `AE_ENGINE_CLONE` to an Engine checkout or `AE_VANILLA_PACK` to the matching jar.
+commits and the physics pack fingerprint together so CI and local builds use the same inputs.
+
+The fixture verifies the pinned revision, the required modules, the executables and every
+recorded jar and launcher digest. Legacy installations have only a module inventory. The
+fixture always checks the Vanilla 1.20.1 physics pack against `vanillaSha256`. It looks first
+at `AE_VANILLA_PACK`, then inside the runtime at `packs/vanilla-1.20.1/vanilla-1.20.1.jar`.
+With an older runtime it can use a verified copy in `build/packs/` or extract the pack from
+the pinned commit in `AE_ENGINE_CLONE` (default `../assembly-engine`).
 
 ```sh
 ./gradlew build fixtureSite
 ```
 
-`engine/` and `authoring/` are separate Java 25 Gradle projects. Each has `src/main/java`
-and `src/test/java`. The engine part compiles against `extension-api.jar` alone. The authoring
-part sees `authoring-api.jar` and its public `extension-api.jar` dependency. Each part's tests
-can exercise the other part without adding it to the production classpath. The example road
-component has the same split under `tests/road/`. Its `component.json` declares older API levels (extension 0.5.11, authoring 0.2.0) on purpose: it uses nothing newer, and keeping the old levels shows that an older component still loads in the pinned runtime. Import the root Gradle build into your IDE.
+The root build contains three Java 25 projects. Each keeps production classes under
+`src/main/java` and its own tests under `src/test/java`.
+
+| Project | Responsibility | Host API |
+| --- | --- | --- |
+| `engine/` | Validate the accepted payload and emit guarded forms | Extension |
+| `authoring/` | Survey, solve and publish a proposed solution with its ground history | Authoring and Extension |
+| `studio/` | Contribute drawing tools, Inspector controls, overlays and sections | Studio |
+
+The host supplies the API classes. Tests can exercise another project without putting its
+classes on the production classpath. The example road component in `tests/road/` exercises
+the Engine and authoring contracts. It declares extension API 0.5.11 and authoring API
+0.2.0 to test loading an older component in the current runtime.
 
 Gradle compiles with the Java 25 toolchain. `build/libs/earthworks.jar` contains `component.json`,
 the engine classes and the nested `META-INF/assembly/authoring.jar` and
 `META-INF/assembly/studio.jar`, all as deterministic stored entries. The API jars are not bundled. Both `./gradlew build` and `./gradlew check` run `ae component add --file` in a fresh
 offline site. This exercises the real engine-part allow-list, verifies the lock and installed
-bytes, then publishes `build/fixture/`. It never replaces pins in a user's site.
+bytes, solves the example and checks a plan before publishing `build/fixture/`.
+Installations are serialized and preserve the previous fixture if publication fails. After
+an interruption, the next install recovers a displaced fixture before it starts the solver.
+Copy this generated site elsewhere before making edits you want to keep.
 
 `build/fixture` uses `fixture/example/grade.ae` and a synthetic stone-backed snapshot.
 The fixture build runs the real solver and installs the solved file together with its saved
 ground, so you can open the site, edit the pad and solve again. It checks that the result
 plans without findings.
 
-Check runtime validation with `python3 -m unittest discover -s tests -p test_fixture_runtime.py`.
+Run the runtime and publication checks alone with `./gradlew fixtureTests`.
 Run the engine and authoring JUnit suites alone with `./gradlew :engine:test :authoring:test`.
 The Studio test suite includes CLI integration tests that need `AE_RUNTIME`. `LowererTest`
 checks emitted forms, payload versions, grade boundaries and corrupt or stale inputs.
@@ -91,7 +105,7 @@ Generated records and captures stay under `build/`. The water replay requires th
 records and archived sites from a prior water gate. The offline history check requires
 `build/history-results/original-road/record.json`, containing the `initial_snapshot` and
 `after_apply` snapshot digests, together with the matching `.ae/registry` and `.ae/snapshots`
-files under that archive. These captures are not included in the repository.
+files under that archive.
 
 The optional `python3 tests/sandbox_gate.py` requires a separately provisioned, isolated sandbox profile. It checks two expected edits before apply, rolls back even if the post-apply comparison fails, then compares **all 98,304 cells** of the fetched chunk. Receipts and snapshots remain under `build/gate`. Preserve or move that directory before rerunning.
 
@@ -115,7 +129,14 @@ The optional hills checks in `tests/` require a separately provisioned, isolated
 
 ## Landscape work
 
-Earthworks requires `vanilla_1_20_1`, the Engine physics pack. The test scripts extract the pinned jar with `git show` from a sibling `assembly-engine` checkout (`AE_ENGINE_CLONE` selects another checkout) into `build/packs/`, and check its SHA-256. `AE_VANILLA_PACK` overrides that with a jar of your own. Install the pack and Earthworks together with `ae component add --file "$AE_VANILLA_PACK" --file build/libs/earthworks.jar`. Without the pack the game updates leaf distances but plans and rollback cannot predict or mask them.
+Earthworks uses the `vanilla_1_20_1` physics pack to predict leaf-distance updates during
+planning and rollback. To install both components in a site, set `AE_VANILLA_PACK` to the
+matching jar and `EARTHWORKS_JAR` to the absolute path of `build/libs/earthworks.jar`.
+Run the following command from the site directory.
+
+```sh
+ae component add --file "$AE_VANILLA_PACK" --file "$EARTHWORKS_JAR"
+```
 
 The v3 solver surveys built and unknown blocks before it writes a solution. Put hand-built structures and planted gardens in `keep`; solve a fitted formation before grading its terrain. Cuts and individual vegetation removals match natural IDs at plan time. Surface and soil come from a vote of complete untouched profiles around each changed patch, not whichever block happened to be nearest.
 

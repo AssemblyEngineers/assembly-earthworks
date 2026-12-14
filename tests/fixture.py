@@ -15,34 +15,24 @@ import zlib
 from urllib.parse import unquote, urlparse
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
+from fixture_publication import staging_site
+from fixture_runtime import (
+    DEFAULT_RUNTIME,
+    PACK_DIGEST,
+    REVISION,
+    ROOT,
+    RUNTIME_MODULES,
+    physics_pack,
+    sha,
+    validate_runtime,
+)
+
+
 FIXTURE = ROOT / 'fixture'
-RUNTIME_PIN = json.loads((ROOT / 'gradle/engine-runtime.json').read_text())
-REVISION = RUNTIME_PIN['revision']
-DEFAULT_RUNTIME = Path.home() / RUNTIME_PIN['path']
 
-PACK_DIGEST = '80956f615fe8ba42d5a3aa35725ecd3ee11293973a375c099caec2c71623a26e'
-ENGINE_CLONE = ROOT.parent / 'assembly-engine'
-PACK_IN_ENGINE = 'engine/packs/vanilla-1.20.1/vanilla-1.20.1.jar'
-
-def physics_pack():
-    # AE_VANILLA_PACK names a jar. Otherwise the jar is extracted from the Engine clone at the pinned revision.
-    override=os.environ.get('AE_VANILLA_PACK')
-    if override:path=Path(override)
-    else:
-        path=ROOT/'build/packs'/f'vanilla-1.20.1-{REVISION[:9]}.jar'
-        if not path.exists() or sha(path.read_bytes())!=PACK_DIGEST:
-            data=subprocess.run(['git','-C',os.environ.get('AE_ENGINE_CLONE',str(ENGINE_CLONE)),'show',f'{REVISION}:{PACK_IN_ENGINE}'],check=True,stdout=subprocess.PIPE).stdout
-            path.parent.mkdir(parents=True,exist_ok=True)
-            path.write_bytes(data)
-    if sha(path.read_bytes())!=PACK_DIGEST:raise ValueError('vanilla 1.20.1 physics pack hash mismatch')
-    return path
 
 def canonical(value):
     return json.dumps(value, separators=(',', ':'), sort_keys=True).encode()
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
 
 def word(n):
     return struct.pack('>i', n)
@@ -350,64 +340,33 @@ def restore_golden_design(site):
     shutil.copyfile(FIXTURE/'data/solved/grade.solved', site/'data/solved/grade.solved')
     shutil.rmtree(site/'data/stores')
 
-# Studio's installed runtime must contain the modules needed by its pinned Engine profile.
-RUNTIME_MODULES = frozenset({
-    'cli.jar', 'engine.jar', 'sync-protocol.jar', 'canonical-json.jar',
-    'extension-api.jar', 'authoring.jar', 'authoring-api.jar', 'lsp.jar',
-    'serve.jar', 'workspace.jar', 'world.jar',
-})
-
-
-def validate_runtime(runtime):
-    """Validate the pinned candidate or Studio-installed runtime before using it."""
-    candidate_path = runtime/'candidate.json'
-    if candidate_path.exists():
-        candidate = json.loads(candidate_path.read_text())
-        if candidate['source_revision'] != REVISION:
-            raise ValueError('Engine candidate revision does not match the pinned revision')
-        for name in ('extension-api.jar', 'authoring-api.jar'):
-            if sha((runtime/'lib'/name).read_bytes()) != candidate['runtime_sha256'][name]:
-                raise ValueError('Engine candidate hash mismatch: ' + name)
-        return REVISION
-
-    marker = json.loads((runtime/'.installed').read_text())
-    if marker.get('revision') != REVISION:
-        raise ValueError('Installed Engine revision does not match the pinned revision')
-    jars = marker.get('jars')
-    if not isinstance(jars, list) or any(
-        not isinstance(name, str) or not name.endswith('.jar') or Path(name).name != name
-        for name in jars
-    ) or len(jars) != len(set(jars)):
-        raise ValueError('Installed Engine jar inventory is invalid')
-    if not RUNTIME_MODULES.issubset(jars):
-        raise ValueError('Installed Engine is missing required modules')
-    for name in jars:
-        if not (runtime/'lib'/name).is_file():
-            raise ValueError('Installed Engine is missing jar: ' + name)
-    for name in ('ae', 'jdk/bin/java', 'jdk/bin/javac'):
-        path = runtime/name
-        if not path.is_file() or not os.access(path, os.X_OK):
-            raise ValueError('Installed Engine is missing executable: ' + name)
-    return REVISION
-
-
-def install(runtime,jar,target):
+def install(runtime, jar, target):
+    """Validate the local component and its solve before publishing the offline site."""
     validate_runtime(runtime)
-    assert golden() == (FIXTURE/'data/solved/grade.solved').read_bytes(), 'golden fixture changed'
-    with tempfile.TemporaryDirectory() as tmp:
-        staging = Path(tmp) / 'site'; staging.mkdir()
-        shutil.copyfile(FIXTURE/'site.ae', staging/'site.ae')
-        shutil.copyfile(FIXTURE/'example/grade.ae', staging/'grade.ae')
-        run(runtime/'ae',staging,'component','add','--file',str(physics_pack()),'--file',str(jar))
-        digest = sha(jar.read_bytes())
-        assert json.loads((staging/'ae.lock').read_text())['components'] == {'earthworks':'sha256:'+digest,'vanilla_1_20_1':'sha256:'+PACK_DIGEST}
-        assert (staging/'.ae/components'/(digest+'.jar')).read_bytes() == jar.read_bytes()
-        seed_example(runtime/'ae', staging)
-        if target.exists():
-            if target.resolve() != ROOT/'build/fixture': raise ValueError('will only replace build/fixture')
-            shutil.rmtree(target)
-        shutil.copytree(staging,target)
-    print('component',digest, 'fixture',target)
+    if golden() != (FIXTURE / "data/solved/grade.solved").read_bytes():
+        raise ValueError("The hand-written golden fixture changed")
+    component = jar.read_bytes()
+    digest = sha(component)
+    pack = physics_pack(runtime)
+    site_text = (FIXTURE / "site.ae").read_bytes()
+    with staging_site(target, ROOT / "build/fixture", site_text) as staging:
+        (staging / "site.ae").write_bytes(site_text)
+        shutil.copyfile(FIXTURE / "example/grade.ae", staging / "grade.ae")
+        run(runtime / "ae", staging, "component", "add", "--file", str(pack), "--file", str(jar))
+        expected = {
+            "earthworks": "sha256:" + digest,
+            "vanilla_1_20_1": "sha256:" + PACK_DIGEST,
+        }
+        if json.loads((staging / "ae.lock").read_text()).get("components") != expected:
+            raise ValueError("The component lock does not match the requested jars")
+        for name, fingerprint in expected.items():
+            expected_hash = fingerprint.removeprefix("sha256:")
+            installed = staging / ".ae/components" / (expected_hash + ".jar")
+            if sha(installed.read_bytes()) != expected_hash:
+                raise ValueError(f"The installed {name} component differs from the requested jar")
+        seed_example(runtime / "ae", staging)
+    print("component", digest, "fixture", target)
+
 
 def hashes(directory):
     return {str(p.relative_to(directory)):sha(p.read_bytes()) for p in sorted(directory.rglob('*')) if p.is_file()}

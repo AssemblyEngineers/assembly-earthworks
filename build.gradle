@@ -120,7 +120,12 @@ project(':engine').tasks.named('jar', Jar) {
     from(studioJar) { into 'META-INF/assembly' }
 }
 
-// Installation uses the real loader: compilation alone does not check the bytecode allow-list.
+tasks.register('fixtureTests', Exec) {
+    group = 'verification'
+    description = 'Checks offline runtime selection and fixture installation failures.'
+    commandLine 'python3', '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_fixture*.py'
+}
+// Installing the assembled component exercises the real loader's bytecode checks.
 tasks.register('fixtureSite', Exec) {
     dependsOn componentJar
     commandLine 'python3', 'tests/fixture.py', 'install', runtime,
@@ -141,6 +146,6 @@ tasks.register('overlapTest', Exec) {
 
 tasks.assemble { dependsOn ':engine:jar', ':roadEngine:roadJar' }
 tasks.check {
-    dependsOn 'planTest', 'overlapTest', ':roadEngine:roadJar'
+    dependsOn 'fixtureTests', 'planTest', 'overlapTest', ':roadEngine:roadJar'
     dependsOn subprojects.collect { it.tasks.named('check') }
 }

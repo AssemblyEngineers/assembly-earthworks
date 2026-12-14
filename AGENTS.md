@@ -17,11 +17,11 @@ optional host-side screenshot checks.
 Write readable Java with clear domain names, explicit invariants and immutable values where
 practical. These rules apply to tests and fixture components as well as production code.
 
-* Keep the two production parts in their Gradle projects: `engine/src/main/java` depends
-  only on the extension API; `authoring/src/main/java` also sees the authoring API.
-  Place each part's tests in its `src/test/java`. The road fixture mirrors this layout.
-  `check` must install the assembled component in an offline fixture with `ae component add`:
-  a successful IDE compilation does not prove the engine bytecode is allowed.
+* Keep the three production parts in their own Gradle projects. The engine uses the
+  extension API, authoring also sees the authoring API, and Studio depends only on the
+  Studio API. Put each project's tests in its `src/test/java`. The road fixture exercises
+  the engine and authoring boundaries. Install the assembled component in an offline
+  fixture during `check` so the real loader enforces its bytecode allow-list.
 * Use Java 25. Name each imported type explicitly. Keep declarations and statements on their
   own lines, and choose names that explain what the values mean in the terrain model.
 * Organize a method into visible phases separated by blank lines. Extract a helper for a

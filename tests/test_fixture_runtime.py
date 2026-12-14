@@ -1,9 +1,13 @@
 """Checks the runtime evidence required before an offline fixture is installed."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import fixture_runtime as runtime
 
 import fixture
 
@@ -86,11 +90,126 @@ class RuntimeValidationTest(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             fixture.validate_runtime(self.runtime)
 
+    def test_candidate_must_load_the_engine_and_have_an_executable_launcher(self):
+        self.candidate()
+        (self.runtime / 'lib/engine.jar').unlink()
+        with self.assertRaisesRegex(ValueError, 'engine.jar'):
+            fixture.validate_runtime(self.runtime)
+        (self.runtime / 'lib/engine.jar').write_bytes(b'engine.jar')
+        (self.runtime / 'ae').chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'executable'):
+            fixture.validate_runtime(self.runtime)
+
+    def test_runtime_verifies_all_declared_hashes_including_the_launcher(self):
+        self.marker()
+        marker = self.runtime / '.installed'
+        data = json.loads(marker.read_text())
+        data['runtime_sha256'] = {
+            name: fixture.sha((self.runtime / 'lib' / name).read_bytes())
+            for name in self.jars
+        }
+        data['launcher_sha256'] = fixture.sha((self.runtime / 'ae').read_bytes())
+        marker.write_text(json.dumps(data))
+        self.assertEqual(fixture.REVISION, fixture.validate_runtime(self.runtime))
+        (self.runtime / 'lib/cli.jar').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'cli.jar'):
+            fixture.validate_runtime(self.runtime)
+        (self.runtime / 'lib/cli.jar').write_bytes(b'cli.jar')
+        (self.runtime / 'ae').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'launcher'):
+            fixture.validate_runtime(self.runtime)
+
+    def test_candidate_checks_its_whole_module_path_and_each_recorded_hash(self):
+        self.candidate()
+        marker = self.runtime / 'candidate.json'
+        data = json.loads(marker.read_text())
+        data['launch'] = {'module_path': ['lib/' + name for name in self.jars]}
+        data['runtime_sha256'] = {name: fixture.sha(name.encode()) for name in self.jars}
+        data['runtime_sha256']['cli.jar'] = fixture.sha(b'other CLI')
+        marker.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'cli.jar'):
+            fixture.validate_runtime(self.runtime)
+        data['runtime_sha256']['cli.jar'] = fixture.sha(b'cli.jar')
+        data['launch']['module_path'].remove('lib/world.jar')
+        marker.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'world.jar'):
+            fixture.validate_runtime(self.runtime)
+
     def test_install_checks_runtime_before_fixture_work(self):
         self.marker(revision='wrong')
         with self.assertRaises(ValueError):
             fixture.install(self.runtime, self.runtime / 'unused.jar', self.runtime / 'site')
         self.assertFalse((self.runtime / 'site').exists())
+
+
+    def test_a_candidate_with_a_launch_description_needs_hashes_for_all_its_jars(self):
+        self.candidate()
+        marker = self.runtime / "candidate.json"
+        data = json.loads(marker.read_text())
+        data["launch"] = {"module_path": ["lib/" + name for name in self.jars]}
+        marker.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "hashes"):
+            fixture.validate_runtime(self.runtime)
+
+    def test_declared_pack_is_part_of_the_recorded_installation(self):
+        self.marker()
+        marker = self.runtime / ".installed"
+        data = json.loads(marker.read_text())
+        data["vanilla_sha256"] = runtime.PACK_DIGEST
+        marker.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "physics pack"):
+            fixture.validate_runtime(self.runtime)
+
+
+class PhysicsPackTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.installation = self.root / "runtime"
+        self.bundled = self.installation / runtime.PACK
+        self.bundled.parent.mkdir(parents=True)
+        self.jar = b"pack from the pinned release"
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, {"AE_VANILLA_PACK": ""}))
+        stack.enter_context(patch.object(runtime, "ROOT", self.root))
+        stack.enter_context(patch.object(runtime, "PACK_DIGEST", runtime.sha(self.jar)))
+
+    def test_a_bundled_pack_works_without_an_engine_checkout(self):
+        self.bundled.write_bytes(self.jar)
+        with patch.object(runtime.subprocess, "check_output") as git:
+            self.assertEqual(runtime.physics_pack(self.installation), self.bundled)
+            git.assert_not_called()
+
+    def test_an_explicit_path_wins_and_must_match_the_pin(self):
+        self.bundled.write_bytes(self.jar)
+        override = self.root / "override.jar"
+        override.write_bytes(b"different")
+        os.environ["AE_VANILLA_PACK"] = str(override)
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            runtime.physics_pack(self.installation)
+        override.write_bytes(self.jar)
+        self.assertEqual(runtime.physics_pack(self.installation), override)
+
+    def test_a_failed_export_leaves_the_previous_cache_intact(self):
+        with patch.object(runtime.subprocess, "check_output", return_value=self.jar) as git:
+            cache = runtime.physics_pack(self.installation)
+            self.assertEqual(git.call_args.args[0][-1],
+                             f"{runtime.REVISION}:engine/{runtime.PACK.as_posix()}")
+            self.assertEqual(runtime.physics_pack(self.installation), cache)
+            git.assert_called_once()
+        cache.write_bytes(b"original cached file")
+        with patch.object(runtime.subprocess, "check_output", return_value=b"wrong revision"):
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                runtime.physics_pack(self.installation)
+        self.assertEqual(cache.read_bytes(), b"original cached file")
+
+    def test_missing_engine_checkout_explains_the_available_inputs(self):
+        error = runtime.subprocess.CalledProcessError(128, "git")
+        with patch.object(runtime.subprocess, "check_output", side_effect=error):
+            with self.assertRaisesRegex(ValueError, "AE_VANILLA_PACK.*AE_ENGINE_CLONE"):
+                runtime.physics_pack(self.installation)
 
 
 if __name__ == '__main__':
