@@ -173,6 +173,36 @@ class PadPickerTest {
   }
 
   @Test
+  void refreshingTwoInspectorRowsCompletesBothWithoutRestartingEither() throws Exception {
+    saveFlatSurvey(GENTLE);
+    var twoPads =
+        design(5, GENTLE)
+            .replace(
+                "level = 5 }]",
+                "level = 5 }, { box = { min = [9, -64, 5] max = [9, 12, 5] } level = 5 }]");
+    withPicker(
+        twoPads,
+        Optional.of(slopes("1/4")),
+        host -> {
+          var answers = new java.util.HashMap<Jobs.Subject, Contributions.ReachableLevels>();
+          host.availability =
+              () -> {
+                for (var row : java.util.List.of(LEVEL, DRAFT)) {
+                  query(host, row, Optional.empty()).ifPresent(result -> answers.put(row, result));
+                }
+              };
+          host.availability.run();
+          host.work();
+          host.availability.run();
+          host.deliver();
+          host.drain();
+          assertEquals(java.util.Set.of(LEVEL, DRAFT), answers.keySet());
+          assertTrue(offers(answers.get(LEVEL), 5));
+          assertTrue(offers(answers.get(DRAFT), 5));
+        });
+  }
+
+  @Test
   void aDraftRequestSupersedesAnUndeliveredAnswerForTheExistingPad() throws Exception {
     saveFlatSurvey(GENTLE);
 

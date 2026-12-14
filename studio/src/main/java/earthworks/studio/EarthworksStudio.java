@@ -86,7 +86,7 @@ public final class EarthworksStudio implements StudioModule {
         new Contributions.InspectorSection(
             "solve-repair", "Solve details", inspector::repair, false, true));
     context.profile("terrain-section", section);
-    levelReach = new LevelReach(context.background());
+    levelReach = new LevelReach(context.background(), context::refreshActionAvailability);
     levelRanges = context.levelRanges(levelReach);
 
     // The host owns registrations and removes all contributions when the site closes.

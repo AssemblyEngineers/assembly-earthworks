@@ -1,6 +1,7 @@
 package earthworks.studio;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -13,6 +14,8 @@ import org.assemblyengine.studio.api.Registration;
 /// replacing either invalidates both its answers and any work in flight.
 final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private final Background background;
+  private final Runnable refresh;
+  private final LinkedHashMap<Query, SurveyBox> waiting = new LinkedHashMap<>();
   private final Map<Query, Contributions.ReachableLevels> answers = new HashMap<>();
   private Map<String, String> binding = Map.of();
   private Selection selection;
@@ -21,8 +24,9 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private Flight active;
   private boolean loadingGround;
 
-  LevelReach(Background background) {
+  LevelReach(Background background, Runnable refresh) {
     this.background = background;
+    this.refresh = refresh;
   }
 
   private record Selection(String element, Optional<PadDesign> design, boolean current) {}
@@ -78,6 +82,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   private void forgetCalculation() {
+    waiting.clear();
     cancelActive();
     answers.clear();
     grade = null;
@@ -128,7 +133,6 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
       return Optional.empty();
     var query = new Query(address, footprint);
     useBinding(effectiveSettings);
-    if (active != null && !active.query.equals(query)) cancelActive();
     if (binding.isEmpty())
       return unchecked("Studio needs the effective grade settings to check this pad level.");
     var design = selection.design();
@@ -139,14 +143,40 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
 
     var answer = answers.get(query);
     if (answer != null) return Optional.of(answer);
-    if (active == null) calculate(query, box.orElseThrow(), design.orElseThrow());
+    if (active == null || !active.query.equals(query)) enqueue(query, box.orElseThrow());
     return Optional.empty();
   }
 
   /// Cancels the matching unfinished pick. A different row or footprint may already be in use.
   @Override
   public void cancelLevelRange(Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
-    if (active != null && active.query.equals(new Query(address, footprint))) cancelActive();
+    var query = new Query(address, footprint);
+    waiting.remove(query);
+    if (active != null && active.query.equals(query)) {
+      cancelActive();
+      startNext();
+    }
+    if (footprint.isPresent()) answers.remove(query);
+  }
+
+  /// A new footprint takes priority over passive Inspector reads. Multiple visible rows can keep
+  /// polling during a search. Deduplicate those reads and complete them in order on one grade
+  /// model.
+  private void enqueue(Query query, SurveyBox box) {
+    if (query.footprint().isPresent()) {
+      cancelActive();
+      answers.keySet().removeIf(old -> old.footprint().isPresent());
+      waiting.putFirst(query, box);
+    } else {
+      waiting.putIfAbsent(query, box);
+    }
+    startNext();
+  }
+
+  private void startNext() {
+    if (active != null || waiting.isEmpty()) return;
+    var next = waiting.pollFirstEntry();
+    calculate(next.getKey(), next.getValue(), selection.design().orElseThrow());
   }
 
   private void useBinding(Map<String, String> effectiveSettings) {
@@ -207,6 +237,8 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
     if (active != flight) return;
     active = null;
     answers.put(flight.query, result);
+    startNext();
+    refresh.run();
   }
 
   private static Optional<Contributions.ReachableLevels> unchecked(String reason) {
