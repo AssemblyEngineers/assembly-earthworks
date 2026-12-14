@@ -158,6 +158,9 @@ def accept_fixture(site, result, element, member, component):
             (store,) = stores
             updates.append(ground_update(site, stage, solved, store, element))
         else:
-            require(component == "roadfixture" and not stores, "Unexpected fixture offer")
+            require(
+                component in {"roadfixture", "grade_markers"} and member == "formation" and not stores,
+                "Unexpected fixture offer",
+            )
         replace_files(site / ".ae", updates)
     return sha(solution.content)

@@ -788,6 +788,10 @@ final class CapturedWorld {
                     requireMember(args, "shape");
                     yield shape.schemaChoice;
                   }
+                  case "choiceOrDefault" -> {
+                    assertEquals(Member.choice(new Name("shape"), "lake", "channel"), args[0]);
+                    yield shape.schemaChoice;
+                  }
                   case "positions" -> {
                     requireMember(args, "points");
                     yield points;
@@ -857,6 +861,25 @@ final class CapturedWorld {
               return ByteBuffer.wrap(bytes.toByteArray());
             }));
     return fit;
+  }
+
+  /// Registers an unrelated kind with an integer depth and no other fit members.
+  Name registerDepthSample() {
+    var sample = new Name("sample");
+    named.put(
+        sample,
+        proxy(
+            Element.class,
+            (method, args) -> {
+              if (method.equals("name")) {
+                return sample;
+              }
+              if (method.equals("integer") && key(args).equals("depth")) {
+                return 2L;
+              }
+              throw new IllegalArgumentException("Unknown member " + args[0]);
+            }));
+    return sample;
   }
 
   /// References the registered formations in the order supplied by the design.

@@ -10,8 +10,9 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from fixture_acceptance import accept_fixture
 from fixture_capture import canonical, changed_capture, crossing_world, planned_changes, world
@@ -432,6 +433,123 @@ def solved_payload(site, element, member):
     return encoded[13 + struct.unpack_from(">I", encoded, 9)[0] :]
 
 
+def build_formation_example(runtime, site, scratch):
+    """Compile the README's engine and authoring parts against their separate classpaths."""
+    section = (ROOT / "README.md").read_text().split(
+        "### Publish a formation from another component\n", 1
+    )[1].split("\n## ", 1)[0]
+    descriptor, kind, author = re.findall(r"```(?:json|java)\n(.*?)```", section, re.DOTALL)
+
+    lock = json.loads((site / "ae.lock").read_text())
+    digest = lock["components"]["earthworks"].removeprefix("sha256:")
+    earthworks = scratch / "authoring.jar"
+    with ZipFile(site / ".ae/components" / (digest + ".jar")) as component:
+        earthworks.write_bytes(component.read("META-INF/assembly/authoring.jar"))
+
+    library = runtime / "lib"
+    extension_api = library / "extension-api.jar"
+    author_classpath = os.pathsep.join(
+        map(str, (extension_api, library / "authoring-api.jar", earthworks))
+    )
+    for name, source, classpath in (
+        ("MarkerKind", kind, extension_api),
+        ("MarkerAuthor", author, author_classpath),
+    ):
+        java = scratch / (name + ".java")
+        java.write_text(source)
+        subprocess.run(
+            [runtime / "jdk/bin/javac", "-Xlint:all", "-Werror", "-cp", classpath, "-d", scratch, java],
+            check=True,
+            timeout=120,
+        )
+
+    authoring = BytesIO()
+    author_class = "markers/authoring/MarkerAuthor.class"
+    with ZipFile(authoring, "w") as jar:
+        jar.writestr(ZipInfo(author_class), (scratch / author_class).read_bytes())
+    component = scratch / "grade_markers.jar"
+    kind_class = "markers/MarkerKind.class"
+    with ZipFile(component, "w") as jar:
+        jar.writestr(ZipInfo("component.json"), descriptor)
+        jar.writestr(ZipInfo(kind_class), (scratch / kind_class).read_bytes())
+        jar.writestr(ZipInfo("META-INF/assembly/authoring.jar"), authoring.getvalue())
+    return component
+
+
+def verify_formation_example(runtime, target):
+    """Fit only accepted marker heights and plan the station at the documented elevation."""
+    with private_site(target) as site:
+        scratch = site.parent
+        shutil.rmtree(site / "data")
+        config = site / "site.ae"
+        config.write_text(
+            config.read_text().replace('["earthworks"]', '["earthworks", "grade_markers"]')
+        )
+        ae = runtime / "ae"
+        component = build_formation_example(runtime, site, scratch)
+        run(ae, site, "component", "add", "--file", str(component))
+        marker = site / "marker.ae"
+        marker_design = "grade_marker marker { stations = [[7, -60, 7]] }\n"
+        marker.write_text(marker_design)
+        (site / "grade.ae").write_text(
+            "earthwork grade {\n"
+            "  areas = [{ box = { min = [4, -64, 4] max = [10, -56, 10] } }]\n"
+            "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [marker]\n}\n"
+        )
+        inputs = selectors(site, "stone")
+        offer = run(
+            ae, site, "solve", "marker", "--component", "grade_markers", "--solver", "publish", *inputs
+        )[-1]["result"]
+        assert offer["outcome"] == "done" and offer["refused"] is None, offer
+        assert not (site / "data/solved/marker.formation").exists(), offer
+
+        verify_formation_stop(ae, site, inputs, "accept the proposal")
+        assert not (site / "data").exists()
+
+        accept_fixture(site, offer, "marker", "formation", "grade_markers")
+        assert marker.read_text() == marker_design
+        payload = solved_payload(site, "marker", "formation")
+        assert payload.startswith(b"AEFM\1"), payload[:5]
+
+        grade = solve_example(ae, site, inputs)
+        assert not (site / "data/solved/grade.solved").exists(), grade
+        accept_fixture(site, grade, "grade", "solved", "earthworks")
+        event = run(ae, site, "plan", *inputs)[-1]
+        assert event["event"] == "finished" and not event["findings"], event
+        cells = [
+            cell
+            for path in sorted((site / event["path"] / "cells").glob("*.json"))
+            for cell in json.loads(path.read_bytes())
+            if cell["kind"] == "write"
+        ]
+        raises = [cell["at"] for cell in cells if cell["from"]["block"] == "minecraft:air"]
+        assert raises == [[7, -60, 7]], cells
+        assert {(cell["at"][0], cell["at"][2]) for cell in cells} == {(7, 7)}, cells
+        print("Accepted formation planned:", raises[0])
+
+        # Preserve the host's file header so only the formation decoder sees the corruption.
+        accepted_grade = site / "data/solved/grade.solved"
+        accepted_ground = site / "data/stores/earthworks/grade/ground.aeground"
+        grade_before, ground_before = accepted_grade.read_bytes(), accepted_ground.read_bytes()
+        accepted_marker = site / "data/solved/marker.formation"
+        accepted_marker.write_bytes(accepted_marker.read_bytes()[:-len(payload)] + b"corrupt")
+        verify_formation_stop(ae, site, inputs, "cannot be read")
+        assert accepted_grade.read_bytes() == grade_before
+        assert accepted_ground.read_bytes() == ground_before
+
+
+def verify_formation_stop(ae, site, inputs, reason):
+    result = run(
+        ae, site, "solve", "grade", "--component", "earthworks", "--solver", "earthwork",
+        *inputs, expect=1,
+    )[-1]["result"]
+    assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
+    (stop,) = result["report"]["stops"]
+    print("Formation stop:", json.dumps(stop, sort_keys=True))
+    assert stop["subject"] == {"element": "grade", "member": "fits", "row": 0}, stop
+    assert "marker" in stop["reason"] and reason in stop["reason"], stop
+
+
 def crossing_preview_fill(runtime, site, scratch):
     """Read the accepted writer output with the same Studio part that ships in the component."""
     lock = json.loads((site / "ae.lock").read_text())
@@ -717,6 +835,7 @@ def verify_curved_channel(runtime, target):
 
 
 def verify(runtime, target, road_jar=None):
+    verify_formation_example(runtime, target)
     with private_site(target) as site:
         verify_curved_channel(runtime, site)
         if road_jar is not None:

@@ -16,11 +16,9 @@ import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Solver;
-import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.authoring.api.Stopped;
 import org.assemblyengine.authoring.api.StoreFile;
 import org.assemblyengine.extension.api.Element;
-import org.assemblyengine.extension.api.Name;
 
 /// Prepares terrain from an intact survey and emits a solution only after independent checks.
 final class EarthworkSolver implements Solver {
@@ -29,8 +27,6 @@ final class EarthworkSolver implements Solver {
   private static final int GRADING_COMPLETE = 3;
   private static final int CHECKS_COMPLETE = 4;
   private static final int TOTAL_PHASES = 5;
-
-  private static final Element[] NO_FITS = new Element[0];
 
   private final WaterBodies.Biomes biomes;
 
@@ -101,74 +97,48 @@ final class EarthworkSolver implements Solver {
     }
   }
 
-  /// Installs formation pins and keeps other named fits at their original row indexes.
-  private static Element[] applyFittedFormations(
+  /// Installs formation pins in fit order before shaping the rest of the fitted geometry.
+  private static List<FitReader> applyFittedFormations(
       Problem problem, Element element, Ground ground, Grade rules) {
     var fits = name("fits");
     if (!element.has(fits)) {
-      return NO_FITS;
+      return List.of();
     }
 
-    var nonFormationFits = new Element[element.count(fits)];
-    Name formation = name("formation");
-    for (int i = 0; i < nonFormationFits.length; i++) {
-      Element named = problem.named(element.element(fits, i));
-      // The authoring API exposes neither the fit kind nor its schema. A declared formation
-      // file may be absent, but a fit without that member must go to surface preparation.
-      ByteBuffer file;
-      try {
-        file = named.dataFile(formation);
-      } catch (IllegalArgumentException nonFormation) {
-        nonFormationFits[i] = named;
-        continue;
-      } catch (IllegalStateException absent) {
-        String road = named.name().text();
-        throw new Refusal(
-                "The road "
-                    + road
-                    + " in Landforms to fit has no saved levels. Details: missing formation for "
-                    + road
-                    + ".",
-                ground.bounds)
-            .at(new StopSubject(named.name(), formation));
+    var nonFormationFits = new ArrayList<FitReader>();
+    int count = element.count(fits);
+    for (int row = 0; row < count; row++) {
+      var fit = new FitReader(problem.named(element.element(fits, row)), row);
+      var formation = fit.formation(ground);
+      if (formation.isPresent()) {
+        var decoded = formation.get();
+        rules.formation(decoded.rows(), decoded.openings(), fit.subject(ground));
+      } else {
+        nonFormationFits.add(fit);
       }
-      Formation.Decoded decoded;
-      try {
-        decoded = Formation.decode(file);
-      } catch (IllegalArgumentException invalidFile) {
-        String road = named.name().text();
-        throw new Refusal(
-                "The saved levels for the road "
-                    + road
-                    + " in Landforms to fit cannot be read. Details: "
-                    + road
-                    + ".formation: "
-                    + invalidFile.getMessage(),
-                ground.bounds)
-            .at(new StopSubject(named.name(), formation));
-      }
-      rules.formation(decoded.rows(), decoded.openings(), ground.subject("fits", i));
     }
     return nonFormationFits;
   }
 
   /// Repairs and smooths intact ground, shapes the land, then pins basin beds to that candidate.
   private static int[] prepareSurface(
-      Problem problem, Element element, Ground ground, Grade rules, Element[] nonFormationFits) {
+      Problem problem,
+      Element element,
+      Ground ground,
+      Grade rules,
+      List<FitReader> nonFormationFits) {
     int[] repaired =
         Surface.repair(
             ground, element.name().text(), optionalBoxes(element, "repair"), ground.intactTopY);
     int[] candidate = Surface.smooth(ground, element, repaired).clone();
-    var waterBodies = new ArrayList<Element>();
-    for (int row = 0; row < nonFormationFits.length; row++) {
-      Element named = nonFormationFits[row];
-      if (named == null) {
-        continue;
-      }
-      if (isWaterBody(named)) {
-        waterBodies.add(named);
+    var waterBodies = new ArrayList<FitReader.Water>();
+    for (var fit : nonFormationFits) {
+      var water = fit.water();
+      if (water.isPresent()) {
+        waterBodies.add(water.get());
       } else {
-        Surface.landform(ground, named, row, candidate, rules);
+        fit.requireLandform(ground);
+        Surface.landform(ground, fit.element(), fit.row(), candidate, rules);
       }
     }
 
@@ -177,20 +147,10 @@ final class EarthworkSolver implements Solver {
     if (!waterBodies.isEmpty()) {
       rules.water = new WaterBodies(ground);
       for (var body : waterBodies) {
-        rules.water.add(body, body.integer(name("level")), rules, candidate);
+        rules.water.add(body.fit().element(), body.level(), rules, candidate);
       }
     }
     return candidate;
-  }
-
-  /// Supplies kind discrimination on the pinned API: only water bodies declare integer depth.
-  private static boolean isWaterBody(Element fit) {
-    try {
-      fit.integer(name("depth"));
-      return true;
-    } catch (IllegalArgumentException notWater) {
-      return false;
-    }
   }
 
   /// Pairs the checked payload with its proposed history for review.

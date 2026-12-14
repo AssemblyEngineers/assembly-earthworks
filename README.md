@@ -121,8 +121,6 @@ ae solve grade --component earthworks --solver earthwork --snapshot "$snapshot" 
 
 The job proposes a solved file and its companion ground history. Acceptance replaces those files together, without changing the design or touching the world. A refusal reports the reason and inclusive box and produces no file. The registered solver handles pads, formations and faces, repair, median smoothing, and fitted hill, ridge, bowl and valley elements. It independently checks the resulting columns before serializing their material layers. The v2 payload is necessary because v1 cannot represent layered fill or a wall's profile boundary.
 
-An extension's authoring part can require `earthworks` directly or through its component closure and import `earthworks.authoring.Formation`. See the working `tests/road` component. Solve a road first and accept its `formation` file before naming it in `fits`.
-
 In Studio, start **Area**, **Pad**, **Terrace**, **Landform**, **Water body**, **Smoothing area**,
 **Keep area** or **Section** from the Earthworks tool rail and draw in the view. Press Enter to finish.
 Drawn edits go straight to the editor with one undo step. The Earthworks inspector shows
@@ -130,6 +128,111 @@ whether the selected earthwork needs a solve. Choose **Solve** there or in the t
 then review its proposed result. Press Esc to cancel drawing. Select an earthwork before drawing a pad, terrace, smoothing area or keep area. The Section tool compares intact and solved ground in Profile.
 
 The optional hills checks in `tests/` require a separately provisioned, isolated sandbox and retained captures. Work boxes of different earthworks must be disjoint. The solver reports the shared cells and peer record path; donor boxes do not reserve work space.
+
+### Publish a formation from another component
+
+Declare `earthworks` in the component's `requires` so the authoring part can import
+`earthworks.authoring.Formation`. The data-only `grade_markers` component publishes frozen
+heights through a solved data-file member named `formation`.
+
+```json
+{
+  "id": "grade_markers",
+  "api": "0.5.22",
+  "entry": "markers.MarkerKind",
+  "requires": ["earthworks"],
+  "exports": [],
+  "authoring": {"api": "0.2.2", "entry": "markers.authoring.MarkerAuthor", "exports": []}
+}
+```
+
+```java
+package markers;
+
+import java.util.List;
+import org.assemblyengine.extension.api.Component;
+import org.assemblyengine.extension.api.ElementKind;
+import org.assemblyengine.extension.api.Member;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.Registry;
+
+/// Declares marker geometry and the member that holds its reviewed heights.
+public final class MarkerKind implements Component {
+  @Override
+  public void register(Registry registry) {
+    registry.elementKind(
+        ElementKind.dataOnly(
+            new Name("grade_marker"),
+            List.of(
+                Member.required(new Name("stations"), Member.Type.POSITIONS),
+                Member.solvedDataFile(new Name("formation")))));
+  }
+}
+```
+
+```java
+package markers.authoring;
+
+import earthworks.authoring.Formation;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.util.List;
+import org.assemblyengine.authoring.api.Authoring;
+import org.assemblyengine.authoring.api.AuthoringRegistry;
+import org.assemblyengine.authoring.api.Solution;
+import org.assemblyengine.authoring.api.SolverDeclaration;
+import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.Name;
+
+/// Publishes the stations as fixed top-solid heights for Earthworks.
+public final class MarkerAuthor implements Authoring {
+  @Override
+  public void register(AuthoringRegistry registry) {
+    registry.solver(
+        new SolverDeclaration(
+            new Name("publish"),
+            List.of(new Name("grade_marker")),
+            (problem, job) -> publish(problem.element())));
+  }
+
+  /// Pins each station with no reserved clearance above it.
+  private static Solution publish(Element marker) {
+    var formation = Formation.builder();
+    for (var station : marker.positions(new Name("stations"))) {
+      formation.column(
+          Math.toIntExact(station.x()), Math.toIntExact(station.z()), Math.toIntExact(station.y()), 0);
+    }
+    var bytes = new ByteArrayOutputStream();
+    try {
+      formation.writeTo(bytes);
+    } catch (IOException failure) {
+      throw new UncheckedIOException("Could not encode marker heights", failure);
+    }
+    return new Solution(
+        new Name("formation"),
+        ByteBuffer.wrap(bytes.toByteArray()),
+        "Frozen marker heights",
+        List.of());
+  }
+}
+```
+
+Keep the engine and authoring classes in separate Java packages. Package `MarkerKind` in the
+component jar and `MarkerAuthor` in its nested `META-INF/assembly/authoring.jar`. Install the
+component with `ae component add --file grade_markers.jar` and include `grade_markers` in the site's
+`uses`. Write `grade_marker marker { stations = [[7, -60, 7]] }` in `marker.ae`.
+
+```sh
+ae solve marker --component grade_markers --solver publish --snapshot "$snapshot" --registry "$registry"
+```
+
+Review and accept the solved-file proposal in the authoring client. Acceptance makes
+`data/solved/marker.formation` available to Earthworks. Add `fits = [marker]` to an earthwork
+whose area covers the station, then solve and accept the earthwork. With no accepted
+formation, the earthwork solve stops at the `fits` row even if the marker has a pending proposal.
+`planTest` runs this example alongside the legacy road in `tests/road`.
 
 ## Landscape work
 
