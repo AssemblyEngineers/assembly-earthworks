@@ -27,7 +27,9 @@ and uses no 1.7-only services; Studio 1.7 accepts that declaration.
 
 Integration checks additionally need Python 3.10 or newer and the Engine runtime pinned in
 `gradle/engine-runtime.json`. Set `AE_RUNTIME` to its installation if it is not at the default
-home-relative path. A matching revision can be installed using Studio's Engine installer. The
+home-relative path. Use the Studio commit named by `studioInstaller` in that file and run
+`./gradlew :app:installEngine` from its checkout. When upgrading Engine, update both
+commits together so that CI builds the same runtime as a local checkout. The
 fixture checks the revision and module inventory of an installed runtime; for a candidate it
 verifies the revision and both API jar hashes. Studio's `.installed` marker has no hashes and
 therefore does not attest to installed bytes. The checks also require the pinned vanilla physics
