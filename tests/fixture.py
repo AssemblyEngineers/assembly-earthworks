@@ -15,7 +15,7 @@ import zlib
 from urllib.parse import unquote, urlparse
 from zipfile import ZipFile
 
-from fixture_publication import staging_site
+from fixture_publication import private_site, staging_site
 from fixture_runtime import (
     DEFAULT_RUNTIME,
     PACK_DIGEST,
@@ -581,12 +581,11 @@ def verify_curved_channel(runtime, target):
             assert stop['reason'].startswith(reason), stop
             print('radius', radius, 'plans without a finding and stops the solve:', stop['reason'])
 
-def verify(runtime,target,road_jar=None):
-    verify_curved_channel(runtime, target)
-    if road_jar is not None:
-        verify_opening_crossing(runtime, target, road_jar)
-    with tempfile.TemporaryDirectory() as tmp:
-        site = Path(tmp)/'site'; shutil.copytree(target,site)
+def verify(runtime, target, road_jar=None):
+    with private_site(target) as site:
+        verify_curved_channel(runtime, site)
+        if road_jar is not None:
+            verify_opening_crossing(runtime, site, road_jar)
         ae = runtime/'ae'
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)

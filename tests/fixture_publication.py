@@ -22,9 +22,11 @@ def _fixture_identity(directory, site_text):
             path.is_file() and not path.is_symlink() for path in (site, lock)
         ):
             components = json.loads(lock.read_text())["components"]
-            if (isinstance(components, dict)
-                    and set(components) == {"earthworks", "vanilla_1_20_1"}
-                    and site.read_bytes() == site_text):
+            if (
+                isinstance(components, dict)
+                and set(components) == {"earthworks", "vanilla_1_20_1"}
+                and site.read_bytes() == site_text
+            ):
                 stat = directory.stat()
                 return stat.st_dev, stat.st_ino
     except (OSError, ValueError, TypeError, KeyError) as error:
@@ -46,6 +48,27 @@ def _recover(target, previous, site_text):
 
 
 @contextmanager
+def _publication_lock(target, mode):
+    lock = target.with_name(f".{target.name}.lock")
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+    with os.fdopen(os.open(lock, flags, 0o600), "r+b") as held:
+        fcntl.flock(held, mode)
+        yield
+
+
+@contextmanager
+def private_site(target):
+    """Pin one published generation while copying. Probes can then run concurrently."""
+    with tempfile.TemporaryDirectory() as folder:
+        site = Path(folder) / "site"
+        with _publication_lock(target, fcntl.LOCK_SH):
+            if target.is_symlink() or not target.is_dir():
+                raise ValueError(f"Expected a fixture directory at {target}")
+            shutil.copytree(target, site)
+        yield site
+
+
+@contextmanager
 def staging_site(target, generated, site_text):
     """Build on the target filesystem and hold a per-site lock through both renames.
 
@@ -57,10 +80,8 @@ def staging_site(target, generated, site_text):
     if target.is_symlink() or (replaceable and target.resolve() != generated):
         raise ValueError(f"Refusing redirected fixture output: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
-    lock = target.with_name(f".{target.name}.lock")
     previous = target.with_name(f".{target.name}.previous")
-    with os.fdopen(os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+b") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+    with _publication_lock(target, fcntl.LOCK_EX):
         if not replaceable and target.exists():
             raise ValueError("Only build/fixture can be replaced")
         current = _recover(target, previous, site_text) if replaceable else None

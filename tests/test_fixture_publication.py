@@ -1,14 +1,18 @@
 """Exercise interrupted fixture installs with disposable sites and a controlled loader."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+import fcntl
 import json
 from pathlib import Path
 import shutil
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
 import fixture
+import fixture_publication
 
 
 class FixturePublicationTest(unittest.TestCase):
@@ -29,9 +33,13 @@ class FixturePublicationTest(unittest.TestCase):
         }
         stack.enter_context(patch.object(fixture, "ROOT", self.root))
         stack.enter_context(patch.object(fixture, "validate_runtime"))
-        stack.enter_context(patch.object(fixture, "physics_pack", return_value=self.root / "pack.jar"))
+        stack.enter_context(
+            patch.object(fixture, "physics_pack", return_value=self.root / "pack.jar")
+        )
         stack.enter_context(patch.object(fixture, "run", self.load))
-        self.seed = stack.enter_context(patch.object(fixture, "seed_example", side_effect=self.solve))
+        self.seed = stack.enter_context(
+            patch.object(fixture, "seed_example", side_effect=self.solve)
+        )
 
     def load(self, ae, site, *args):
         (site / "ae.lock").write_text(json.dumps({"components": self.components}))
@@ -64,6 +72,59 @@ class FixturePublicationTest(unittest.TestCase):
         self.assertEqual((self.target / "solution").read_text(), "verified")
         self.assertFalse(self.backup.exists())
 
+    def test_a_reader_between_renames_verifies_one_complete_generation(self):
+        self.previous()
+        hidden = Event()
+        resume = Event()
+        reader_waiting = Event()
+        rename = Path.rename
+        lock = fcntl.flock
+
+        def pause_writer(source, destination):
+            result = rename(source, destination)
+            if destination == self.backup:
+                hidden.set()
+                if not resume.wait(10):
+                    raise RuntimeError("Reader did not reach the publication lock")
+            return result
+
+        def observe_lock(handle, operation):
+            if operation == fcntl.LOCK_SH:
+                reader_waiting.set()
+            return lock(handle, operation)
+
+        def read_site():
+            with fixture_publication.private_site(self.target) as site:
+                self.assertNotEqual(site, self.target)
+                self.assertTrue((site / "ae.lock").is_file())
+                return (site / "solution").read_text()
+
+        with patch.object(Path, "rename", pause_writer), patch.object(fcntl, "flock", observe_lock):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                publisher = pool.submit(self.install)
+                try:
+                    self.assertTrue(hidden.wait(5))
+                    self.assertFalse(self.target.exists())
+                    reader = pool.submit(read_site)
+                    self.assertTrue(reader_waiting.wait(5))
+                    self.assertFalse(reader.done())
+                finally:
+                    resume.set()
+                publisher.result()
+                self.assertEqual(reader.result(), "verified")
+
+    def test_a_verification_copy_can_be_changed_while_another_generation_installs(self):
+        self.previous()
+        with fixture_publication.private_site(self.target) as site:
+            (site / "solution").write_text("test edit")
+            self.assertEqual((self.target / "solution").read_text(), "previous")
+            with self.target.with_name(".fixture.lock").open("r+b") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.install()
+            self.assertEqual((site / "solution").read_text(), "test edit")
+            self.assertEqual((self.target / "solution").read_text(), "verified")
+        self.assertFalse(site.exists())
+
     def test_a_refused_publication_restores_the_previous_directory(self):
         self.previous()
         previous_inode = self.target.stat().st_ino
@@ -74,8 +135,10 @@ class FixturePublicationTest(unittest.TestCase):
                 raise OSError("refused publication")
             return rename(source, target)
 
-        with patch.object(Path, "rename", refuse_staged_site), \
-                patch.object(shutil, "copytree", side_effect=OSError("refused publication")):
+        with (
+            patch.object(Path, "rename", refuse_staged_site),
+            patch.object(shutil, "copytree", side_effect=OSError("refused publication")),
+        ):
             with self.assertRaisesRegex(OSError, "refused publication"):
                 self.install()
         self.assertEqual(self.target.stat().st_ino, previous_inode)
