@@ -1,0 +1,50 @@
+def overrideApi = providers.environmentVariable('AE_STUDIO_API')
+def studioApi = overrideApi.isPresent()
+        ? files(rootProject.file(overrideApi.get()))
+        : 'org.assemblyengine:studio-api:1.7.0'
+if (overrideApi.isPresent() && !rootProject.file(overrideApi.get()).isFile()) {
+    throw new GradleException("AE_STUDIO_API names a missing jar: ${overrideApi.get()}")
+}
+
+dependencies {
+    compileOnly studioApi
+    testImplementation studioApi
+    testImplementation platform("org.junit:junit-bom:${rootProject.junitVersion}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.jar { archiveFileName = 'studio.jar' }
+tasks.test {
+    useJUnitPlatform()
+    systemProperty 'java.awt.headless', 'true'
+    workingDir rootProject.projectDir
+    systemProperty 'earthworks.ae', "${rootProject.runtime}/ae"
+}
+
+// Optional host-side capture. Neither Studio nor the screenshot harness enters the component.
+def studioCheckout = rootProject.file(providers.gradleProperty('studioCheckout').getOrElse('../assembly-studio'))
+def host = new File(studioCheckout, 'app/build')
+sourceSets {
+    screenshots {
+        compileClasspath = sourceSets.main.output.classesDirs + sourceSets.test.output.classesDirs +
+            configurations.compileClasspath + files("$host/classes/java/main")
+        runtimeClasspath = output.classesDirs + compileClasspath + files("$host/resources/main") +
+            fileTree("$host/install/assembly-studio/lib") { include '*.jar'; exclude 'studio-api-*.jar', 'app.jar' }
+    }
+}
+tasks.named('compileScreenshotsJava') {
+    doFirst {
+        for (def path : ["$host/classes/java/main", "$host/resources/main", "$host/install/assembly-studio/lib"]) {
+            if (!file(path).isDirectory()) throw new GradleException("Missing ${path}; run ./gradlew :app:installDist in assembly-studio.")
+        }
+    }
+}
+tasks.register('captureStudio', JavaExec) {
+    dependsOn 'screenshotsClasses'
+    systemProperty 'java.awt.headless', 'true'
+    workingDir rootProject.projectDir
+    classpath = sourceSets.screenshots.runtimeClasspath
+    mainClass = 'earthworks.studio.CaptureStudio'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+}

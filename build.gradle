@@ -1,0 +1,136 @@
+plugins {
+    id 'base'
+    id 'com.diffplug.spotless' version '8.12.0' apply false
+}
+
+def apiRepository = providers.gradleProperty('apiRepository')
+if (apiRepository.isPresent()) {
+    def directory = new File(apiRepository.get())
+    if (!directory.isAbsolute() || !directory.isDirectory()) {
+        throw new GradleException('apiRepository must name an existing absolute directory')
+    }
+}
+
+allprojects {
+    repositories {
+        if (apiRepository.isPresent()) {
+            exclusiveContent {
+                forRepository {
+                    maven {
+                        name = 'localAssemblyApis'
+                        url = rootProject.uri(apiRepository.get())
+                    }
+                }
+                filter {
+                    includeModule('org.assemblyengine', 'extension-api')
+                    includeModule('org.assemblyengine', 'authoring-api')
+                    includeModule('org.assemblyengine', 'studio-api')
+                }
+            }
+        } else {
+            exclusiveContent {
+                forRepository {
+                    maven {
+                        name = 'githubPackages'
+                        url = uri('https://maven.pkg.github.com/assemblyengineers/assembly-engine')
+                        credentials {
+                            username = providers.gradleProperty('githubPackagesUsername').orNull
+                            password = providers.gradleProperty('githubPackagesPassword').orNull
+                        }
+                    }
+                }
+                filter {
+                    includeModule('org.assemblyengine', 'extension-api')
+                    includeModule('org.assemblyengine', 'authoring-api')
+                }
+            }
+            exclusiveContent {
+                forRepository {
+                    maven {
+                        name = 'githubPackagesStudio'
+                        url = uri('https://maven.pkg.github.com/assemblyengineers/assembly-studio')
+                        credentials {
+                            username = providers.gradleProperty('githubPackagesUsername').orNull
+                            password = providers.gradleProperty('githubPackagesPassword').orNull
+                        }
+                    }
+                }
+                filter { includeModule('org.assemblyengine', 'studio-api') }
+            }
+        }
+        mavenCentral()
+    }
+}
+apply from: 'gradle/java-quality.gradle'
+
+def enginePin = new groovy.json.JsonSlurper().parse(file('gradle/engine-runtime.json'))
+def defaultRuntime = new File(System.getProperty('user.home'), enginePin.path)
+ext.runtime = file(providers.environmentVariable('AE_RUNTIME').getOrElse(defaultRuntime.path))
+ext.extensionApi = 'org.assemblyengine:extension-api:0.5.22'
+ext.authoringApi = 'org.assemblyengine:authoring-api:0.2.2'
+ext.junitVersion = '6.1.3'
+
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'com.diffplug.spotless'
+
+    java {
+        toolchain { languageVersion = JavaLanguageVersion.of(25) }
+    }
+    // This project's own test compile input needs classes, not an absent resources directory.
+    // The dependency configuration still supplies the API jars and test libraries.
+    sourceSets.test.compileClasspath =
+        sourceSets.main.output.classesDirs + configurations.testCompileClasspath
+    spotless {
+        java {
+            target 'src/**/*.java'
+            googleJavaFormat('2.0.0')
+            forbidWildcardImports()
+            endWithNewline()
+        }
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 25
+        options.encoding = 'UTF-8'
+        options.compilerArgs.addAll(['-Xlint:all', '-Werror'])
+    }
+    tasks.withType(Jar).configureEach {
+        destinationDirectory = rootProject.layout.buildDirectory.dir('libs')
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+        entryCompression = ZipEntryCompression.STORED
+    }
+}
+
+def fixture = layout.buildDirectory.dir('fixture')
+def componentJar = project(':engine').tasks.named('jar', Jar).flatMap { it.archiveFile }
+def studioJar = project(':studio').tasks.named('jar', Jar).flatMap { it.archiveFile }
+project(':engine').tasks.named('jar', Jar) {
+    from(studioJar) { into 'META-INF/assembly' }
+}
+
+// Installation uses the real loader: compilation alone does not check the bytecode allow-list.
+tasks.register('fixtureSite', Exec) {
+    dependsOn componentJar
+    commandLine 'python3', 'tests/fixture.py', 'install', runtime,
+        componentJar.get().asFile, fixture.get().asFile
+}
+// The real plan of a version 4 solved file needs the example road component, which holds the
+// hand-written opening that a channel crosses.
+def roadJar = layout.buildDirectory.file('libs/roadfixture.jar')
+tasks.register('planTest', Exec) {
+    dependsOn 'fixtureSite', ':roadEngine:roadJar'
+    commandLine 'python3', 'tests/fixture.py', 'verify', runtime, fixture.get().asFile,
+        roadJar.get().asFile
+}
+tasks.register('overlapTest', Exec) {
+    dependsOn 'fixtureSite'
+    commandLine 'python3', 'tests/overlap.py', runtime, fixture.get().asFile
+}
+
+tasks.assemble { dependsOn ':engine:jar', ':roadEngine:roadJar' }
+tasks.check {
+    dependsOn 'planTest', 'overlapTest', ':roadEngine:roadJar'
+    dependsOn subprojects.collect { it.tasks.named('check') }
+}

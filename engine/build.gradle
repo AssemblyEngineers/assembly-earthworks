@@ -1,0 +1,19 @@
+dependencies {
+    compileOnly rootProject.extensionApi
+    testImplementation rootProject.extensionApi
+    testImplementation project(':authoring')
+    testImplementation platform("org.junit:junit-bom:${rootProject.junitVersion}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+def authoringJar = project(':authoring').tasks.named('jar', Jar).flatMap { it.archiveFile }
+tasks.jar {
+    archiveFileName = 'earthworks.jar'
+    from rootProject.file('component.json')
+    from(authoringJar) { into 'META-INF/assembly' }
+}
+
+tasks.test {
+    useJUnitPlatform()
+}

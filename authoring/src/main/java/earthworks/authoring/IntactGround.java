@@ -1,0 +1,482 @@
+package earthworks.authoring;
+
+import static earthworks.authoring.SolvedWriter.isAsciiTokenCharacter;
+import static earthworks.authoring.SolvedWriter.writeAsciiToken;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutput;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.BufferUnderflowException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedOutputStream;
+import org.assemblyengine.extension.api.rule.WorldView;
+import org.assemblyengine.extension.api.space.BlockState;
+
+/// Job-local original ground and former writes; encoding never changes accepted history. The store
+/// also records the ground this solve surveyed, so Studio can follow the solver's slopes from it.
+final class IntactGround {
+  private static final int MAGIC = 0x41454753;
+  private static final int VERSION = 4;
+  private static final int TOPS_ONLY_VERSION = 3;
+  private static final int SURVEYLESS_VERSION = 2;
+  private static final int TOP_ONLY_BYTES = 3 * Integer.BYTES;
+  private static final int SURVEY_COLUMN_BYTES = 4 * Integer.BYTES + 1;
+  private static final int DIGEST_BYTES = 32;
+  private static final int MIN_STATE_BYTES = 6;
+  private static final int MIN_PROPERTY_BYTES = 4;
+  private static final int MIN_COLUMN_BYTES = 30;
+  private static final int RUN_BYTES = 8;
+  private static final int MIN_TOUCHED_BYTES = 6;
+
+  /// A run of identical original states through the given inclusive elevation.
+  record Run(int through, BlockState state) {}
+
+  /// Pairs the read-only original runs with former authored targets ordered by increasing world Y.
+  ///
+  /// Runs start implicitly at `minY`; their inclusive ends strictly increase through `maxY`.
+  /// Adjacent runs never repeat a state, so readers can share the original runs without copying.
+  /// [SolveHistory] records the new target for each proposed write after checking the capture on
+  /// first use. Retired entries keep their former non-intact target so repeat solves can recognize
+  /// or remove it even before a restoration has been applied.
+  record Column(List<Run> runs, NavigableMap<Integer, String> formerTargetIdsByY) {
+    /// Finds the first run whose inclusive end is at or above the requested elevation.
+    BlockState original(int y) {
+      int lower = 0;
+      int upper = runs.size() - 1;
+      while (lower < upper) {
+        int middle = (lower + upper) >>> 1;
+        if (runs.get(middle).through() < y) {
+          lower = middle + 1;
+        } else {
+          upper = middle;
+        }
+      }
+      return runs.get(lower).state();
+    }
+  }
+
+  final int minY;
+  final int maxY;
+  // Ground.key packs signed (x, z) order into the natural order of a long.
+  final NavigableMap<Long, Column> columns = new TreeMap<>();
+
+  /// Pre-grade surface and shore inputs, separate from original cell states and former writes.
+  record SurveyColumn(int intact, int candidate, boolean wet, boolean terracePin) {}
+
+  final NavigableMap<Long, SurveyColumn> survey = new TreeMap<>();
+
+  /// A store covers a nonempty vertical interval whose complete height fits one signed count.
+  IntactGround(int minY, int maxY) {
+    if (maxY < minY || (long) maxY - minY >= Integer.MAX_VALUE) {
+      throw invalid("height range");
+    }
+    this.minY = minY;
+    this.maxY = maxY;
+  }
+
+  static IllegalArgumentException invalid(String reason) {
+    return new IllegalArgumentException("intact-ground store: " + reason);
+  }
+
+  /// Hashes the remaining solved payload bytes without changing the buffer position.
+  static byte[] digest(ByteBuffer payload) {
+    try {
+      var hash = MessageDigest.getInstance("SHA-256");
+      hash.update(payload.duplicate());
+      return hash.digest();
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new AssertionError(impossible);
+    }
+  }
+
+  /// Uses accepted originals within stored columns and the selected capture everywhere else.
+  String block(int x, int y, int z, WorldView current) {
+    var column = columns.get(Ground.key(x, z));
+    return column != null && y >= minY && y <= maxY
+        ? column.original(y).block()
+        : current.block(x, y, z);
+  }
+
+  /// Replaces the stored survey with the complete column inputs to this solve's final grading.
+  void surveyed(Ground ground, int[] candidate, BitSet terracePins) {
+    survey.clear();
+    for (int column = 0; column < ground.columnCount; column++) {
+      survey.put(
+          Ground.key(ground.worldX[column], ground.worldZ[column]),
+          new SurveyColumn(
+              ground.intactTopY[column],
+              candidate[column],
+              ground.wet[column],
+              terracePins.get(column)));
+    }
+  }
+
+  /// Binds canonical history to the new payload rather than to mutable site state.
+  ByteBuffer encode(ByteBuffer solved) throws IOException {
+    var bytes = new ByteArrayOutputStream();
+    var crc = new CRC32();
+    var output = new DataOutputStream(new CheckedOutputStream(bytes, crc));
+    output.writeInt(MAGIC);
+    output.writeByte(VERSION);
+    output.write(digest(solved));
+    output.writeInt(minY);
+    output.writeInt(maxY);
+    writeSurvey(output);
+
+    var palette = new LinkedHashMap<BlockState, Integer>();
+    for (var column : columns.values()) {
+      for (var run : column.runs()) {
+        palette.computeIfAbsent(run.state(), _ -> palette.size());
+      }
+    }
+    writePalette(output, palette);
+    writeColumns(output, palette);
+
+    // The stored checksum does not include its own bytes.
+    new DataOutputStream(bytes).writeInt((int) crc.getValue());
+    return ByteBuffer.wrap(bytes.toByteArray()).asReadOnlyBuffer();
+  }
+
+  /// Writes the column inputs in signed (x, z) order.
+  private void writeSurvey(DataOutput output) throws IOException {
+    output.writeInt(survey.size());
+    for (var entry : survey.entrySet()) {
+      long key = entry.getKey();
+      output.writeInt((int) (key >> 32));
+      output.writeInt((int) key ^ Integer.MIN_VALUE);
+      var column = entry.getValue();
+      output.writeInt(column.intact());
+      output.writeInt(column.candidate());
+      output.writeByte((column.wet() ? 1 : 0) | (column.terracePin() ? 2 : 0));
+    }
+  }
+
+  /// Writes states in first-use order, using the block state's canonical property order.
+  private static void writePalette(DataOutput output, Map<BlockState, Integer> palette)
+      throws IOException {
+    output.writeInt(palette.size());
+    for (var state : palette.keySet()) {
+      writeAsciiToken(output, state.block(), "intact-ground store palette block ID");
+      output.writeInt(state.properties().size());
+      for (var property : state.properties().entrySet()) {
+        writeAsciiToken(output, property.getKey(), "intact-ground store palette property key");
+        writeAsciiToken(output, property.getValue(), "intact-ground store palette property value");
+      }
+    }
+  }
+
+  /// Writes sorted columns and former targets, encoding the complete original runs as lengths.
+  private void writeColumns(DataOutput output, Map<BlockState, Integer> palette)
+      throws IOException {
+    output.writeInt(columns.size());
+    for (var entry : columns.entrySet()) {
+      long key = entry.getKey();
+      output.writeInt((int) (key >> 32));
+      output.writeInt((int) key ^ Integer.MIN_VALUE);
+      var column = entry.getValue();
+      output.writeInt(column.runs().size());
+
+      long start = minY;
+      for (var run : column.runs()) {
+        output.writeInt((int) (run.through() - start + 1));
+        output.writeInt(palette.get(run.state()));
+        start = (long) run.through() + 1;
+      }
+      output.writeInt(column.formerTargetIdsByY().size());
+      for (var cell : column.formerTargetIdsByY().entrySet()) {
+        output.writeInt(cell.getKey());
+        writeAsciiToken(output, cell.getValue(), "intact-ground store former target ID");
+      }
+    }
+  }
+
+  /// Reads history only after checking its checksum, payload digest and height interval.
+  static IntactGround decode(ByteBuffer input, ByteBuffer solved, int minY, int maxY) {
+    var data = verifiedPayload(input);
+    try {
+      int version = readHeader(data, solved, minY, maxY);
+      var result = new IntactGround(minY, maxY);
+      if (version >= TOPS_ONLY_VERSION) {
+        result.readSurvey(data, version);
+      }
+      var palette = new PaletteReader(readPalette(data));
+      result.readColumns(data, palette);
+      if (palette.hasUnusedStates()) {
+        throw invalid("unused states in the original-state palette");
+      }
+      if (data.hasRemaining()) {
+        throw invalid(data.remaining() + " trailing bytes after the column section");
+      }
+      return result;
+    } catch (BufferUnderflowException truncated) {
+      throw invalid("truncated payload at byte " + data.position());
+    }
+  }
+
+  /// Checks the checksum before trusting any decoded lengths and leaves the input untouched.
+  private static ByteBuffer verifiedPayload(ByteBuffer input) {
+    var data = input.slice().order(ByteOrder.BIG_ENDIAN);
+    if (data.remaining() < Integer.BYTES) {
+      throw invalid("truncated");
+    }
+    int checksumOffset = data.limit() - Integer.BYTES;
+    int checksum = data.getInt(checksumOffset);
+    data.limit(checksumOffset);
+
+    var crc = new CRC32();
+    crc.update(data.duplicate());
+    if ((int) crc.getValue() != checksum) {
+      throw invalid("checksum");
+    }
+    return data;
+  }
+
+  /// The directory owns the file. Its contents bind only to the accepted payload and height range.
+  private static int readHeader(ByteBuffer data, ByteBuffer solved, int minY, int maxY) {
+    if (data.getInt() != MAGIC) {
+      throw invalid("unsupported header");
+    }
+    byte version = data.get();
+    if (version < SURVEYLESS_VERSION || version > VERSION) {
+      throw invalid("unsupported header");
+    }
+
+    var hash = new byte[DIGEST_BYTES];
+    data.get(hash);
+    if (!Arrays.equals(hash, digest(solved))) {
+      throw invalid("does not match solved file");
+    }
+    if (data.getInt() != minY || data.getInt() != maxY) {
+      throw invalid("height interval changed");
+    }
+    return version;
+  }
+
+  /// Rejects repeated states and properties that are not strictly ordered by ASCII key.
+  private static List<BlockState> readPalette(ByteBuffer data) {
+    var states = new ArrayList<BlockState>();
+    var seen = new HashSet<BlockState>();
+    for (int remaining = readCount(data, MIN_STATE_BYTES, "palette state");
+        remaining > 0;
+        remaining--) {
+      String block = readToken(data, "palette block ID");
+      var properties = new TreeMap<String, String>();
+      String previous = "";
+      for (int count = readCount(data, MIN_PROPERTY_BYTES, "palette property");
+          count > 0;
+          count--) {
+        String key = readToken(data, "palette property key");
+        // The validated alphabet is ASCII: byte, code-point and Java string order agree.
+        if (previous.compareTo(key) >= 0) {
+          throw invalid(
+              "palette properties for "
+                  + block
+                  + " must strictly increase: "
+                  + previous
+                  + " followed by "
+                  + key);
+        }
+        properties.put(key, readToken(data, "palette property value"));
+        previous = key;
+      }
+
+      var state = new BlockState(block, properties);
+      if (!seen.add(state)) {
+        throw invalid("duplicate palette entry");
+      }
+      states.add(state);
+    }
+    return states;
+  }
+
+  /// Checks first-use order across columns without walking the palette again.
+  private static final class PaletteReader {
+    private final List<BlockState> states;
+    private int firstUnused;
+
+    PaletteReader(List<BlockState> states) {
+      this.states = states;
+    }
+
+    /// A run may reuse a state or introduce exactly the next palette entry, never skip one.
+    BlockState use(int index) {
+      if (index < 0 || index >= states.size()) {
+        throw invalid(
+            "run palette index " + index + " outside palette of " + states.size() + " states");
+      }
+      if (index > firstUnused) {
+        throw invalid("run palette index " + index + " skips first-use index " + firstUnused);
+      }
+      if (index == firstUnused) {
+        firstUnused++;
+      }
+      return states.get(index);
+    }
+
+    boolean hasUnusedStates() {
+      return firstUnused != states.size();
+    }
+  }
+
+  /// Reads strictly increasing column keys followed by their full original states and footprint.
+  private void readColumns(ByteBuffer data, PaletteReader palette) {
+    long previous = 0;
+    int count = readCount(data, MIN_COLUMN_BYTES, "column");
+    for (int i = 0; i < count; i++) {
+      int x = data.getInt();
+      int z = data.getInt();
+      long key = Ground.key(x, z);
+      if (i > 0 && key <= previous) {
+        throw invalid(
+            "column keys must strictly increase in (x, z) order; got (" + x + ", " + z + ")");
+      }
+      previous = key;
+      try {
+        var runs = readRuns(data, palette);
+        var formerTargets = readFormerTargets(data);
+        columns.put(key, new Column(runs, formerTargets));
+      } catch (BufferUnderflowException truncated) {
+        throw invalid(
+            "truncated data at byte " + data.position() + " in column (" + x + ", " + z + ")");
+      } catch (IllegalArgumentException malformed) {
+        throw new IllegalArgumentException(
+            malformed.getMessage() + " in column (" + x + ", " + z + ")", malformed);
+      }
+    }
+  }
+
+  /// Requires positive, distinct adjacent runs that cover exactly the entire height interval.
+  private List<Run> readRuns(ByteBuffer data, PaletteReader palette) {
+    var runs = new ArrayList<Run>();
+    long nextY = minY;
+    long endY = (long) maxY + 1;
+    int previous = -1;
+    for (int remaining = readCount(data, RUN_BYTES, "original run"); remaining > 0; remaining--) {
+      int length = data.getInt();
+      int index = data.getInt();
+      if (length <= 0 || length > endY - nextY) {
+        throw invalid(
+            "original run length "
+                + length
+                + " at Y "
+                + nextY
+                + " must be in [1, "
+                + (endY - nextY)
+                + "]");
+      }
+
+      BlockState state = palette.use(index);
+      if (index == previous) {
+        throw invalid("adjacent original runs repeat palette index " + index + " at Y " + nextY);
+      }
+      nextY += length;
+      runs.add(new Run((int) (nextY - 1), state));
+      previous = index;
+    }
+    if (nextY != endY) {
+      throw invalid("original runs stop at Y " + (nextY - 1) + ", expected through Y " + maxY);
+    }
+    return runs;
+  }
+
+  /// Requires a nonempty footprint with one former target ID per elevation.
+  private NavigableMap<Integer, String> readFormerTargets(ByteBuffer data) {
+    var formerTargets = new TreeMap<Integer, String>();
+    int count = readCount(data, MIN_TOUCHED_BYTES, "former target");
+    if (count == 0) {
+      throw invalid("empty former-target footprint");
+    }
+    for (int remaining = count; remaining > 0; remaining--) {
+      int y = data.getInt();
+      if (y < minY || y > maxY) {
+        throw invalid("former target Y " + y + " outside [" + minY + ", " + maxY + "]");
+      }
+      if (!formerTargets.isEmpty() && y <= formerTargets.lastKey()) {
+        throw invalid("former target elevations must strictly increase; got Y " + y);
+      }
+      formerTargets.put(y, readToken(data, "former target ID"));
+    }
+    return formerTargets;
+  }
+
+  /// Reads strictly increasing surveyed columns whose intact heights lie inside the height range.
+  private void readSurvey(ByteBuffer data, int version) {
+    long previous = 0;
+    boolean complete = version == VERSION;
+    int count = readCount(data, complete ? SURVEY_COLUMN_BYTES : TOP_ONLY_BYTES, "surveyed column");
+    for (int i = 0; i < count; i++) {
+      int x = data.getInt();
+      int z = data.getInt();
+      int intactTopY = data.getInt();
+      long key = Ground.key(x, z);
+      if (i > 0 && key <= previous) {
+        throw invalid(
+            "surveyed columns must strictly increase in (x, z) order; got (" + x + ", " + z + ")");
+      }
+      if (intactTopY < minY || intactTopY > maxY) {
+        throw invalid(
+            "surveyed column ("
+                + x
+                + ", "
+                + z
+                + ") has intact Y "
+                + intactTopY
+                + " outside the height range");
+      }
+      previous = key;
+      int candidate = complete ? data.getInt() : intactTopY;
+      int flags = complete ? data.get() : 0;
+      if ((flags & ~3) != 0) throw invalid("invalid surveyed column flags");
+      survey.put(key, new SurveyColumn(intactTopY, candidate, (flags & 1) != 0, (flags & 2) != 0));
+    }
+  }
+
+  /// Checks that at least the minimum encoded size of every entry fits before decoding.
+  private static int readCount(ByteBuffer data, int minimumEntryBytes, String section) {
+    int count = data.getInt();
+    int maximum = data.remaining() / minimumEntryBytes;
+    if (count < 0 || count > maximum) {
+      throw invalid(
+          section
+              + " count "
+              + count
+              + " outside [0, "
+              + maximum
+              + "] at byte "
+              + (data.position() - Integer.BYTES));
+    }
+    return count;
+  }
+
+  /// Reads a resource token without accepting characters outside the on-disk alphabet.
+  private static String readToken(ByteBuffer data, String section) {
+    int offset = data.position();
+    int length = Byte.toUnsignedInt(data.get());
+    if (length == 0 || length > data.remaining()) {
+      throw invalid(section + " token length " + length + " is invalid at byte " + offset);
+    }
+    var characters = new byte[length];
+    data.get(characters);
+    for (byte character : characters) {
+      if (!isAsciiTokenCharacter(character)) {
+        throw invalid(section + " contains a non-resource token at byte " + offset);
+      }
+    }
+    return new String(characters, StandardCharsets.US_ASCII);
+  }
+}

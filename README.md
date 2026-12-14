@@ -1,0 +1,168 @@
+# Earthworks
+
+Earthworks is an Assembly Engine extension for planning cut, fill and surface changes from a frozen terrain solution. The engine part never reads a live world. The `earthworks` component provides the `earthwork`, `landform`, `water_body` and `terrace_edge` kinds. Only `earthwork` emits forms. The authoring part provides the `earthwork` solver, the formation exchange API, and site defaults.
+
+## Build and check
+
+Use a Java 25 toolchain and the Gradle 9.8.1 wrapper. Compilation resolves
+`org.assemblyengine:extension-api:0.5.22` and `authoring-api:0.2.2` from the Engine GitHub
+Packages repository and `org.assemblyengine:studio-api:1.7.0` from the Studio GitHub Packages
+repository. Set the Gradle properties `githubPackagesUsername` and `githubPackagesPassword`
+to a GitHub username and a token with package-read access, for example in your user Gradle
+properties or through `ORG_GRADLE_PROJECT_githubPackagesUsername` and
+`ORG_GRADLE_PROJECT_githubPackagesPassword`. Do not put credentials in this checkout.
+
+For offline or CI builds, `-PapiRepository=/absolute/path/to/maven` selects a single local
+Maven repository containing all three API modules and their metadata. It replaces both GitHub
+Packages repositories for these modules; other dependencies must also be cached or available.
+`AE_STUDIO_API` may instead name a Studio API 1.7.0 jar. Earthworks declares Studio API 1.6.0
+and uses no 1.7-only services; Studio 1.7 accepts that declaration.
+
+```sh
+# Compiles and assembles without an Engine runtime or Studio checkout.
+./gradlew assemble
+# With a populated local Maven repository:
+./gradlew --offline -PapiRepository=/absolute/path/to/maven assemble
+```
+
+Integration checks additionally need Python 3.10 or newer and the Engine runtime pinned in
+`gradle/engine-runtime.json`. Set `AE_RUNTIME` to its installation if it is not at the default
+home-relative path. A matching revision can be installed using Studio's Engine installer. The
+fixture checks the revision and module inventory of an installed runtime; for a candidate it
+verifies the revision and both API jar hashes. Studio's `.installed` marker has no hashes and
+therefore does not attest to installed bytes. The checks also require the pinned vanilla physics
+pack: set `AE_ENGINE_CLONE` to an Engine checkout or `AE_VANILLA_PACK` to the matching jar.
+
+```sh
+./gradlew build fixtureSite
+```
+
+`engine/` and `authoring/` are separate Java 25 Gradle projects. Each has `src/main/java`
+and `src/test/java`. The engine part compiles against `extension-api.jar` alone. The authoring
+part sees `authoring-api.jar` and its public `extension-api.jar` dependency. Each part's tests
+can exercise the other part without adding it to the production classpath. The example road
+component has the same split under `tests/road/`. Its `component.json` declares older API levels (extension 0.5.11, authoring 0.2.0) on purpose: it uses nothing newer, and keeping the old levels shows that an older component still loads in the pinned runtime. Import the root Gradle build into your IDE.
+
+Gradle compiles with the Java 25 toolchain. `build/libs/earthworks.jar` contains `component.json`,
+the engine classes and the nested `META-INF/assembly/authoring.jar` and
+`META-INF/assembly/studio.jar`, all as deterministic stored entries. The API jars are not bundled. Both `./gradlew build` and `./gradlew check` run `ae component add --file` in a fresh
+offline site. This exercises the real engine-part allow-list, verifies the lock and installed
+bytes, then publishes `build/fixture/`. It never replaces pins in a user's site.
+
+`build/fixture` uses `fixture/example/grade.ae` and a synthetic stone-backed snapshot.
+The fixture build runs the real solver and installs the solved file together with its saved
+ground, so you can open the site, edit the pad and solve again. It checks that the result
+plans without findings.
+
+Check runtime validation with `python3 -m unittest discover -s tests -p test_fixture_runtime.py`.
+Run the engine and authoring JUnit suites alone with `./gradlew :engine:test :authoring:test`.
+The Studio test suite includes CLI integration tests that need `AE_RUNTIME`. `LowererTest`
+checks emitted forms, payload versions, grade boundaries and corrupt or stale inputs.
+`SolverTest` uses a fresh captured world per case. Its `SurveyAndGrade` suite checks
+survey refusals, grading and soil selection; `FormationAndTerrace` checks formation bytes,
+faces, bands and crests; `Basin` checks source footprints and containment; `History` checks
+review, restoration and the independent store golden. `LineTest` checks that a `Line` gives
+the Engine's path band for its corners, hole-free at a sharp corner, with an even width's extra
+line on the right of the walk, and that channels, ridges and terrace edges take their cells
+from it. `RadiusTest` checks that a curved channel, ridge, valley and terrace edge lay the cells
+of the Engine's path for the same corners and radii, that a curved channel stays watertight,
+and that a radius list of the wrong length, a negative entry, an entry past the path's bound or a
+radius on an outline stops the solve at `radius`. `FormationTest` pins the formation wire format with hand-written bytes, and
+`OpeningTest` checks that the solver fills around openings and that a channel crosses a road
+only through an opening that holds it. Gradle writes individual case results under each
+project's `build/reports/tests/test/`.
+
+`check` also runs independent real `ae plan` processes against a synthetic flat snapshot,
+comparing every output file. It solves and plans a curved channel through the real runtime and
+compares its water with the band that the runtime's own extension API lays for the same corners
+(`tests/PathBand.java`). It checks own, named (`fits` and `edges`), settings and payload
+changes. Refused plans carry a blocking manifest, not necessarily a nonzero exit status.
+Data-only elements declared with `ElementKind.dataOnly` receive no `AE5007 sets_no_cells` finding, so the flat fixture plans with no findings.
+The fixture also asks `ae serve` for each kind's Inspector settings and for the site settings.
+It checks the wording, units, defaults, groups, minimums, maximums, item names, choices,
+coordinates and inherited values against the expected presentation data.
+`fixture/data/solved/grade.solved` is an independently hand-specified golden file used by
+the lowerer and composition tests, not the interactive site. `python3 tests/fixture.py golden`
+reproduces it without using the production writer.
+Sandbox checks are opt-in and never run by `check`.
+Generated records and captures stay under `build/`. The water replay requires the pond and canal
+records and archived sites from a prior water gate. The offline history check requires
+`build/history-results/original-road/record.json`, containing the `initial_snapshot` and
+`after_apply` snapshot digests, together with the matching `.ae/registry` and `.ae/snapshots`
+files under that archive. These captures are not included in the repository.
+
+The optional `python3 tests/sandbox_gate.py` requires a separately provisioned, isolated sandbox profile. It checks two expected edits before apply, rolls back even if the post-apply comparison fails, then compares **all 98,304 cells** of the fetched chunk. Receipts and snapshots remain under `build/gate`. Preserve or move that directory before rerunning.
+
+## Solve against captured ground
+
+```sh
+ae solve grade --component earthworks --solver earthwork --snapshot "$snapshot" --registry "$registry"
+```
+
+The job proposes a solved file and its companion ground history. Acceptance replaces those files together, without changing the design or touching the world. A refusal reports the reason and inclusive box and produces no file. The registered solver handles pads, formations and faces, repair, median smoothing, and fitted hill, ridge, bowl and valley elements. It independently checks the resulting columns before serializing their material layers. The v2 payload is necessary because v1 cannot represent layered fill or a wall's profile boundary.
+
+An extension's authoring part can require `earthworks` directly or through its component closure and import `earthworks.authoring.Formation`. See the working `tests/road` component. Solve a road first and accept its `formation` file before naming it in `fits`.
+
+In Studio, start **Area**, **Pad**, **Terrace**, **Landform**, **Water body**, **Smoothing area**,
+**Keep area** or **Section** from the Earthworks tool rail and draw in the view. Press Enter to finish.
+Drawn edits go straight to the editor with one undo step. The Earthworks inspector shows
+whether the selected earthwork needs a solve. Choose **Solve** there or in the toolbar,
+then review its proposed result. Press Esc to cancel drawing. Select an earthwork before drawing a pad, terrace, smoothing area or keep area. The Section tool compares intact and solved ground in Profile.
+
+The optional hills checks in `tests/` require a separately provisioned, isolated sandbox and retained captures. Work boxes of different earthworks must be disjoint. The solver reports the shared cells and peer record path; donor boxes do not reserve work space.
+
+## Landscape work
+
+Earthworks requires `vanilla_1_20_1`, the Engine physics pack. The test scripts extract the pinned jar with `git show` from a sibling `assembly-engine` checkout (`AE_ENGINE_CLONE` selects another checkout) into `build/packs/`, and check its SHA-256. `AE_VANILLA_PACK` overrides that with a jar of your own. Install the pack and Earthworks together with `ae component add --file "$AE_VANILLA_PACK" --file build/libs/earthworks.jar`. Without the pack the game updates leaf distances but plans and rollback cannot predict or mask them.
+
+The v3 solver surveys built and unknown blocks before it writes a solution. Put hand-built structures and planted gardens in `keep`; solve a fitted formation before grading its terrain. Cuts and individual vegetation removals match natural IDs at plan time. Surface and soil come from a vote of complete untouched profiles around each changed patch, not whichever block happened to be nearest.
+
+**Post-solve buildings:** all material runs and plant placements use `Form.GuardedSolid`. The guarded-fill probe in `tests/solid_guard.py` checks that new brickwork survives and unrelated natural cuts still plan. Guards compare block IDs, not ownership or block-state properties. Declare structures and planted gardens in `keep`.
+
+`clear = changed` removes vegetation that obstructs the work. `clear = all` also removes it from otherwise unchanged land; it reports optional trees it could not take whole. `replant = match` samples nearby ground, including bare columns, and writes finished plants. Use `replant_from` to select a captured donor box and `replant_slope` to limit destination grade. `clear = all` suppresses matching unless explicitly overridden on the element.
+
+**Re-solving previously graded land:** accept the proposed solution and saved
+ground together. The saved ground keeps full
+original columns, including vegetation, under `data/stores/earthworks/`. A re-solve overlays
+those originals and explicitly restores discontinued edits.
+
+If the ground file is missing, copy `data/stores/earthworks/<element>/ground.aeground` from the site
+folder where the matching solve was accepted, or from a backup of that folder. Copy it to
+the same path in the current site. If your current Studio checkpoint was saved after
+accepting that solve, **Review changes** and **Restore checkpoint** can also restore the
+checkpoint's files. The automatic checkpoint taken before accepting a solve does not
+contain the new solve's saved ground.
+
+Do not remove the solved file or remove the store to bypass a refusal. Without the matching file,
+Earthworks cannot tell what was there before grading or restore ground that the new design
+no longer touches.
+
+The worker captures exact block states, block-entity presence and biome IDs for the selected snapshot. The intact store preserves exact states. Vegetation recognition still uses the pinned vanilla trait table, and new replanting selects finished plants by ID. Unregistered modded vegetation is not implicitly safe to replace.
+
+## Design inputs
+
+`areas`, `keep` and `repair` are lists of `{box}`. `pads` holds `{box,level}`; `smooth` holds `{box,radius}`. `fits` and `edges` are ordered lists of element names, written as bare words. `solved` is an optional Engine `SOLVED` member found at `data/solved/<element>.solved`, never a line in the design. A stale accepted solution blocks planning with `AE3005 stale`; the declared solver can still open it and its reviewed history for a new solve.
+
+The `earthworks` settings are optional: `cut_slope` and `fill_slope` both default to `1/3`, `bench_every` to `0` (off), `bench_width` to `3`, `shore_hold` to `12`, `shore_blend` to `20`, `edge_smooth` to `8`, `clear` to `changed`, `replant` to `match` and `extra_natural` to an empty list of `{block = "namespace:id"}`. Unknown blocks are not natural. `max_change`, `replant_slope` and `replant_from` are per-earthwork. `shoreline = change` opts into changing the water's edge. The solved writer takes exact block states, including properties, for placed cells.
+
+**Terraces:** `step` spaces levels in absolute top-solid Y, without stretching the hill to a new range. Use `shape = contour` to follow the prepared hill or `shape = axis` with `axis = x` or `z` for straight edges parallel to that axis. `min_width` tests each connected patch, not the surrounding terrain. A 4-block rise at `1/3` needs a 12-column run before the lower flat. Give the box room to reach daylight. Put steep ground you want left alone in `keep`. Today's stepped ground is the intact input when no accepted history is available.
+
+Each terrace requires `box`, `step` and `min_width`. Supply the dimensions as positive whole
+block counts. Omit `shape` for contour; supply `axis` only for `shape = axis`. Omit
+`edge_smooth` to inherit the site width or set it to `0` to disable local smoothing. Omit
+`edge_slope` to inherit the base grade or supply a positive exact number such as `1/3`.
+
+```
+terraces = [{ box = { min = [20,40,20] max = [100,100,80] }
+              step = 4 min_width = 12 edge_slope = 1/3 }]
+```
+
+`edges = [west_edge]` names a `terrace_edge` with `points`, top-solid `level`, an optional `face` element and optional `radius`. Draw a crest from the terrace boundary or its old contour to the boundary or contour; a closed line replaces a closed crest. Coordinates use the x/z projection. A crossing, inconsistent pin or grade without a flat stops the solve rather than silently picking a side. A face marks downhill adjacency for a future wall; Earthworks does not construct it.
+
+Landforms accept `shape`, `points`, `height` and optional `width`, `floor`, and a ridge or valley optional `radius`.
+
+**Curves:** a channel, terrace edge, ridge or valley rounds its corners with `radius`, a list of whole blocks with one entry for each corner between the first and the last point, in order: `points = [[0,0,0], [20,0,0], [20,0,20], [40,0,20]] radius = [6, 0]` rounds the first corner with an arc of 6 and keeps the second sharp. Leave `radius` out to keep every corner sharp. The line is the Engine's walked path for those corners and radii, so a road, its bridge and a canal on the same corners agree cell for cell. A list of the wrong length or a `radius` on a lake, hill or bowl stops the solve at the member, and a negative radius or one above 33554432 stops it at that entry; nothing is trimmed, padded or clamped. Redrawing a line's points keeps its `radius`, so give it one entry per new inner corner.
+
+**Water bodies:** fit a `water_body` to an earthwork by name. `lake` takes a simple x/z outline. `channel` takes a centre line and a positive full `width`. `level` is the Y of the top source block; the bed is at `level - depth`. `shore` defaults to clay. Survey a complete ring of banks inside `areas`: a gap is an error, not permission to raise a dam. A channel crosses a fitted road only through an opening in the road's formation that holds it; otherwise the solve stops.
+
+The solver checks captured biome evidence for freezing risk and refuses bank gaps or excavations that would temporarily unseat falling terrain. It does not connect to existing water without evidence that the connection is safe. `tests/water_replay.py` exercises pond and canal plans without a server using records and captures produced by `tests/water_gate.py` under `build/`.

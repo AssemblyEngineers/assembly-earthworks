@@ -1,0 +1,327 @@
+package earthworks;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
+import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.Rational;
+import org.assemblyengine.extension.api.lowering.Form;
+import org.assemblyengine.extension.api.lowering.LoweringRefusal;
+import org.assemblyengine.extension.api.lowering.Part;
+import org.assemblyengine.extension.api.space.Box;
+
+/// Reads layered terrain from AEWS v2 to v4. Versions 3 and 4 permit exact cell edits beside
+/// material runs, and only version 4 gives a row an opening: a band of cells that no material run
+/// may touch and that fill need not cover.
+final class LayeredSolution {
+  private static final long BELOW_WIRE_HEIGHTS = -2147483649L;
+  private static final int ALL_CARDINAL_FACES = 15;
+  private static final int EXACT_CELLS_VERSION = 3;
+  private static final int OPENINGS_VERSION = 4;
+  private static final int MIN_COLUMN_BYTES = 24;
+  private static final int MATERIAL_RUN_BYTES = 12;
+  private final Payload file;
+  private final Part[] palette;
+  private final WorkArea area;
+  private final List<String> natural;
+  private final List<String> fillOver;
+  private final List<Form> forms = new ArrayList<>();
+  // V2 has no exact cell sections, so cuts can be emitted immediately.
+  private final ExactCells exact;
+
+  LayeredSolution(
+      Payload file, Part[] palette, WorkArea area, List<String> natural, List<String> fillOver) {
+    this.file = file;
+    this.palette = palette;
+    this.area = area;
+    this.natural = natural;
+    this.fillOver = fillOver;
+    exact = file.version >= EXACT_CELLS_VERSION ? new ExactCells(this) : null;
+  }
+
+  /// Checks each column and its incoming profile edges before emitting the column's writes.
+  List<Form> read(Rational cutGrade, Rational fillGrade, Element element) throws LoweringRefusal {
+    var grades = new LocalGrades(element);
+    int count = file.count("layered columns", MIN_COLUMN_BYTES);
+    var profiles = new Terrain.Profiles();
+    long previousKey = 0;
+    for (int i = 0; i < count; i++) {
+      int x = file.readSignedInt("layered columns");
+      int z = file.readSignedInt("layered columns");
+      int intactY = file.readSignedInt("layered columns");
+      int targetY = file.readSignedInt("layered columns");
+      int faces = file.readSignedInt("layered columns");
+      long columnKey = Terrain.key(x, z);
+      // An empty band has its lower end above its upper end.
+      int openingFrom = 1;
+      int openingTo = 0;
+      if (file.version == OPENINGS_VERSION) {
+        int openings = file.readSignedInt("layered columns");
+        if (openings < 0 || openings > 1) {
+          throw Payload.corrupt("a column opening count of " + openings + atColumn(x, z));
+        }
+        if (openings == 1) {
+          openingFrom = file.readSignedInt("layered columns");
+          openingTo = file.readSignedInt("layered columns");
+          if (openingFrom >= openingTo || openingTo >= targetY) {
+            throw Payload.corrupt(
+                "an opening from y="
+                    + openingFrom
+                    + " to y="
+                    + openingTo
+                    + " is not below target y="
+                    + targetY
+                    + atColumn(x, z));
+          }
+        }
+      }
+
+      if (i > 0 && columnKey <= previousKey) {
+        throw Payload.corrupt("a layered column" + atColumn(x, z) + " is out of order or repeated");
+      }
+      if ((faces & ~ALL_CARDINAL_FACES) != 0) {
+        throw Payload.corrupt("unrecognized step boundary flags (" + faces + ")" + atColumn(x, z));
+      }
+      previousKey = columnKey;
+
+      boolean cutting = targetY < intactY;
+      Rational slope = cutting ? cutGrade : fillGrade;
+      String slopeLabel = cutting ? "Cut slope" : "Fill slope";
+      Rational westGrade = grades.at(x, z, (long) x - 1, z, slope);
+      Rational northGrade = grades.at(x, z, x, (long) z - 1, slope);
+      profiles.sample(x, z, targetY, faces, slope, slopeLabel, westGrade, northGrade);
+
+      readColumnWrites(x, z, columnKey, intactY, targetY, openingFrom, openingTo);
+    }
+
+    if (exact != null) exact.read();
+    return forms;
+  }
+
+  /// V3 defers cut emission until exact placements have claimed any cells they replace.
+  private void readColumnWrites(
+      int x, int z, long columnKey, int intactY, int targetY, int openingFrom, int openingTo)
+      throws LoweringRefusal {
+    if (intactY > targetY) {
+      Box cut = area.checkedBox(x, z, targetY + 1, intactY);
+      if (exact == null) {
+        forms.add(new Form.Removal(cut, natural));
+      } else {
+        exact.remainingCuts.put(columnKey, cut);
+      }
+    }
+    readMaterialRuns(x, z, columnKey, intactY, targetY, openingFrom, openingTo);
+  }
+
+  /// Checks sorted, disjoint runs bounded by the target height and emits their materials. No run
+  /// enters the opening, and the opening is the only gap that fill may leave above intact ground.
+  private void readMaterialRuns(
+      int x, int z, long columnKey, int intactY, int targetY, int openingFrom, int openingTo)
+      throws LoweringRefusal {
+    boolean hasOpening = openingFrom <= openingTo;
+    int count = file.count("material runs", MATERIAL_RUN_BYTES);
+    long previousHigh = BELOW_WIRE_HEIGHTS;
+    // Intact ground already backs a run. Above it, new fill cannot skip any cells.
+    long highestBackedY = intactY;
+    for (int i = 0; i < count; i++) {
+      int low = file.readSignedInt("material runs");
+      int high = file.readSignedInt("material runs");
+      Part material = Terrain.readPart(file, palette, "material run");
+
+      if (low <= previousHigh) {
+        throw Payload.corrupt(
+            "a material run overlaps another run or is out of order"
+                + atColumn(x, z)
+                + ", y="
+                + low);
+      }
+      if (low > high || high > targetY) {
+        throw Payload.corrupt(
+            "a material run from y="
+                + low
+                + " to y="
+                + high
+                + " is reversed or extends above target y="
+                + targetY
+                + atColumn(x, z));
+      }
+      if (hasOpening && low <= openingTo && high >= openingFrom) {
+        throw Payload.corrupt(
+            "a material run from y="
+                + low
+                + " to y="
+                + high
+                + " enters the opening from y="
+                + openingFrom
+                + " to y="
+                + openingTo
+                + atColumn(x, z));
+      }
+      boolean coversOpening =
+          hasOpening && openingFrom <= highestBackedY + 1 && low == (long) openingTo + 1;
+      if (low > highestBackedY + 1 && !coversOpening) throw fillGap(x, z, highestBackedY + 1);
+      previousHigh = high;
+      highestBackedY = StrictMath.max(highestBackedY, high);
+
+      Box box = area.checkedBox(x, z, low, high);
+      forms.add(new Form.GuardedSolid(box, material, fillOver));
+      if (exact != null) exact.occupy(columnKey, box, "a material run");
+    }
+    if (highestBackedY < targetY) throw fillGap(x, z, highestBackedY + 1);
+  }
+
+  private static LoweringRefusal fillGap(int x, int z, long firstMissingY) {
+    return Payload.corrupt(
+        "fill leaves a gap" + atColumn(x, z) + "; first missing y=" + firstMissingY);
+  }
+
+  private static String atColumn(int x, int z) {
+    return " at x=" + x + ", z=" + z;
+  }
+
+  /// Guards v3 edits against overlapping material writes and splits cuts around placements. The
+  /// enclosing solution is explicit: a nonstatic inner class makes javac call the unavailable
+  /// `Objects.requireNonNull` in its constructor.
+  private static final class ExactCells {
+    private static final int CLEAR_SECTION = 0;
+    private static final int PLACEMENT_SECTION = 1;
+    private static final int EXACT_CELL_BYTES = 16;
+    // These cuts are pending, not occupied: placements may claim one cell of a cut, but removals
+    // in a pending cut are rejected. Occupancy covers material runs and exact writes only.
+    private final TreeMap<Long, Box> remainingCuts = new TreeMap<>();
+    private final TreeMap<Long, List<Box>> occupied = new TreeMap<>();
+    private final LayeredSolution solution;
+
+    private ExactCells(LayeredSolution solution) {
+      this.solution = solution;
+    }
+
+    /// A cell cannot belong to both a material run and an exact edit, or to two exact edits.
+    private void occupy(long columnKey, Box box, String section) throws LoweringRefusal {
+      List<Box> intervals = occupied.get(columnKey);
+      if (intervals == null) {
+        intervals = new ArrayList<>();
+        occupied.put(columnKey, intervals);
+      }
+      for (Box interval : intervals) {
+        if (interval.min().y() <= box.max().y() && box.min().y() <= interval.max().y()) {
+          throw Payload.corrupt(
+              section
+                  + " overlaps a material run or another block edit"
+                  + atColumn((int) box.min().x(), (int) box.min().z())
+                  + ", y="
+                  + box.min().y());
+        }
+      }
+      intervals.add(box);
+    }
+
+    /// Clears precede placements; emitting the remaining cuts last assigns each excavated cell to
+    /// exactly one form while keeping the validated column order.
+    private void read() throws LoweringRefusal {
+      readSection(CLEAR_SECTION);
+      readSection(PLACEMENT_SECTION);
+      // Column-key order is exactly the declaration order validated above.
+      for (Box cut : remainingCuts.values()) {
+        if (cut != null) solution.forms.add(new Form.Removal(cut, solution.natural));
+      }
+    }
+
+    /// Cell order is checked independently in each section; occupancy spans both sections.
+    private void readSection(int section) throws LoweringRefusal {
+      Payload file = solution.file;
+      String label =
+          section == CLEAR_SECTION ? "version 3 block removals" : "version 3 block placements";
+      int count = file.count(label, EXACT_CELL_BYTES);
+      long previousKey = 0;
+      int previousY = 0;
+      for (int i = 0; i < count; i++) {
+        int x = file.readSignedInt(label);
+        int z = file.readSignedInt(label);
+        int y = file.readSignedInt(label);
+        long columnKey = Terrain.key(x, z);
+        Part material = Terrain.readPart(file, solution.palette, label);
+
+        if (i > 0 && !Terrain.precedes(previousKey, previousY, columnKey, y)) {
+          throw Payload.corrupt(
+              label + " are out of order or repeated" + atColumn(x, z) + ", y=" + y);
+        }
+        previousKey = columnKey;
+        previousY = y;
+
+        Box cell = solution.area.checkedBox(x, z, y, y);
+        occupy(
+            columnKey,
+            cell,
+            section == CLEAR_SECTION ? "a version 3 removal" : "a version 3 placement");
+        splitCut(columnKey, x, z, y, section);
+        if (section == CLEAR_SECTION) {
+          solution.forms.add(new Form.Removal(cell, List.of(material.content().block())));
+        } else {
+          solution.forms.add(new Form.GuardedSolid(cell, material, solution.fillOver));
+        }
+      }
+    }
+
+    /// A placement inside excavation consumes one cut cell. A redundant removal there is corrupt.
+    private void splitCut(long columnKey, int x, int z, int y, int section) throws LoweringRefusal {
+      Box cut = remainingCuts.get(columnKey);
+      if (cut == null || y < cut.min().y() || y > cut.max().y()) return;
+      if (section == CLEAR_SECTION) {
+        throw Payload.corrupt(
+            "a version 3 removal overlaps a ground cut" + atColumn(x, z) + ", y=" + y);
+      }
+
+      if (y > cut.min().y()) {
+        var lower = solution.area.checkedBox(x, z, (int) cut.min().y(), y - 1);
+        solution.forms.add(new Form.Removal(lower, solution.natural));
+      }
+      // The allow-listed map has no remove operation. An exhausted cut has no remaining box.
+      if (y == cut.max().y()) {
+        remainingCuts.put(columnKey, null);
+      } else {
+        remainingCuts.put(columnKey, solution.area.checkedBox(x, z, y + 1, (int) cut.max().y()));
+      }
+    }
+  }
+
+  /// A terrace may override the site grade only for a pair wholly inside its own box.
+  private static final class LocalGrades {
+    private static final Name TERRACES = new Name("terraces");
+    private static final Name EDGE_SLOPE = new Name("edge_slope");
+    // Both arrays are keyed by terrace declaration index. A null slope inherits the base grade.
+    private final Box[] boxes;
+    private final Rational[] slopes;
+
+    /// Only explicitly declared slopes override the base grade.
+    LocalGrades(Element element) throws LoweringRefusal {
+      int count = element.has(TERRACES) ? element.count(TERRACES) : 0;
+      boxes = new Box[count];
+      slopes = new Rational[count];
+      for (int i = 0; i < count; i++) {
+        var terrace = element.record(TERRACES, i);
+        boxes[i] = terrace.box(Engine.BOX_FIELD);
+        if (!terrace.has(EDGE_SLOPE)) continue;
+        Rational slope = terrace.number(EDGE_SLOPE);
+        if (slope.numerator() <= 0) {
+          throw Profile.nonPositiveSlope("Terrace slope", slope);
+        }
+        // Profile witnesses compare slope identity to distinguish different terraces.
+        slopes[i] = new Rational(slope.numerator(), slope.denominator());
+      }
+    }
+
+    /// Use the first declared local override covering both endpoints; otherwise use the base grade.
+    Rational at(int x, int z, long previousX, long previousZ, Rational base) {
+      for (int i = 0; i < boxes.length; i++) {
+        if (slopes[i] != null
+            && WorkArea.coversColumn(boxes[i], x, z)
+            && WorkArea.coversColumn(boxes[i], previousX, previousZ)) {
+          return slopes[i];
+        }
+      }
+      return base;
+    }
+  }
+}

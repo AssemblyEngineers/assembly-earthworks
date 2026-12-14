@@ -1,0 +1,6 @@
+dependencies {
+    compileOnly rootProject.authoringApi, rootProject.extensionApi
+    compileOnly project(':authoring')
+}
+
+tasks.jar { archiveFileName = 'road-authoring.jar' }

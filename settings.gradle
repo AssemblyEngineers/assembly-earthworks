@@ -1,0 +1,5 @@
+rootProject.name = 'assembly-earthworks'
+
+include 'engine', 'authoring', 'studio', 'roadEngine', 'roadAuthoring'
+project(':roadEngine').projectDir = file('tests/road/engine')
+project(':roadAuthoring').projectDir = file('tests/road/authoring')

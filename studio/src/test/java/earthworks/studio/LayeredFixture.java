@@ -1,0 +1,96 @@
+package earthworks.studio;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.zip.CRC32;
+
+/// Hand-specifies a three-cell fill and independent vegetation edits for the layered wire formats.
+final class LayeredFixture {
+  private static final int CONTEXT_LENGTH_OFFSET = 9;
+  private static final int CONTEXT_OFFSET = CONTEXT_LENGTH_OFFSET + Integer.BYTES;
+  private static final int DIGEST_BYTES = 32;
+  private static final int WITH_VEGETATION = 3;
+  private static final int WITH_OPENINGS = 4;
+
+  private LayeredFixture() {}
+
+  /// Reuses the fixture's genuine Engine envelope, not the uniform payload inside it.
+  static byte[] solution(int version) throws IOException {
+    return solution(version, new FrozenSurface.Column(5, 5, -61, -58));
+  }
+
+  /// Builds independent column groups, including a perfectly valid empty solution.
+  static byte[] solution(int version, FrozenSurface.Column... columns) throws IOException {
+    var rows = new int[columns.length][];
+    for (int index = 0; index < columns.length; index++) {
+      var column = columns[index];
+      rows[index] =
+          column.target() > column.intact()
+              ? new int[] {
+                column.x(),
+                column.z(),
+                column.intact(),
+                column.target(),
+                0,
+                1,
+                column.intact() + 1,
+                column.target(),
+                0
+              }
+              : new int[] {column.x(), column.z(), column.intact(), column.target(), 0, 0};
+    }
+    return encode(version, rows);
+  }
+
+  /// A v4 fill has two material runs around an opening, followed by a column without one.
+  static byte[] opened() throws IOException {
+    return opened(1, -59, -58);
+  }
+
+  /// Keeps the envelope and CRC valid when exercising bad opening counts or bounds.
+  static byte[] opened(int count, int from, int to) throws IOException {
+    return encode(
+        WITH_OPENINGS,
+        new int[] {5, 5, -61, -56, 0, count, from, to, 2, -60, -60, 0, -57, -56, 0},
+        new int[] {6, 5, -58, -60, 0, 0, 0});
+  }
+
+  private static byte[] encode(int version, int[]... rows) throws IOException {
+    byte[] uniform = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
+    var envelope = ByteBuffer.wrap(uniform);
+    int contextBytes = envelope.getInt(CONTEXT_LENGTH_OFFSET);
+    var bytes = new ByteArrayOutputStream();
+    bytes.write(uniform, 0, CONTEXT_OFFSET + contextBytes);
+    int payload = bytes.size();
+    var data = new DataOutputStream(bytes);
+    data.writeBytes("AEWS");
+    data.writeByte(version);
+    // Own digest followed by the two named digest lists, empty in this example.
+    data.write(new byte[DIGEST_BYTES]);
+    words(data, 0, 0, 1);
+    byte[] dirt = "minecraft:dirt".getBytes(StandardCharsets.US_ASCII);
+    data.writeByte(dirt.length);
+    data.write(dirt);
+    words(data, 0);
+
+    words(data, rows.length);
+    for (int[] row : rows) words(data, row);
+    if (version >= WITH_VEGETATION) {
+      words(data, 1, 4, 4, -59, 0);
+      words(data, 1, 6, 6, -60, 0);
+    }
+    var checksum = new CRC32();
+    checksum.update(bytes.toByteArray(), payload, bytes.size() - payload);
+    data.writeInt((int) checksum.getValue());
+    return bytes.toByteArray();
+  }
+
+  private static void words(DataOutputStream output, int... values) throws IOException {
+    for (int value : values) output.writeInt(value);
+  }
+}

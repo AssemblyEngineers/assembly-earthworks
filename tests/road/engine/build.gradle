@@ -1,0 +1,17 @@
+dependencies { compileOnly rootProject.extensionApi }
+
+def authoringJar = project(':roadAuthoring').tasks.named('jar', Jar).flatMap { it.archiveFile }
+// The fixture descriptor precedes the engine classes in the reproducible component archive.
+def roadJar = tasks.register('roadJar', Jar) {
+    archiveFileName = 'roadfixture.jar'
+    from rootProject.file('tests/road/component.json')
+    from sourceSets.main.output
+    from(authoringJar) {
+        into 'META-INF/assembly'
+        rename { 'authoring.jar' }
+    }
+}
+// Keep Java's plain engine-only jar local to this subproject. The offline and sandbox sites
+// install the complete build/libs/roadfixture.jar with its nested authoring.jar instead.
+tasks.jar { destinationDirectory = layout.buildDirectory.dir('libs') }
+tasks.assemble { dependsOn roadJar }

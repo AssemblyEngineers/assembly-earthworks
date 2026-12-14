@@ -1,0 +1,627 @@
+package earthworks.authoring;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import org.assemblyengine.authoring.api.ElementAreaPath;
+import org.assemblyengine.authoring.api.Job;
+import org.assemblyengine.authoring.api.Problem;
+import org.assemblyengine.authoring.api.Stop;
+import org.assemblyengine.authoring.api.StopSubject;
+import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.rule.WorldView;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+
+/// The intact survey grid shared by grading, material selection and verification.
+final class Ground {
+  static final String AIR = "minecraft:air";
+  static final int[] DX = {-1, 1, 0, 0};
+  static final int[] DZ = {0, 0, -1, 1};
+  static final Set<String> ROCK =
+      Set.of(
+          "stone",
+          "andesite",
+          "granite",
+          "diorite",
+          "deepslate",
+          "tuff",
+          "calcite",
+          "sandstone",
+          "red_sandstone",
+          "coal_ore",
+          "copper_ore",
+          "iron_ore",
+          "gold_ore",
+          "lapis_ore",
+          "redstone_ore",
+          "diamond_ore",
+          "emerald_ore",
+          "deepslate_coal_ore",
+          "deepslate_copper_ore",
+          "deepslate_iron_ore",
+          "deepslate_gold_ore",
+          "deepslate_lapis_ore",
+          "deepslate_redstone_ore",
+          "deepslate_diamond_ore",
+          "deepslate_emerald_ore");
+  static final Set<String> SOIL =
+      Set.of(
+          "grass_block",
+          "dirt",
+          "coarse_dirt",
+          "rooted_dirt",
+          "podzol",
+          "mycelium",
+          "gravel",
+          "sand",
+          "red_sand",
+          "clay",
+          "mud");
+
+  /// A design or survey failure paired with the terrain that caused it.
+  static final class Refusal extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+    final transient Box box;
+    private transient StopSubject subject;
+
+    Refusal(String reason, Box box) {
+      super(reason);
+      this.box = box;
+    }
+
+    /// Keeps the first specific address found as the refusal moves through the solver.
+    Refusal at(StopSubject address) {
+      if (subject == null) subject = address;
+      return this;
+    }
+
+    Refusal at(Optional<StopSubject> address) {
+      address.ifPresent(this::at);
+      return this;
+    }
+
+    /// Preserves the location when a caller supplies more specific builder wording.
+    Refusal withReason(String reason) {
+      var rewritten = new Refusal(reason, box);
+      rewritten.subject = subject;
+      return rewritten;
+    }
+
+    Stop stop() {
+      return new Stop(getMessage(), box, Optional.ofNullable(subject));
+    }
+  }
+
+  /// Narrows a declared value to the authoring grid's integer units with a located refusal.
+  static int designInt(String label, long value, Box box) {
+    if ((int) value != value) {
+      throw outOfRange(label, "expected a signed 32-bit integer", value, box);
+    }
+    return (int) value;
+  }
+
+  static int designInt(String label, long value, Box box, StopSubject subject) {
+    if ((int) value != value) {
+      throw outOfRange(label, "expected a signed 32-bit integer", value, box).at(subject);
+    }
+    return (int) value;
+  }
+
+  /// Locates a Box coordinate that the authoring grid cannot represent.
+  private static int areaCoordinate(String label, String coordinate, long value, Box box) {
+    if ((int) value != value) {
+      throw outOfRange(
+          label, "areas.box " + coordinate + " must fit a signed 32-bit integer", value, box);
+    }
+    return (int) value;
+  }
+
+  /// Keeps the grid's exact representable type and overflowing value in the diagnostic.
+  private static Refusal outOfRange(String label, String requirement, long value, Box box) {
+    return new Refusal(
+        label
+            + " is "
+            + value
+            + ", outside the supported range. Details: "
+            + requirement
+            + "; got "
+            + value
+            + ".",
+        box);
+  }
+
+  static Name name(String text) {
+    return new Name(text);
+  }
+
+  static List<Box> optionalBoxes(Element element, String member) {
+    var key = name(member);
+    return element.has(key) ? declaredBoxes(element, key) : List.of();
+  }
+
+  private static List<Box> requiredBoxes(Element element, String member) {
+    return declaredBoxes(element, name(member));
+  }
+
+  /// Keeps declaration order because the first work area owns an overlapping column.
+  private static List<Box> declaredBoxes(Element element, Name key) {
+    var result = new ArrayList<Box>();
+    for (int i = 0; i < element.count(key); i++) {
+      result.add(element.record(key, i).box(name("box")));
+    }
+    return List.copyOf(result);
+  }
+
+  static boolean covers(Box box, long x, long z) {
+    return x >= box.min().x() && x <= box.max().x() && z >= box.min().z() && z <= box.max().z();
+  }
+
+  static boolean contains(Box box, long x, long y, long z) {
+    return covers(box, x, z) && y >= box.min().y() && y <= box.max().y();
+  }
+
+  static Box cell(int x, int y, int z) {
+    var position = new Position(x, y, z);
+    return new Box(position, position);
+  }
+
+  static String boxCoordinates(Box box) {
+    return coordinates(box.min()) + " to " + coordinates(box.max());
+  }
+
+  private static String coordinates(Position position) {
+    return "(" + position.x() + ", " + position.y() + ", " + position.z() + ")";
+  }
+
+  /// Packs a column key so signed long order matches signed x, then signed z.
+  static long key(int x, int z) {
+    return (long) x << 32 | Integer.toUnsignedLong(z ^ Integer.MIN_VALUE);
+  }
+
+  static String shortId(String id) {
+    return id.startsWith("minecraft:") ? id.substring(10) : id;
+  }
+
+  /// Treats ice and aquatic vegetation as fluid rather than material backing.
+  static boolean fluid(String id) {
+    return switch (id) {
+      case "minecraft:water",
+          "minecraft:lava",
+          "minecraft:ice",
+          "minecraft:frosted_ice",
+          "minecraft:blue_ice",
+          "minecraft:packed_ice",
+          "minecraft:bubble_column",
+          "minecraft:kelp",
+          "minecraft:kelp_plant",
+          "minecraft:seagrass",
+          "minecraft:tall_seagrass" ->
+          true;
+      default -> false;
+    };
+  }
+
+  static boolean air(String block) {
+    return AIR.equals(block)
+        || "minecraft:cave_air".equals(block)
+        || "minecraft:void_air".equals(block);
+  }
+
+  final Set<String> natural = new HashSet<>();
+  final List<Box> areas;
+  final List<Box> keep;
+  final List<Box> protectedBoxes;
+  final Name earthwork;
+  final Box bounds;
+
+  // A survey column is the dense ordinal in the union of area footprints sorted by signed (x,z).
+  // worldX/worldZ recover the coordinates; columnByKey maps the packed coordinates back to it.
+  // areaId is the first area declaration covering the column, not permission to write at every Y.
+  final int columnCount;
+  final int minY;
+  final int maxY;
+  final int[] worldX;
+  final int[] worldZ;
+  // The intact top is the highest captured natural solid, not the top of the declared area.
+  final int[] intactTopY;
+  final int[] areaId;
+  // neighbour[column][direction] is west, east, north, south; -1 is absent, direction ^ 1 opposite.
+  final int[][] neighbour;
+  // A missing neighbour marks a boundary. A keep holds the column only if it contains its top.
+  final boolean[] boundary;
+  final boolean[] wet;
+  final boolean[] kept;
+  // cells[column][y - minY] covers the full inclusive site height, even outside an area's Y range.
+  final String[][] cells;
+  private final Map<Long, Integer> columnByKey;
+  final WorldView world;
+  // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
+  // Without such a sample the level is Integer.MIN_VALUE; it is not a per-body water surface.
+  int waterLevel = Integer.MIN_VALUE;
+
+  Ground(Problem problem, Job job) {
+    this(problem, job, problem.world());
+  }
+
+  /// Captures columns before inferring waterlogged cells from the complete survey.
+  Ground(Problem problem, Job job, WorldView intact) {
+    Element element = problem.element();
+    earthwork = element.name();
+    bounds = problem.bounds();
+    minY = designInt("Min Y in Site bounds", bounds.min().y(), bounds);
+    maxY = designInt("Max Y in Site bounds", bounds.max().y(), bounds);
+    areas = requiredBoxes(element, "areas");
+    refuseSharedWork(problem.otherAreaPaths());
+    keep = optionalBoxes(element, "keep");
+    protectedBoxes = problem.protections();
+
+    for (String rock : ROCK) {
+      natural.add("minecraft:" + rock);
+    }
+    for (String soil : SOIL) {
+      natural.add("minecraft:" + soil);
+    }
+    natural.addAll(SiteDefaults.extraNatural(element));
+
+    var columns = workColumns();
+    columnCount = columns.size();
+    if (columnCount == 0) {
+      throw new Refusal(
+              "Areas must contain at least one Box before solving. Details: earthwork has no work columns.",
+              bounds)
+          .at(subject("areas"));
+    }
+    worldX = new int[columnCount];
+    worldZ = new int[columnCount];
+    intactTopY = new int[columnCount];
+    areaId = new int[columnCount];
+    neighbour = new int[columnCount][4];
+    boundary = new boolean[columnCount];
+    wet = new boolean[columnCount];
+    kept = new boolean[columnCount];
+    cells = new String[columnCount][];
+    columnByKey = new HashMap<>();
+    world = intact;
+
+    capture(columns, job);
+    connectNeighbours();
+    markWaterloggedSurfaces();
+  }
+
+  /// Stops before surveying even when neither earthwork would write the shared cells.
+  private void refuseSharedWork(List<ElementAreaPath> peers) {
+    for (var peer : peers) {
+      var other = peer.area().box();
+      for (int area = 0; area < areas.size(); area++) {
+        var own = areas.get(area);
+        long x = Math.max(own.min().x(), other.min().x());
+        long y = Math.max(own.min().y(), other.min().y());
+        long z = Math.max(own.min().z(), other.min().z());
+        long endX = Math.min(own.max().x(), other.max().x());
+        long endY = Math.min(own.max().y(), other.max().y());
+        long endZ = Math.min(own.max().z(), other.max().z());
+
+        if (x <= endX && y <= endY && z <= endZ) {
+          var overlap = new Box(new Position(x, y, z), new Position(endX, endY, endZ));
+          String peerName = peer.area().element().text();
+          String path = peerName + "." + peer.memberPath();
+          throw new Refusal(
+                  "Area "
+                      + (area + 1)
+                      + " overlaps an area in "
+                      + peerName
+                      + ". Details: Work area overlaps "
+                      + path
+                      + ".",
+                  overlap)
+              .at(subject("areas", area, "box"));
+        }
+      }
+    }
+  }
+
+  /// Indexes the union of the work areas, preserving the first declaration at overlaps.
+  private NavigableMap<Long, Integer> workColumns() {
+    var columns = new TreeMap<Long, Integer>();
+    int area = 0;
+    for (Box box : areas) {
+      Position min = box.min();
+      Position max = box.max();
+      long minX;
+      long minZ;
+      long maxX;
+      long maxZ;
+      try {
+        minX = areaCoordinate("Box Min X", "minimum X", min.x(), box);
+        minZ = areaCoordinate("Box Min Z", "minimum Z", min.z(), box);
+        maxX = areaCoordinate("Box Max X", "maximum X", max.x(), box);
+        maxZ = areaCoordinate("Box Max Z", "maximum Z", max.z(), box);
+      } catch (Refusal refused) {
+        throw refused.at(subject("areas", area, "box"));
+      }
+      if (!contains(bounds, min.x(), min.y(), min.z())
+          || !contains(bounds, max.x(), max.y(), max.z())) {
+        throw new Refusal(
+                "The Box for Area "
+                    + (area + 1)
+                    + " runs from "
+                    + boxCoordinates(box)
+                    + " and extends beyond Site bounds. Details: area outside site bounds.",
+                box)
+            .at(subject("areas", area, "box"));
+      }
+
+      for (long columnX = minX; columnX <= maxX; columnX++) {
+        for (long columnZ = minZ; columnZ <= maxZ; columnZ++) {
+          columns.putIfAbsent(key((int) columnX, (int) columnZ), area);
+        }
+      }
+      area++;
+    }
+    return columns;
+  }
+
+  /// Freezes each column in index order, sharing equal IDs across the survey.
+  private void capture(NavigableMap<Long, Integer> columns, Job job) {
+    int columnHeight = designInt("Height of Site bounds in blocks", (long) maxY - minY + 1, bounds);
+    var ids = new HashMap<String, String>();
+    int column = 0;
+    for (var entry : columns.entrySet()) {
+      long key = entry.getKey();
+      columnByKey.put(key, column);
+      worldX[column] = (int) (key >> 32);
+      worldZ[column] = (int) key ^ Integer.MIN_VALUE;
+      areaId[column] = entry.getValue();
+      if ((column & 63) == 0 && job.cancelled()) {
+        throw new Refusal("Solve was cancelled while reading the ground.", bounds);
+      }
+
+      try {
+        captureColumn(column, ids, columnHeight);
+      } catch (Refusal refused) {
+        throw refused.at(subject("areas", areaId[column], "box"));
+      }
+      for (Box box : keep) {
+        if (contains(box, worldX[column], intactTopY[column], worldZ[column])) {
+          kept[column] = true;
+        }
+      }
+      column++;
+    }
+  }
+
+  /// Records the highest natural solid while retaining cells across the full site height.
+  private void captureColumn(int column, Map<String, String> ids, int columnHeight) {
+    var blocks = new String[columnHeight];
+    cells[column] = blocks;
+    boolean foundGround = false;
+    for (int offset = blocks.length - 1; offset >= 0; offset--) {
+      int y = minY + offset;
+      String id = readSnapshot(worldX[column], y, worldZ[column]);
+      blocks[offset] = ids.computeIfAbsent(id, block -> block);
+      if (foundGround) {
+        continue;
+      }
+
+      if (fluid(id)) {
+        wet[column] = true;
+        if (!id.equals("minecraft:lava")) {
+          waterLevel = Math.max(waterLevel, y);
+        }
+      }
+      if (natural.contains(id)) {
+        intactTopY[column] = y;
+        foundGround = true;
+      }
+    }
+    if (!foundGround) {
+      throw stop(
+          "No natural ground was found at this spot in Area "
+              + (areaId[column] + 1)
+              + " between Y "
+              + minY
+              + " and "
+              + maxY
+              + " in Site bounds. Details: no natural ground within site height.",
+          column,
+          minY);
+    }
+  }
+
+  /// Connects the union of areas; only a missing neighbour makes a boundary.
+  private void connectNeighbours() {
+    for (int i = 0; i < columnCount; i++) {
+      for (int direction = 0; direction < DX.length; direction++) {
+        int adjacent = at((long) worldX[i] + DX[direction], (long) worldZ[i] + DZ[direction]);
+        neighbour[i][direction] = adjacent;
+        if (adjacent < 0) {
+          boundary[i] = true;
+        }
+      }
+    }
+  }
+
+  /// Includes columns with inferred surface waterlogging among the held-shore seeds.
+  private void markWaterloggedSurfaces() {
+    for (int i = 0; i < columnCount; i++) {
+      if (wet[i]) {
+        continue;
+      }
+      for (int y = intactTopY[i]; y <= maxY; y++) {
+        if (waterAt(worldX[i], y, worldZ[i])) {
+          wet[i] = true;
+          break;
+        }
+      }
+    }
+  }
+
+  int at(long x, long z) {
+    return x != (int) x || z != (int) z ? -1 : columnByKey.getOrDefault(key((int) x, (int) z), -1);
+  }
+
+  String block(int column, int y) {
+    return cells[column][y - minY];
+  }
+
+  /// Reuses captured cells inside the survey and reads the intact snapshot elsewhere.
+  String read(int x, int y, int z) {
+    int column = at(x, z);
+    if (column >= 0 && y >= minY && y <= maxY) {
+      return block(column, y);
+    }
+    return readSnapshot(x, y, z);
+  }
+
+  /// Reads the intact capture, refusing at the exact cell when the snapshot does not cover it.
+  private String readSnapshot(int x, int y, int z) {
+    try {
+      return world.block(x, y, z);
+    } catch (IllegalStateException unknown) {
+      throw new Refusal(
+          "The ground capture is missing a block needed to solve."
+              + " Details: Intact snapshot has no known block at ("
+              + x
+              + ", "
+              + y
+              + ", "
+              + z
+              + "): "
+              + unknown.getMessage(),
+          cell(x, y, z));
+    }
+  }
+
+  /// Conservatively infers waterlogging from the captured water level or a face neighbour.
+  boolean waterAt(int x, int y, int z) {
+    String block = read(x, y, z);
+    if (fluid(block)) {
+      return true;
+    }
+    if (!VanillaTraits.WATERLOGGABLE.contains(shortId(block))) {
+      return false;
+    }
+    if (y <= waterLevel) {
+      return true;
+    }
+
+    for (int direction = 0; direction < DX.length; direction++) {
+      if (fluid(read(x + DX[direction], y, z + DZ[direction]))) {
+        return true;
+      }
+    }
+    return fluid(read(x, y - 1, z)) || fluid(read(x, y + 1, z));
+  }
+
+  boolean in(Box box, int column) {
+    return covers(box, worldX[column], worldZ[column]);
+  }
+
+  Refusal stop(String reason, int column, int y) {
+    return new Refusal(reason, cell(worldX[column], y, worldZ[column]));
+  }
+
+  StopSubject subject(String member) {
+    return new StopSubject(earthwork, name(member));
+  }
+
+  StopSubject subject(String member, int row) {
+    return new StopSubject(earthwork, name(member), row);
+  }
+
+  StopSubject subject(String member, int row, String field) {
+    return new StopSubject(earthwork, name(member), row, name(field));
+  }
+
+  /// Uses the same first owning area as the captured survey column.
+  Optional<StopSubject> areaSubject(int column) {
+    return column >= 0 ? Optional.of(subject("areas", areaId[column], "box")) : Optional.empty();
+  }
+
+  Optional<StopSubject> keepSubject(int column) {
+    return keepSubject(column, intactTopY[column]);
+  }
+
+  /// Finds the declared keep box holding this particular cell, not merely its column.
+  Optional<StopSubject> keepSubject(int column, int y) {
+    for (int row = 0; row < keep.size(); row++) {
+      if (contains(keep.get(row), worldX[column], y, worldZ[column])) {
+        return Optional.of(subject("keep", row, "box"));
+      }
+    }
+    return Optional.empty();
+  }
+
+  /// Finds the first box that contains the block, using the one-based order shown in the Inspector.
+  int boxNumberAt(List<Box> boxes, int column, int y) {
+    int number = 0;
+    for (var box : boxes) {
+      number++;
+      if (contains(box, worldX[column], y, worldZ[column])) {
+        return number;
+      }
+    }
+    return 0;
+  }
+
+  /// Explains a refused write at a surveyed column: the first Area over the column when the cell
+  /// lies above or below it, else the Keep area or the Engine protection that holds the cell. Every
+  /// check that refuses a write uses it, so a stop never falls back to a bare collection.
+  Refusal refusedWrite(int column, int y) {
+    if (boxNumberAt(areas, column, y) == 0) {
+      int area = areaId[column];
+      var box = areas.get(area);
+      String boundary =
+          y < box.min().y()
+              ? "below Area " + (area + 1) + ", which starts at Y " + box.min().y()
+              : "above Area " + (area + 1) + ", which ends at Y " + box.max().y();
+      return stop("The terrain change at Y " + y + " is " + boundary + ".", column, y)
+          .at(subject("areas", area, "box"));
+    }
+    int keepNumber = boxNumberAt(keep, column, y);
+    if (keepNumber > 0) {
+      return stop("The terrain change is blocked by Keep area " + keepNumber + ".", column, y)
+          .at(subject("keep", keepNumber - 1, "box"));
+    }
+    return stop("Site protection prevents the terrain change here.", column, y);
+  }
+
+  /// A column outside every Area footprint has no Area row to change, so only the collection is
+  /// named.
+  Refusal noAreaCovers(int x, int y, int z) {
+    return new Refusal(
+            "No Area covers the terrain change at X " + x + ", Z " + z + ".", cell(x, y, z))
+        .at(subject("areas"));
+  }
+
+  /// Allows writes only inside a declared area and outside both keeps and Engine protections.
+  boolean writable(int column, int y) {
+    int x = worldX[column];
+    int z = worldZ[column];
+    return withinAreas(x, y, z)
+        && !includesCell(keep, x, y, z)
+        && !includesCell(protectedBoxes, x, y, z);
+  }
+
+  boolean withinAreas(int x, int y, int z) {
+    return includesCell(areas, x, y, z);
+  }
+
+  /// A cell on either face belongs to the inclusive work, keep or protection box.
+  private static boolean includesCell(List<Box> boxes, int x, int y, int z) {
+    for (Box box : boxes) {
+      if (contains(box, x, y, z)) {
+        return true;
+      }
+    }
+    return false;
+  }
+}

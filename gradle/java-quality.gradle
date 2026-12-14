@@ -1,0 +1,50 @@
+// Keep the analyzer off every application and extension classpath.
+apply plugin: 'checkstyle'
+
+checkstyle {
+    toolVersion = '14.5.0'
+    sourceSets = []
+}
+
+// One report also covers included builds and fixture components without compiling them.
+def sourceRoots = allprojects.collect { it.file('src') }
+sourceRoots.addAll([file('build-logic/src'), file('gate-checks/src')])
+
+def javaQuality = tasks.register('javaQuality', Checkstyle) {
+    group = 'verification'
+    description = 'Checks Java style, method length and control flow across the repository.'
+    source sourceRoots
+    include '**/*.java'
+    showViolations = false
+    classpath = files()
+    configFile = file('gradle/checkstyle.xml')
+    maxHeapSize = '1g'
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+tasks.named('check') { dependsOn javaQuality }
+
+/*
+ * On a push, apply the method limits to every Java file in the change. The full
+ * report remains available even when a build runs from an exported source tree.
+ */
+def base = providers.gradleProperty('qualityBase')
+if (base.isPresent()) {
+    def changed = providers.exec {
+        commandLine 'git', 'diff', '--relative', '--name-only', '-z', '--diff-filter=ACMR',
+                base.get(), '--', '*.java'
+    }.standardOutput.asText.map { paths -> paths.tokenize('\u0000') }
+
+    def changedJavaQuality = tasks.register('changedJavaQuality', Checkstyle) {
+        group = 'verification'
+        description = 'Enforces method limits on Java files changed since the requested Git revision.'
+        source files(changed).asFileTree.matching { include '**/*.java' }
+        classpath = files()
+        configFile = file('gradle/checkstyle.xml')
+        maxWarnings = 0
+        maxHeapSize = '1g'
+    }
+    javaQuality.configure { dependsOn changedJavaQuality }
+}

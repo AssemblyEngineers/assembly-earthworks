@@ -1,0 +1,18 @@
+dependencies {
+    compileOnly rootProject.authoringApi, rootProject.extensionApi
+    testImplementation rootProject.authoringApi, rootProject.extensionApi
+    testImplementation project(':engine')
+    testImplementation platform("org.junit:junit-bom:${rootProject.junitVersion}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.jar { archiveFileName = 'authoring.jar' }
+
+tasks.test {
+    useJUnitPlatform()
+    // SolverTest consumes the measured berm capture and the independent store wire golden.
+    workingDir rootProject.projectDir
+    inputs.files(rootProject.file('tests/soil/native-berm.txt'), rootProject.file('tests/store/v2.hex'),
+            rootProject.file('tests/store/v3.hex'), rootProject.file('tests/store/v4.hex'))
+}

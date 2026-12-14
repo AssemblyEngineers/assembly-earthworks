@@ -1,0 +1,16 @@
+earthwork grade {
+  areas = [
+    { box = { min = [4, -64, 4] max = [10, -56, 10] } }
+  ]
+  pads = [
+    { box = { min = [6, -64, 6] max = [7, -56, 7] } level = -60 }
+  ]
+  replant = none
+  fits = [berm]
+}
+
+landform berm {
+  shape = hill
+  points = [[4, 0, 4], [8, 0, 4], [7, 0, 8]]
+  height = 1
+}

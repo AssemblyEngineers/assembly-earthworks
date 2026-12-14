@@ -1,0 +1,907 @@
+{
+  "settings": [
+    [
+      "earthwork.areas",
+      "Areas",
+      "Mark where ground may change, with room for slopes to meet the unchanged outer edges.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.areas.box",
+      "Box",
+      "Draw a box covering the blocks this earthwork may change.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.fits",
+      "Landforms to fit",
+      "Name landforms and water bodies to shape into the ground, or roads to grade up to.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.pads",
+      "Pads",
+      "Make level ground for a building or other flat feature.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.pads.box",
+      "Box",
+      "Draw a box around the ground to flatten.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.pads.level",
+      "Pad level",
+      "Set the Y coordinate of the top solid block across the pad.",
+      "blocks",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.keep",
+      "Keep areas",
+      "Mark buildings, gardens or terrain that the work must leave alone.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.keep.box",
+      "Box",
+      "Draw a box around the blocks to protect.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.repair",
+      "Repair areas",
+      "Rebuild damaged ground from undamaged heights on opposite sides of each box.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.repair.box",
+      "Box",
+      "Box a hole or damaged patch, leaving good ground just outside it.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.smooth",
+      "Smoothing areas",
+      "Even out small bumps and dips using the middle height of nearby ground.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.smooth.box",
+      "Box",
+      "Draw a box around the ground to smooth.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.smooth.radius",
+      "Smoothing radius",
+      "Look farther in each horizontal direction to smooth larger bumps and dips.",
+      "blocks",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.terraces",
+      "Terraces",
+      "Turn a slope into stepped flats while keeping it near its existing heights.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.terraces.box",
+      "Box",
+      "Draw a box around the hill to terrace, leaving room for the steps to meet the surrounding ground.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.terraces.step",
+      "Step height",
+      "Set the vertical gap between terrace levels in whole blocks.",
+      "blocks",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.terraces.min_width",
+      "Minimum flat width",
+      "Set the smallest square, in whole blocks per side, that each terrace flat must fit before it merges into a neighbor.",
+      "blocks",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.terraces.shape",
+      "Terrace shape",
+      "Follow the hill or lay out straight, parallel terrace edges.",
+      "",
+      "contour",
+      "Where"
+    ],
+    [
+      "earthwork.terraces.axis",
+      "Edge direction",
+      "Choose a direction for straight terrace edges.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.terraces.edge_smooth",
+      "Edge smoothing",
+      "Set the width in whole blocks of the area to average before tracing edges; use 0 to turn it off or leave blank to use the site setting.",
+      "blocks",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.terraces.edge_slope",
+      "Terrace slope",
+      "Set a positive rise per block of run between flats; leave blank to use the gentler cut or fill slope when laying out the terraces.",
+      "blocks per block",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.edges",
+      "Terrace edges",
+      "Name drawn terrace edges to replace the automatically traced crests.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "earthwork.max_change",
+      "Height change limit",
+      "Stop the solve if any ground column would rise or fall farther than this; leave blank for no limit.",
+      "blocks",
+      "",
+      "Shape limits"
+    ],
+    [
+      "earthwork.shoreline",
+      "Existing shorelines",
+      "Choose whether grading may move the edge of existing water.",
+      "",
+      "hold",
+      "Shape limits"
+    ],
+    [
+      "earthwork.cut_slope",
+      "Cut slope",
+      "Limit how steep excavated ground can be.",
+      "blocks per block",
+      "",
+      "Slopes and benches"
+    ],
+    [
+      "earthwork.fill_slope",
+      "Fill slope",
+      "Limit how steep built-up ground can be.",
+      "blocks per block",
+      "",
+      "Slopes and benches"
+    ],
+    [
+      "earthwork.bench_every",
+      "Bench interval",
+      "Set the vertical distance between flat breaks in a slope; use 0 for no benches.",
+      "blocks",
+      "",
+      "Slopes and benches"
+    ],
+    [
+      "earthwork.bench_width",
+      "Bench width",
+      "Set how far each flat break extends along the slope's horizontal run.",
+      "blocks",
+      "",
+      "Slopes and benches"
+    ],
+    [
+      "earthwork.clear",
+      "Vegetation to clear",
+      "Choose how much vegetation to remove.",
+      "",
+      "",
+      "Planting"
+    ],
+    [
+      "earthwork.replant",
+      "Replanting",
+      "Choose how to plant changed ground here. Leave blank to follow Default replanting, except when clearing throughout the work areas, which turns matching off.",
+      "",
+      "",
+      "Planting"
+    ],
+    [
+      "earthwork.replant_slope",
+      "Planting slope limit",
+      "Leave ground steeper than this unplanted when matching nearby vegetation.",
+      "blocks per block",
+      "1",
+      "Planting"
+    ],
+    [
+      "earthwork.replant_from",
+      "Planting sample area",
+      "Choose captured ground to copy the mix and density of vegetation from; leave blank to sample nearby unchanged dry ground.",
+      "",
+      "",
+      "Planting"
+    ],
+    [
+      "landform.shape",
+      "Landform shape",
+      "Choose whether to raise or lower the ground along a line or inside an outline.",
+      "",
+      "",
+      "Shape"
+    ],
+    [
+      "landform.points",
+      "Landform points",
+      "Draw an outline with at least three points for a hill or bowl, or a line with at least two points for a ridge or valley. Only X and Z are used.",
+      "",
+      "",
+      "Shape"
+    ],
+    [
+      "landform.height",
+      "Rise or depth",
+      "Set the greatest requested change in height above or below the prepared ground.",
+      "blocks",
+      "",
+      "Shape"
+    ],
+    [
+      "landform.width",
+      "Taper distance",
+      "Set the distance from a ridge or valley center line to unchanged ground on each side.",
+      "blocks",
+      "",
+      "Shape"
+    ],
+    [
+      "landform.radius",
+      "Corner radii",
+      "Round each corner between the first and last Landform points, in order, with an arc of this radius; use 0 for a sharp corner or leave blank to keep every corner sharp.",
+      "blocks",
+      "",
+      "Shape"
+    ],
+    [
+      "landform.floor",
+      "Bowl floor",
+      "Set the lowest Y to which a bowl may cut without raising existing low spots; leave blank to rely on the depth and terrain limits.",
+      "blocks",
+      "",
+      "Shape"
+    ],
+    [
+      "water_body.shape",
+      "Water body shape",
+      "Choose whether the water fills an outline or follows a line.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "water_body.points",
+      "Water body points",
+      "Draw a lake outline with at least three points or a channel line with at least two. Only X and Z are used.",
+      "",
+      "",
+      "Where"
+    ],
+    [
+      "water_body.width",
+      "Channel width",
+      "Set the full width across a channel, not the distance to one bank.",
+      "blocks",
+      "",
+      "Where"
+    ],
+    [
+      "water_body.radius",
+      "Corner radii",
+      "Round each corner between the first and last Water body points, in order, with an arc of this radius; use 0 for a sharp corner or leave blank to keep every corner sharp.",
+      "blocks",
+      "",
+      "Where"
+    ],
+    [
+      "water_body.level",
+      "Water level",
+      "Set the Y coordinate of the top water block, leaving room for the bed below and air above.",
+      "blocks",
+      "",
+      "Water"
+    ],
+    [
+      "water_body.depth",
+      "Water depth",
+      "Set the number of water blocks above the solid bed; deeper water places the bed lower.",
+      "blocks",
+      "",
+      "Water"
+    ],
+    [
+      "water_body.shore",
+      "Bed and bank material",
+      "Choose a solid natural block to line the bed and existing bank faces; leave blank to use clay.",
+      "",
+      "",
+      "Water"
+    ],
+    [
+      "terrace_edge.points",
+      "Crest points",
+      "Draw from one terrace boundary or traced crest to another, or close the line to replace a closed crest. Only X and Z are used.",
+      "",
+      "",
+      "Crest"
+    ],
+    [
+      "terrace_edge.radius",
+      "Corner radii",
+      "Round each corner between the first and last Crest points, in order, with an arc of this radius; use 0 for a sharp corner or leave blank to keep every corner sharp.",
+      "blocks",
+      "",
+      "Crest"
+    ],
+    [
+      "terrace_edge.level",
+      "Crest level",
+      "Set the Y coordinate of the top solid block along the upper edge of the step.",
+      "blocks",
+      "",
+      "Crest"
+    ],
+    [
+      "terrace_edge.face",
+      "Retaining face",
+      "Name a retaining element to mark a downhill face instead of a ramp; Earthworks does not build the wall.",
+      "",
+      "",
+      "Crest"
+    ],
+    [
+      "earthworks.cut_slope",
+      "Cut slope",
+      "Limit how steep excavated ground can be.",
+      "blocks per block",
+      "1/3",
+      "Slopes and benches"
+    ],
+    [
+      "earthworks.fill_slope",
+      "Fill slope",
+      "Limit how steep built-up ground can be.",
+      "blocks per block",
+      "1/3",
+      "Slopes and benches"
+    ],
+    [
+      "earthworks.bench_every",
+      "Bench interval",
+      "Set the vertical distance between flat breaks in a slope; use 0 for no benches.",
+      "blocks",
+      "0",
+      "Slopes and benches"
+    ],
+    [
+      "earthworks.bench_width",
+      "Bench width",
+      "Set how far each flat break extends along the slope's horizontal run.",
+      "blocks",
+      "3",
+      "Slopes and benches"
+    ],
+    [
+      "earthworks.shore_hold",
+      "Shore hold distance",
+      "Keep ground within this horizontal distance of existing water unchanged when holding the shore.",
+      "blocks",
+      "12",
+      "Water"
+    ],
+    [
+      "earthworks.shore_blend",
+      "Shore blend distance",
+      "Fade terrain changes back to the held shore over this many blocks beyond the hold distance.",
+      "blocks",
+      "20",
+      "Water"
+    ],
+    [
+      "earthworks.clear",
+      "Vegetation to clear",
+      "Choose how much vegetation to remove.",
+      "",
+      "changed",
+      "Planting"
+    ],
+    [
+      "earthworks.replant",
+      "Default replanting",
+      "Choose how to plant changed ground when an earthwork does not specify replanting and is not clearing throughout its work areas.",
+      "",
+      "match",
+      "Planting"
+    ],
+    [
+      "earthworks.edge_smooth",
+      "Edge smoothing",
+      "Set the width of the area to average before tracing terrace edges; use 0 to turn it off.",
+      "blocks",
+      "8",
+      "Terraces"
+    ],
+    [
+      "earthworks.extra_natural",
+      "Extra natural blocks",
+      "List additional blocks that Earthworks may treat as natural ground. Leave the list empty to use only the built-in blocks.",
+      "",
+      "",
+      "Terrain materials"
+    ]
+  ],
+  "links": [
+    [
+      "earthwork.pads.level",
+      "y",
+      ""
+    ],
+    [
+      "landform.floor",
+      "y",
+      ""
+    ],
+    [
+      "water_body.level",
+      "y",
+      ""
+    ],
+    [
+      "terrace_edge.level",
+      "y",
+      ""
+    ],
+    [
+      "earthwork.cut_slope",
+      "",
+      "cut_slope"
+    ],
+    [
+      "earthwork.fill_slope",
+      "",
+      "fill_slope"
+    ],
+    [
+      "earthwork.bench_every",
+      "",
+      "bench_every"
+    ],
+    [
+      "earthwork.bench_width",
+      "",
+      "bench_width"
+    ],
+    [
+      "earthwork.clear",
+      "",
+      "clear"
+    ]
+  ],
+  "geometry": [
+    [
+      "earthwork.terraces.axis",
+      "shape = axis",
+      "",
+      ""
+    ],
+    [
+      "landform.width",
+      "shape = ridge, valley",
+      "",
+      ""
+    ],
+    [
+      "landform.radius",
+      "shape = ridge, valley",
+      "",
+      ""
+    ],
+    [
+      "landform.floor",
+      "shape = bowl",
+      "",
+      ""
+    ],
+    [
+      "water_body.width",
+      "shape = channel",
+      "",
+      ""
+    ],
+    [
+      "water_body.radius",
+      "shape = channel",
+      "",
+      ""
+    ],
+    [
+      "landform.points",
+      "",
+      "shape = hill, bowl",
+      ""
+    ],
+    [
+      "water_body.points",
+      "",
+      "shape = lake",
+      ""
+    ],
+    [
+      "earthwork.pads.box",
+      "",
+      "",
+      "true"
+    ],
+    [
+      "earthwork.repair.box",
+      "",
+      "",
+      "true"
+    ],
+    [
+      "earthwork.smooth.box",
+      "",
+      "",
+      "true"
+    ],
+    [
+      "earthwork.terraces.box",
+      "",
+      "",
+      "true"
+    ]
+  ],
+  "choices": [
+    [
+      "earthwork.terraces.shape",
+      "contour",
+      "Follow contours",
+      "Let the existing hill guide where the terrace edges curve."
+    ],
+    [
+      "earthwork.terraces.shape",
+      "axis",
+      "Straight edges",
+      "Run straight terrace edges parallel to the X or Z axis."
+    ],
+    [
+      "earthwork.terraces.axis",
+      "x",
+      "East to west",
+      "Run the edges parallel to the X axis."
+    ],
+    [
+      "earthwork.terraces.axis",
+      "z",
+      "North to south",
+      "Run the edges parallel to the Z axis."
+    ],
+    [
+      "earthwork.shoreline",
+      "hold",
+      "Keep the shore",
+      "Keep existing water edges in place and blend changes back into the surrounding ground."
+    ],
+    [
+      "earthwork.shoreline",
+      "change",
+      "Allow shoreline changes",
+      "Allow grading to move the water's edge, but still refuse cuts that touch existing water."
+    ],
+    [
+      "earthwork.clear",
+      "changed",
+      "Changed",
+      "Remove vegetation that would obstruct the work."
+    ],
+    [
+      "earthwork.clear",
+      "all",
+      "All",
+      "Also clear vegetation from unchanged ground where it can be removed safely."
+    ],
+    [
+      "earthwork.replant",
+      "match",
+      "Match sampled vegetation",
+      "Plant gentle changed ground to match the mix and density of sampled vegetation."
+    ],
+    [
+      "earthwork.replant",
+      "none",
+      "Do not replant",
+      "Do not add new vegetation after grading."
+    ],
+    [
+      "landform.shape",
+      "hill",
+      "Hill",
+      "Raise ground inside an outline, with the most rise farthest from its edge."
+    ],
+    [
+      "landform.shape",
+      "ridge",
+      "Ridge",
+      "Raise ground along a crest line and taper back to the surrounding ground."
+    ],
+    [
+      "landform.shape",
+      "bowl",
+      "Bowl",
+      "Lower ground inside an outline, with the deepest cut farthest from its edge."
+    ],
+    [
+      "landform.shape",
+      "valley",
+      "Valley",
+      "Lower ground along a center line and taper back to the surrounding ground."
+    ],
+    [
+      "water_body.shape",
+      "lake",
+      "Lake or pond",
+      "Fill the inside and edges of a closed outline with water."
+    ],
+    [
+      "water_body.shape",
+      "channel",
+      "Channel",
+      "Fill a strip of the chosen width along a center line."
+    ],
+    [
+      "earthworks.clear",
+      "changed",
+      "Changed",
+      "Remove vegetation that would obstruct the work."
+    ],
+    [
+      "earthworks.clear",
+      "all",
+      "All",
+      "Also clear vegetation from unchanged ground where it can be removed safely."
+    ],
+    [
+      "earthworks.replant",
+      "match",
+      "Match sampled vegetation",
+      "Plant gentle changed ground to match the mix and density of sampled vegetation."
+    ],
+    [
+      "earthworks.replant",
+      "none",
+      "Do not replant",
+      "Do not add new vegetation after grading."
+    ]
+  ],
+  "bounds": [
+    [
+      "earthwork.areas",
+      "",
+      "",
+      "Area"
+    ],
+    [
+      "earthwork.fits",
+      "",
+      "",
+      "Landform"
+    ],
+    [
+      "earthwork.pads",
+      "",
+      "",
+      "Pad"
+    ],
+    [
+      "earthwork.pads.level",
+      "-2147483648",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthwork.keep",
+      "",
+      "",
+      "Keep area"
+    ],
+    [
+      "earthwork.repair",
+      "",
+      "",
+      "Repair area"
+    ],
+    [
+      "earthwork.smooth",
+      "",
+      "",
+      "Smoothing area"
+    ],
+    [
+      "earthwork.smooth.radius",
+      "1",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthwork.terraces",
+      "",
+      "",
+      "Terrace"
+    ],
+    [
+      "earthwork.terraces.step",
+      "1",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthwork.terraces.min_width",
+      "1",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthwork.terraces.edge_smooth",
+      "0",
+      "",
+      ""
+    ],
+    [
+      "earthwork.edges",
+      "",
+      "",
+      "Terrace edge"
+    ],
+    [
+      "earthwork.max_change",
+      "0",
+      "",
+      ""
+    ],
+    [
+      "earthwork.bench_every",
+      "0",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthwork.bench_width",
+      "0",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthwork.replant_slope",
+      "0",
+      "",
+      ""
+    ],
+    [
+      "landform.points",
+      "",
+      "",
+      "Point"
+    ],
+    [
+      "landform.height",
+      "1",
+      "2147483647",
+      ""
+    ],
+    [
+      "landform.width",
+      "1",
+      "2147483647",
+      ""
+    ],
+    [
+      "landform.radius",
+      "0",
+      "33554432",
+      "Corner radius"
+    ],
+    [
+      "landform.floor",
+      "-2147483648",
+      "2147483647",
+      ""
+    ],
+    [
+      "water_body.points",
+      "",
+      "",
+      "Point"
+    ],
+    [
+      "water_body.depth",
+      "1",
+      "",
+      ""
+    ],
+    [
+      "water_body.width",
+      "1",
+      "",
+      ""
+    ],
+    [
+      "water_body.radius",
+      "0",
+      "33554432",
+      "Corner radius"
+    ],
+    [
+      "terrace_edge.points",
+      "",
+      "",
+      "Point"
+    ],
+    [
+      "terrace_edge.radius",
+      "0",
+      "33554432",
+      "Corner radius"
+    ],
+    [
+      "terrace_edge.level",
+      "-2147483648",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthworks.bench_every",
+      "0",
+      "2147483647",
+      ""
+    ],
+    [
+      "earthworks.bench_width",
+      "0",
+      "2147483647",
+      ""
+    ]
+  ]
+}
