@@ -43,7 +43,8 @@ public final class EarthworksStudio implements StudioModule {
   private Section line;
   private Workspace.Element sectionElement;
   private String message = "";
-  private final LevelReach levelReach = new LevelReach();
+  private LevelReach levelReach;
+  private Registration levelRanges;
   private final Layer workLimit = new Layer("work-limit");
   private final Layer kept = new Layer("kept-areas");
   private final Layer shading = new Layer("cut-fill");
@@ -85,7 +86,8 @@ public final class EarthworksStudio implements StudioModule {
         new Contributions.InspectorSection(
             "solve-repair", "Solve details", inspector::repair, false, true));
     context.profile("terrain-section", section);
-    context.levelRanges(levelReach);
+    levelReach = new LevelReach(context.background());
+    levelRanges = context.levelRanges(levelReach);
 
     // The host owns registrations and removes all contributions when the site closes.
     registerCommands(solve);
@@ -370,8 +372,9 @@ public final class EarthworksStudio implements StudioModule {
     stops.checkedLegacyStore(earthwork.name(), earthwork.legacyStore());
     selected = earthwork;
     var terrain = savedTerrain(earthwork);
-    levelReach.design(
-        earthwork.reach().orElse(null),
+    levelReach.select(
+        earthwork.name(),
+        earthwork.reach(),
         terrain.isPresent(),
         terrain.filter(t -> t == Terrain.CURRENT).isPresent());
     var limits = EarthworkOverlay.boxes(earthwork.limits(), "cad-selection");
@@ -594,6 +597,8 @@ public final class EarthworksStudio implements StudioModule {
     if (context == null) return;
     if (reading != null) reading.close();
     if (sectionReading != null) sectionReading.close();
+    if (levelReach != null) levelReach.close();
+    if (levelRanges != null) levelRanges.close();
     showDetailsSection(false);
     if (stops != null) stops.close();
     context = null;

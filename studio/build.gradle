@@ -16,6 +16,7 @@ dependencies {
 
 tasks.jar { archiveFileName = 'studio.jar' }
 tasks.test {
+    dependsOn ':fixtureSite'
     useJUnitPlatform()
     systemProperty 'java.awt.headless', 'true'
     workingDir rootProject.projectDir

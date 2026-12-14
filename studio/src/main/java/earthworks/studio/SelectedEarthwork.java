@@ -3,7 +3,6 @@ package earthworks.studio;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Workspace;
@@ -17,7 +16,7 @@ record SelectedEarthwork(
     Optional<Workspace.SolveState> solveState,
     GroundRead ground,
     Optional<SiteFiles.AppliedReceipt> legacyReceipt,
-    Optional<LevelReach.Design> reach)
+    Optional<PadDesign> reach)
     implements Reading {
   /// Bounded by the Studio process, not by a fabricated set of sampled or truncated columns.
   static final int MAX_SOLVED_BYTES = 64 * 1024 * 1024;
@@ -39,9 +38,11 @@ record SelectedEarthwork(
   /// of background work, and the syntax finding is the engine's to raise.
   static Reading read(SiteFiles files, String path, Workspace.Element element) throws Exception {
     String text = files.readDesignText(path, MAX_DESIGN_CHARS);
+    DesignFile design;
     Optional<DesignFile.Block> located;
     try {
-      located = DesignFile.read(text).earthwork(element.id());
+      design = DesignFile.read(text);
+      located = design.earthwork(element.id());
     } catch (IllegalArgumentException unreadable) {
       return Reading.Unseen.UNREADABLE;
     }
@@ -57,35 +58,10 @@ record SelectedEarthwork(
           files.legacyStorePresent()
               ? Optional.of(files.appliedReceipt(block.name()))
               : Optional.<SiteFiles.AppliedReceipt>empty();
-      return from(
-          block,
-          state,
-          ground,
-          legacyReceipt,
-          LevelReach.Design.of(DesignFile.read(text), block, siteSettings(files)));
+      return from(design.blocks(), block, state, ground, legacyReceipt);
     } catch (IllegalArgumentException unreadable) {
       return Reading.Unseen.UNREADABLE;
     }
-  }
-
-  /// The `settings earthworks` block of the site, for the values an earthwork inherits. Empty when
-  /// the site keeps none or the root cannot be listed.
-  private static Map<String, DesignFile.Value> siteSettings(SiteFiles files) {
-    try {
-      for (String path : files.list("")) {
-        if (!path.endsWith(".ae")) continue;
-        try {
-          for (var block : DesignFile.read(files.readDesignText(path, MAX_DESIGN_CHARS)).blocks())
-            if (block.kind().equals("settings") && block.name().equals("earthworks"))
-              return block.body().values();
-        } catch (IllegalArgumentException unreadable) {
-          // A file this module cannot read has no settings it can use.
-        }
-      }
-    } catch (Exception unlisted) {
-      // The defaults apply.
-    }
-    return Map.of();
   }
 
   /// Distinguishes unreadable ground from ground the builder has not saved.
@@ -113,18 +89,19 @@ record SelectedEarthwork(
   /// Reads the fits in design order. A fit may be a formation, water body or landform.
   static SelectedEarthwork from(
       DesignFile.Block block, Optional<Workspace.SolveState> state, GroundRead ground) {
-    return from(block, state, ground, Optional.empty(), Optional.empty());
+    return from(List.of(block), block, state, ground, Optional.empty());
   }
 
   private static SelectedEarthwork from(
+      List<DesignFile.Block> fileBlocks,
       DesignFile.Block block,
       Optional<Workspace.SolveState> state,
       GroundRead ground,
-      Optional<SiteFiles.AppliedReceipt> legacyReceipt,
-      Optional<LevelReach.Design> reach) {
+      Optional<SiteFiles.AppliedReceipt> legacyReceipt) {
     var fits = items(block, "fits").stream().map(DesignFile.Value::word).toList();
     var limits = items(block, "areas").stream().map(SurveyBox::from).toList();
     var keeps = items(block, "keep").stream().map(SurveyBox::from).toList();
+    var reach = PadDesign.read(fileBlocks, block, limits, keeps, fits);
     return new SelectedEarthwork(
         block.name(), fits, limits, keeps, state, ground, legacyReceipt, reach);
   }

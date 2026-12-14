@@ -41,6 +41,8 @@ final class ReviewWorkspace implements StudioContext {
   final List<String> stores = new ArrayList<>();
   final List<Contributions.ToolbarGroup> groups = new ArrayList<>();
   final List<Contributions.ShapeTool> shapeTools = new ArrayList<>();
+  Contributions.LevelRanges levelRanges;
+  Optional<Map<String, String>> boundSettings = Optional.empty();
   final List<String> drawnMembers = new ArrayList<>();
   final List<Contributions.InspectorSection> sections = new ArrayList<>();
   final List<String> controlRows = new ArrayList<>();
@@ -85,6 +87,12 @@ final class ReviewWorkspace implements StudioContext {
 
   ReviewWorkspace(Tokens tokens) {
     this.tokens = tokens;
+  }
+
+  @Override
+  public Registration levelRanges(Contributions.LevelRanges ranges) {
+    levelRanges = ranges;
+    return () -> levelRanges = null;
   }
 
   void select(String name, String path) {

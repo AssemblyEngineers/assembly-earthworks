@@ -943,7 +943,7 @@ class StudioContributionsTest {
   }
 
   /// Native defaults suffice for nonvisual registration tests; screenshot checks use Studio themes.
-  private static final class TestTokens implements Tokens {
+  static final class TestTokens implements Tokens {
     @Override
     public Color color(String name) {
       return UIManager.getColor("Label.foreground");

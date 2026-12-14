@@ -3,6 +3,7 @@ package earthworks.studio;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -10,25 +11,20 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalInt;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import org.assemblyengine.studio.api.Contributions;
-import org.assemblyengine.studio.api.Jobs;
 import org.junit.jupiter.api.Test;
 
 /// The reach must agree with the solver: the same plain and pad as the authoring `SolverTest`,
 /// where level 6 and 4 solve and 8 and 2 stop. Its ground is the whole survey of the areas, as the
 /// saved ground records it, not just the columns a solve changed.
 class LevelReachTest {
-  private static final Jobs.Subject LEVEL = level(0);
-
-  private static Jobs.Subject level(int row) {
-    return new Jobs.Subject("grade", "pads", OptionalInt.of(row), Optional.of("level"));
-  }
-
   private static void survey(List<SurveyedGround.Column> columns, int x0, int x1, int z0, int z1) {
     for (int x = x0; x <= x1; x++)
       for (int z = z0; z <= z1; z++)
@@ -41,33 +37,83 @@ class LevelReachTest {
     return new SurveyedGround(0, 12, true, List.copyOf(columns));
   }
 
-  private static LevelReach reach(String design, SurveyedGround ground) {
-    var file = DesignFile.read(design);
-    var block = file.earthwork("grade").orElseThrow();
-    var reach = new LevelReach();
-    reach.design(LevelReach.Design.of(file, block, Map.of()).orElseThrow(), true, false);
-    reach.ground(ground);
-    return reach;
+  /// Checks the exact existing footprint, or the one newly drawn for that pad row.
+  private record Check(PadDesign design, PadGrade grade) {
+    Contributions.ReachableLevels existing(int row) throws InterruptedException {
+      return grade.range(design.pads().get(row).box(), row);
+    }
+
+    Contributions.ReachableLevels drawn(int row, Contributions.Footprint corners)
+        throws InterruptedException {
+      var box =
+          new SurveyBox(
+              new SurveyBox.Cell(corners.minX(), Integer.MIN_VALUE, corners.minZ()),
+              new SurveyBox.Cell(corners.maxX(), Integer.MAX_VALUE, corners.maxZ()));
+      return grade.range(box, row);
+    }
   }
 
-  private static LevelReach reach(String design) {
-    return reach(design, plain());
+  private static Check reach(String text, SurveyedGround ground, boolean current)
+      throws InterruptedException {
+    var design = design(text).orElseThrow();
+    var block = DesignFile.read(text).earthwork("grade").orElseThrow();
+    var settings = PadDesign.Settings.read(boundSettings(block), design.changeShore());
+    return new Check(design, new PadGrade(design, settings, ground, current));
+  }
+
+  private static Check reach(String text, SurveyedGround ground) throws InterruptedException {
+    return reach(text, ground, false);
+  }
+
+  private static Check reach(String text) throws InterruptedException {
+    return reach(text, plain());
   }
 
   private static final String HEAD =
       "earthwork grade {\n areas = [{ box = { min = [0, 0, 0] max = [10, 12, 10] } }]\n"
           + " cut_slope = 1/4\n fill_slope = 1/4\n";
 
-  private static Optional<LevelReach.Design> design(String text) {
+  private static Map<String, String> boundSettings(DesignFile.Block block) {
+    var settings =
+        new HashMap<>(
+            Map.of(
+                "cut_slope",
+                "1/3",
+                "fill_slope",
+                "1/3",
+                "bench_every",
+                "0",
+                "bench_width",
+                "3",
+                "shore_hold",
+                "12",
+                "shore_blend",
+                "20"));
+    for (String name : List.of("cut_slope", "fill_slope", "bench_every", "bench_width")) {
+      var value = block.body().values().get(name);
+      if (value != null) settings.put(name, value.scalar());
+    }
+    return settings;
+  }
+
+  private static Optional<PadDesign> design(String text) {
     var file = DesignFile.read(text);
-    return LevelReach.Design.of(file, file.earthwork("grade").orElseThrow(), Map.of());
+    var block = file.earthwork("grade").orElseThrow();
+    try {
+      var terrain =
+          SelectedEarthwork.from(block, Optional.empty(), SelectedEarthwork.GroundRead.MISSING);
+      return PadDesign.read(
+          file.blocks(), block, terrain.limits(), terrain.keeps(), terrain.fits());
+    } catch (IllegalArgumentException invalid) {
+      return Optional.empty();
+    }
   }
 
   @Test
   void aBareShorelineChangeLiftsTheShoreHold() {
     var design = design(HEAD + " shoreline = change\n}\n").orElseThrow();
 
-    assertEquals(-1, design.shoreHold());
+    assertTrue(design.changeShore());
   }
 
   @Test
@@ -81,57 +127,77 @@ class LevelReachTest {
   }
 
   @Test
-  void agreesWithTheSolverOnAGentlePlain() {
+  void agreesWithTheSolverOnAGentlePlain() throws InterruptedException {
     var reach =
         reach(HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 8 }]\n}\n");
 
-    assertEquals(
-        Optional.of(new Contributions.LevelRange(4, 6)), reach.levelRange(LEVEL, Optional.empty()));
+    assertEquals(new Contributions.LevelRange(4, 6), reach.existing(0));
   }
 
   @Test
-  void aNewPadIsJudgedByItsFootprint() {
+  void theShoreHoldExtendsToAConnectedPad() throws InterruptedException {
+    var columns =
+        plain().columns().stream()
+            .map(column ->
+                column.x() == 4 && column.z() == 5
+                    ? new SurveyedGround.Column(4, 5, 5, 5, true, false)
+                    : column)
+            .toList();
+    var ground = new SurveyedGround(0, 12, true, columns);
+    var pad = HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]\n";
+
+    assertEquals(new Contributions.LevelRange(5, 5), reach(pad + "}\n", ground).existing(0));
+  }
+
+  @Test
+  void anInterruptedWorkerStopsBeforeReturningARange() throws Exception {
+    var pad =
+        reach(HEAD + "pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]\n}\n");
+    var work =
+        new FutureTask<>(() -> {
+          Thread.currentThread().interrupt();
+          return pad.existing(0);
+        });
+
+    Thread.startVirtualThread(work).join();
+
+    var failure = assertThrows(ExecutionException.class, work::get);
+    assertInstanceOf(InterruptedException.class, failure.getCause());
+  }
+
+  @Test
+  void aNewPadIsJudgedByItsFootprint() throws InterruptedException {
     var reach =
         reach(HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 6 }]\n}\n");
 
     var nearEdge = new Contributions.Footprint(1, 5, 1, 5);
-    var range =
-        (Contributions.LevelRange) reach.levelRange(level(1), Optional.of(nearEdge)).orElseThrow();
+    var range = (Contributions.LevelRange) reach.drawn(1, nearEdge);
 
     assertEquals(true, range.lowest() > 3 && range.highest() < 7, range::toString);
   }
 
   @Test
-  void aDraftPadAfterAnAcceptedSolveDoesNotUseAnotherPadsWitness() {
-    var file =
-        DesignFile.read(
-            HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]\n}\n");
-    var design =
-        LevelReach.Design.of(file, file.earthwork("grade").orElseThrow(), Map.of()).orElseThrow();
+  void aDraftPadAfterAnAcceptedSolveDoesNotUseAnotherPadsWitness() throws InterruptedException {
+    String design =
+        HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]\n}\n";
     var columns = new ArrayList<SurveyedGround.Column>();
     for (var column : plain().columns())
       columns.add(
           column.x() == 4 && column.z() == 5
               ? new SurveyedGround.Column(4, 5, 5, 5, false, true)
               : column);
-    var reach = new LevelReach();
-    reach.design(design, true, true);
-    reach.ground(new SurveyedGround(0, 12, true, List.copyOf(columns)));
+    var reach = reach(design, new SurveyedGround(0, 12, true, List.copyOf(columns)), true);
 
     assertInstanceOf(
         Contributions.ReachableLevels.class,
-        reach
-            .levelRange(level(1), Optional.of(new Contributions.Footprint(4, 5, 5, 6)))
-            .orElseThrow());
+        reach.drawn(1, new Contributions.Footprint(4, 5, 5, 6)));
     assertInstanceOf(
         Contributions.ReachableLevels.class,
-        reach
-            .levelRange(level(1), Optional.of(new Contributions.Footprint(0, 5, 0, 5)))
-            .orElseThrow());
+        reach.drawn(1, new Contributions.Footprint(0, 5, 0, 5)));
   }
 
   @Test
-  void aNewPadInTheBlindFixtureRejectsAnUnreachableLevelBeforeSolve() {
+  void aNewPadInTheBlindFixtureRejectsAnUnreachableLevelBeforeSolve() throws InterruptedException {
     // The accepted fixture survey is flat at -61 except for berm's candidate at (6, 5).
     var columns = new ArrayList<SurveyedGround.Column>();
     for (int x = 4; x <= 10; x++)
@@ -162,13 +228,11 @@ class LevelReachTest {
 
     var reach = reach(design, ground);
 
-    assertEquals(
-        Optional.of(new Contributions.LevelRange(-61, -60)),
-        reach.levelRange(level(1), Optional.empty()));
+    assertEquals(new Contributions.LevelRange(-61, -60), reach.existing(1));
   }
 
   @Test
-  void aStaleLandformStillNeedsSolveWhenItsCandidateCanAffectReach() {
+  void aStaleLandformStillNeedsSolveWhenItsCandidateCanAffectReach() throws InterruptedException {
     var columns = new ArrayList<SurveyedGround.Column>();
     for (var column : plain().columns())
       columns.add(
@@ -184,10 +248,9 @@ class LevelReachTest {
     var reach = reach(design, new SurveyedGround(0, 12, true, List.copyOf(columns)));
 
     assertEquals(
-        Optional.of(
-            new Contributions.UncheckedLevel(
-                "Pad 1 needs an updated ground survey shaped by berm. Solve to check its level.")),
-        reach.levelRange(LEVEL, Optional.empty()));
+        new Contributions.UncheckedLevel(
+            "Pad 1 needs an updated ground survey shaped by berm. Solve to check its level."),
+        reach.existing(0));
   }
 
   @Test
@@ -207,16 +270,14 @@ class LevelReachTest {
 
     var draft = reach(withArea, ground);
     var footprint = new Contributions.Footprint(8, 8, 9, 9);
-    assertEquals(
-        Optional.of(new Contributions.LevelRange(-61, -60)),
-        draft.levelRange(level(1), Optional.of(footprint)));
+    assertEquals(new Contributions.LevelRange(-61, -60), draft.drawn(1, footprint));
     String withPad =
         withArea.replace(
             "level = -60 }\n  ]",
             "level = -60 },\n    { box = { min = [8, -64, 8] max = [9, -56, 9] } level = -61 }\n  ]");
     assertNotEquals(withArea, withPad);
 
-    var checked = reach(withPad, ground).levelRange(level(1), Optional.empty()).orElseThrow();
+    var checked = reach(withPad, ground).existing(1);
     var range = assertInstanceOf(Contributions.LevelRange.class, checked);
     assertEquals(new Contributions.LevelRange(-61, -60), range);
     assertTrue(0 > range.highest());
@@ -232,7 +293,7 @@ class LevelReachTest {
   /// Every column of a two by two area is on its edge, which the solver holds: a pad there keeps
   /// the ground's height, however far the other area's pad sits.
   @Test
-  void aPadOnTheEdgeOfASmallAreaKeepsTheGround() {
+  void aPadOnTheEdgeOfASmallAreaKeepsTheGround() throws InterruptedException {
     var columns = new ArrayList<SurveyedGround.Column>();
     survey(columns, 0, 10, 0, 10);
     survey(columns, 12, 13, 12, 13);
@@ -244,29 +305,26 @@ class LevelReachTest {
 
     var reach = reach(design, new SurveyedGround(0, 12, true, List.copyOf(columns)));
 
-    assertEquals(
-        Optional.of(new Contributions.LevelRange(5, 5)),
-        reach.levelRange(level(1), Optional.empty()));
+    assertEquals(new Contributions.LevelRange(5, 5), reach.existing(1));
   }
 
   /// A pad the last solve did not survey cannot be checked until a solve includes it.
   @Test
-  void aPadOutsideTheSurveyIsNotChecked() {
+  void aPadOutsideTheSurveyIsNotChecked() throws InterruptedException {
     var reach =
         reach(HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 6 }]\n}\n");
 
     var outside = new Contributions.Footprint(20, 20, 21, 21);
 
     assertEquals(
-        Optional.of(
-            new Contributions.UncheckedLevel(
-                "Pad 2 is outside the work areas. Move it into an area to check its level.")),
-        reach.levelRange(level(1), Optional.of(outside)));
+        new Contributions.UncheckedLevel(
+            "Pad 2 is outside the work areas. Move it into an area to check its level."),
+        reach.drawn(1, outside));
   }
 
   /// A pad that runs from another pad's column to the area's edge must be at both of their heights.
   @Test
-  void aPadHeldAtTwoHeightsSaysWhatHoldsIt() {
+  void aPadHeldAtTwoHeightsSaysWhatHoldsIt() throws InterruptedException {
     var reach =
         reach(
             HEAD
@@ -274,13 +332,13 @@ class LevelReachTest {
                 + " { box = { min = [5, 0, 5] max = [10, 12, 5] } level = 6 }]\n}\n");
 
     assertEquals(
-        Optional.of(new Contributions.NoLevel("Pad 2 can't meet both Pad 1 and Area 1's edge.")),
-        reach.levelRange(level(1), Optional.empty()));
+        new Contributions.NoLevel("Pad 2 can't meet both Pad 1 and Area 1's edge."),
+        reach.existing(1));
   }
 
   /// One edge that holds the pad at two heights names that edge alone.
   @Test
-  void aPadAcrossUnevenHeldGroundNamesItsArea() {
+  void aPadAcrossUnevenHeldGroundNamesItsArea() throws InterruptedException {
     var columns = new ArrayList<SurveyedGround.Column>();
     for (var column : plain().columns())
       columns.add(
@@ -292,26 +350,24 @@ class LevelReachTest {
     var reach = reach(design, new SurveyedGround(0, 12, true, List.copyOf(columns)));
 
     assertEquals(
-        Optional.of(new Contributions.NoLevel("Pad 1's slopes can't reach Area 1's edge.")),
-        reach.levelRange(LEVEL, Optional.empty()));
+        new Contributions.NoLevel("Pad 1's slopes can't reach Area 1's edge."), reach.existing(0));
   }
 
   /// A conflict between other settings stops the solve whatever this pad's level, so it does not
   /// make this pad's level unreachable. The other pad's slopes still shape what this one can reach.
   @Test
-  void anotherPadsConflictDoesNotRefuseThisPad() {
+  void anotherPadsConflictDoesNotRefuseThisPad() throws InterruptedException {
     var reach =
         reach(
             HEAD
                 + " pads = [{ box = { min = [0, 0, 4] max = [0, 12, 4] } level = 9 },"
                 + " { box = { min = [5, 0, 5] max = [5, 12, 5] } level = 6 }]\n}\n");
 
-    assertInstanceOf(
-        Contributions.LevelRange.class, reach.levelRange(level(1), Optional.empty()).orElseThrow());
+    assertInstanceOf(Contributions.LevelRange.class, reach.existing(1));
   }
 
   @Test
-  void namesTheTerraceWhenItCanChangeTheSlopes() {
+  void namesTheTerraceWhenItCanChangeTheSlopes() throws InterruptedException {
     var reach =
         reach(
             HEAD
@@ -319,18 +375,8 @@ class LevelReachTest {
                 + " terraces = [{ box = { min = [2, 0, 2] max = [6, 12, 6] } step = 2 }]\n}\n");
 
     assertEquals(
-        Optional.of(
-            new Contributions.UncheckedLevel(
-                "Terrace 1 can change the slopes around Pad 1. Solve to check its level.")),
-        reach.levelRange(LEVEL, Optional.empty()));
-  }
-
-  @Test
-  void otherSettingsGiveNoAnswer() {
-    var reach =
-        reach(HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 8 }]\n}\n");
-    var elsewhere = new Jobs.Subject("grade", "areas", OptionalInt.of(0), Optional.of("box"));
-
-    assertEquals(Optional.empty(), reach.levelRange(elsewhere, Optional.empty()));
+        new Contributions.UncheckedLevel(
+            "Terrace 1 can change the slopes around Pad 1. Solve to check its level."),
+        reach.existing(0));
   }
 }
