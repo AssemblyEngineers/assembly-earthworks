@@ -76,13 +76,20 @@ final class EarthworkSolver implements Solver {
       var footprint = check.verify(edits, surfaceClimate);
       var clears = edits.clearsForFreeze();
       var placements = edits.placementsForFreeze();
-      var restorations = history.recordWritesAndPlanRestorations(ground, rows, clears, placements);
-      check.verifyRestorations(footprint, restorations);
+      var historyEdits = history.recordWritesAndPlanRestorations(ground, rows, clears, placements);
+      check.verifyRestorations(footprint, historyEdits.restorations());
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
 
       history.recordSurvey(ground, candidate, rules.terracePins);
       var bytes = new ByteArrayOutputStream();
-      SolvedWriter.layered(bytes, element, rows, clears, placements, restorations);
+      SolvedWriter.layered(
+          bytes,
+          element,
+          rows,
+          clears,
+          placements,
+          historyEdits.restorations(),
+          historyEdits.sourceGuards());
       return freeze(element, ground, edits, history, job, ByteBuffer.wrap(bytes.toByteArray()));
     } catch (Refusal refused) {
       return new Stopped(refused.getMessage(), List.of(refused.stop()));

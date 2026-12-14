@@ -1,5 +1,6 @@
 """Create deterministic one-chunk captures with a configurable surface and soil depth."""
 
+import itertools
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from fixture_runtime import sha
 MIN_Y = -64
 HEIGHT = 384
 PLANE = 16 * 16
+AIR = {"block": "minecraft:air", "properties": {}}
 
 
 def canonical(value):
@@ -20,6 +22,41 @@ def save_capture(directory: Path, value):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / (digest + ".json")).write_bytes(data)
     return digest
+
+
+def planned_changes(plan):
+    """Return the exact post-plan state at every changed cell."""
+    return {
+        tuple(cell["at"]): AIR if cell["kind"] == "clear" else cell["to"]
+        for page in (plan / "cells").glob("*.json")
+        for cell in json.loads(page.read_bytes())
+        if cell["kind"] in ("clear", "write")
+    }
+
+
+def changed_capture(site, snapshot, changes):
+    """Replace cells in a synthetic one-chunk snapshot and save it under its content digest."""
+    captures = site / ".ae/snapshots"
+    seed = json.loads((captures / (snapshot + ".json")).read_bytes())
+    (chunk,) = seed["chunks"]
+    runs = chunk["runs"]
+    states = [
+        chunk["palette"][index]
+        for index, count in zip(runs[::2], runs[1::2], strict=True)
+        for _ in range(count)
+    ]
+    for (x, y, z), state in changes.items():
+        height = y - seed["min_y"]
+        assert 0 <= x < 16 and 0 <= z < 16 and 0 <= height < seed["height"]
+        states[height * PLANE + z * 16 + x] = state
+
+    palette, updated_runs = [], []
+    for state, cells in itertools.groupby(states):
+        if state not in palette:
+            palette.append(state)
+        updated_runs.extend((palette.index(state), sum(1 for _ in cells)))
+    updated = {**chunk, "palette": palette, "runs": updated_runs}
+    return save_capture(captures, {**seed, "chunks": [updated]})
 
 
 def family(sturdy):

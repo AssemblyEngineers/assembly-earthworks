@@ -19,12 +19,13 @@ import org.assemblyengine.extension.api.space.BlockState;
 
 /// Writes the frozen solver payload; the Engine supplies its envelope.
 public final class SolvedWriter {
-  private static final int AEWS_MAGIC = 0x41455753;
-  private static final int UNIFORM_VERSION = 1;
-  private static final int LAYERED_EXACT_VERSION = 3;
-  private static final int LAYERED_OPENINGS_VERSION = 4;
-  private static final int LAYERED_RESTORATIONS_VERSION = 5;
-  private static final int DIGEST_BYTES = 32;
+  static final int AEWS_MAGIC = 0x41455753;
+  static final int UNIFORM_VERSION = 1;
+  static final int LAYERED_EXACT_VERSION = 3;
+  static final int LAYERED_OPENINGS_VERSION = 4;
+  static final int LAYERED_RESTORATIONS_VERSION = 5;
+  static final int LAYERED_SOURCE_GUARDS_VERSION = 6;
+  static final int DIGEST_BYTES = 32;
   private static final int MAX_TOKEN_BYTES = 255;
 
   private SolvedWriter() {}
@@ -44,6 +45,9 @@ public final class SolvedWriter {
 
   /// Reinstates the exact original state at a retired write, guarded by its verified predecessor.
   record Restoration(Cell cell, BlockState predecessor, BlockState original) {}
+
+  /// Replaces the ordinary guard at an authored cell with the verified former source.
+  record SourceGuard(Cell cell, BlockState predecessor) {}
 
   private static final Comparator<Cell> CELL_ORDER =
       Comparator.comparingInt(Cell::x).thenComparingInt(Cell::z).thenComparingInt(Cell::y);
@@ -130,8 +134,7 @@ public final class SolvedWriter {
     }
   }
 
-  /// V5 follows the v4 layout and appends sorted restoration cells with predecessor and original
-  /// palette indexes. Ordinary clears and placements keep their previous wire layout.
+  /// Writes layered cells with their ordinary guards and any exact restorations.
   static void layered(
       OutputStream output,
       Element captured,
@@ -140,12 +143,29 @@ public final class SolvedWriter {
       List<Placement> placements,
       List<Restoration> restorations)
       throws IOException {
+    layered(output, captured, rows, clears, placements, restorations, List.of());
+  }
+
+  /// V6 inserts sorted source guards after the palette, leaving the v5 sections intact.
+  static void layered(
+      OutputStream output,
+      Element captured,
+      List<Layered> rows,
+      List<Placement> clears,
+      List<Placement> placements,
+      List<Restoration> restorations,
+      List<SourceGuard> sourceGuards)
+      throws IOException {
     var removals = sorted(clears, Comparator.comparing(Placement::cell, CELL_ORDER));
     var additions = sorted(placements, Comparator.comparing(Placement::cell, CELL_ORDER));
     var retired = sorted(restorations, Comparator.comparing(Restoration::cell, CELL_ORDER));
+    var guarded = sorted(sourceGuards, Comparator.comparing(SourceGuard::cell, CELL_ORDER));
 
     // Palette order follows the first reference in the wire layout.
     var palette = new LinkedHashMap<BlockState, Integer>();
+    for (var guard : guarded) {
+      palette.computeIfAbsent(guard.predecessor, _ -> palette.size());
+    }
     for (var column : rows) {
       for (var run : column.runs) {
         palette.computeIfAbsent(run.material, _ -> palette.size());
@@ -164,23 +184,39 @@ public final class SolvedWriter {
 
     var checksum = new CRC32();
     var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
-    int version = layeredVersion(rows, retired);
+    int version = layeredVersion(rows, retired, guarded);
     header(data, captured, palette, version);
+    if (version == LAYERED_SOURCE_GUARDS_VERSION) {
+      writeSourceGuards(data, guarded, palette);
+    }
     writeLayeredColumns(data, rows, palette, version >= LAYERED_OPENINGS_VERSION);
     writePlacements(data, removals, palette);
     writePlacements(data, additions, palette);
-    if (version == LAYERED_RESTORATIONS_VERSION) {
+    if (version >= LAYERED_RESTORATIONS_VERSION) {
       writeRestorations(data, retired, palette);
     }
     writeChecksum(output, checksum);
   }
 
-  /// Solutions with no restorations still use the smallest layout that carries their rows.
-  private static int layeredVersion(List<Layered> rows, List<Restoration> restorations) {
+  /// Retains earlier layouts whenever they can represent every operation.
+  private static int layeredVersion(
+      List<Layered> rows, List<Restoration> restorations, List<SourceGuard> guards) {
+    if (!guards.isEmpty()) return LAYERED_SOURCE_GUARDS_VERSION;
     if (!restorations.isEmpty()) return LAYERED_RESTORATIONS_VERSION;
     return rows.stream().anyMatch(Layered::hasOpening)
         ? LAYERED_OPENINGS_VERSION
         : LAYERED_EXACT_VERSION;
+  }
+
+  /// The source state is evidence for one existing operation, whose target stays in its section.
+  private static void writeSourceGuards(
+      DataOutput data, List<SourceGuard> guards, Map<BlockState, Integer> palette)
+      throws IOException {
+    data.writeInt(guards.size());
+    for (var guard : guards) {
+      cell(data, guard.cell);
+      data.writeInt(palette.get(guard.predecessor));
+    }
   }
 
   /// Emits material runs in their column order, after the column bounds, grade faces and, in

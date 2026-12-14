@@ -149,8 +149,9 @@ tasks.register('planTest', Exec) {
 tasks.register('basinHistoryTest', Exec) {
     group = 'verification'
     description = 'Checks water containment and exact restoration across offline captures.'
-    dependsOn 'fixtureSite'
-    commandLine 'python3', 'tests/basin_history.py', runtime, fixtureDirectory.get().asFile
+    dependsOn 'fixtureSite', ':roadEngine:roadJar'
+    commandLine 'python3', 'tests/basin_history.py', runtime, fixtureDirectory.get().asFile,
+        roadJar.get().asFile
 }
 tasks.register('wetContactTest', Exec) {
     group = 'verification'

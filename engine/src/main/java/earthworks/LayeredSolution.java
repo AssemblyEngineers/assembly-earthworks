@@ -13,8 +13,8 @@ import org.assemblyengine.extension.api.lowering.Part;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 
-/// Reads layered terrain from AEWS v2 to v5. V3 adds exact cell edits beside material runs, v4 adds
-/// openings that runs leave empty, and v5 adds retired writes with cell-specific guards.
+/// Reads layered terrain from AEWS v2 to v6. Later layouts add exact cells, openings, restorations
+/// and cell-specific guards on authored writes.
 final class LayeredSolution {
   private static final long BELOW_WIRE_HEIGHTS = -2147483649L;
   private static final int ALL_CARDINAL_FACES = 15;
@@ -22,22 +22,28 @@ final class LayeredSolution {
   private static final int OPENINGS_VERSION = 4;
   private static final int MIN_COLUMN_BYTES = 24;
   private static final int MATERIAL_RUN_BYTES = 12;
+  private static final BlockState WATER_SOURCE =
+      new BlockState("minecraft:water", Map.ofEntries(Map.entry("level", "0")));
   private final Payload file;
   private final Part[] palette;
   private final WorkArea area;
   private final List<String> natural;
   private final List<String> fillOver;
   private final List<Form> forms = new ArrayList<>();
+  private final SourceGuards sourceGuards;
   // V2 has no exact cell sections, so cuts can be emitted immediately.
   private final ExactCells exact;
 
   LayeredSolution(
-      Payload file, Part[] palette, WorkArea area, List<String> natural, List<String> fillOver) {
+      Payload file, Part[] palette, WorkArea area, List<String> natural, List<String> fillOver)
+      throws LoweringRefusal {
     this.file = file;
     this.palette = palette;
     this.area = area;
     this.natural = natural;
     this.fillOver = fillOver;
+    sourceGuards =
+        file.version == Payload.SOURCE_GUARDS_VERSION ? new SourceGuards(file, palette) : null;
     exact = file.version >= EXACT_CELLS_VERSION ? new ExactCells(this) : null;
   }
 
@@ -166,10 +172,44 @@ final class LayeredSolution {
       highestBackedY = StrictMath.max(highestBackedY, high);
 
       Box box = area.checkedBox(x, z, low, high);
-      forms.add(new Form.GuardedSolid(box, material, fillOver));
+      emit(box, material, fillOver);
       if (exact != null) exact.occupy(columnKey, box, "a material run");
     }
     if (highestBackedY < targetY) throw fillGap(x, z, highestBackedY + 1);
+  }
+
+  /// Splits an authored interval around each source guard while keeping its target and ordinary
+  /// guard on the rest. Exact clears and placements use the same path with a one-cell interval.
+  private void emit(Box box, Part material, List<String> ordinary) throws LoweringRefusal {
+    if (sourceGuards == null) {
+      emitForm(box, material, ordinary);
+      return;
+    }
+    int x = (int) box.min().x();
+    int z = (int) box.min().z();
+    int low = (int) box.min().y();
+    int high = (int) box.max().y();
+    long key = Terrain.key(x, z);
+    long next = low;
+    for (int index = sourceGuards.firstAtOrAfter(key, low);
+        sourceGuards.inColumnThrough(index, key, high);
+        index++) {
+      int y = sourceGuards.heights[index];
+      if (next < y) {
+        emitForm(area.checkedBox(x, z, (int) next, y - 1), material, ordinary);
+      }
+      sourceGuards.claim(index);
+      emitForm(area.checkedBox(x, z, y, y), material, List.of(WATER_SOURCE.block()));
+      next = (long) y + 1;
+    }
+    if (next <= high) {
+      emitForm(next == low ? box : area.checkedBox(x, z, (int) next, high), material, ordinary);
+    }
+  }
+
+  private void emitForm(Box box, Part material, List<String> over) {
+    if (material == null) forms.add(new Form.Removal(box, over));
+    else forms.add(new Form.GuardedSolid(box, material, over));
   }
 
   private static LoweringRefusal fillGap(int x, int z, long firstMissingY) {
@@ -181,6 +221,65 @@ final class LayeredSolution {
     return " at x=" + x + ", z=" + z;
   }
 
+  /// The sorted guard table may refine an authored operation only once and never add a write.
+  private static final class SourceGuards {
+    private static final int ENTRY_BYTES = 16;
+    private final long[] columns;
+    private final int[] heights;
+    private final boolean[] claimed;
+    private int unclaimed;
+
+    SourceGuards(Payload file, Part[] palette) throws LoweringRefusal {
+      String section = "source guards";
+      int count = file.count(section, ENTRY_BYTES);
+      columns = new long[count];
+      heights = new int[count];
+      claimed = new boolean[count];
+      unclaimed = count;
+      for (int i = 0; i < count; i++) {
+        int x = file.readSignedInt(section);
+        int z = file.readSignedInt(section);
+        int y = file.readSignedInt(section);
+        long key = Terrain.key(x, z);
+        if (i > 0 && !Terrain.precedes(columns[i - 1], heights[i - 1], key, y)) {
+          throw Payload.corrupt("source guards are out of order or repeated" + atColumn(x, z));
+        }
+        var predecessor = Terrain.readPart(file, palette, section).content();
+        if (!WATER_SOURCE.equals(predecessor)) {
+          throw Payload.corrupt("a source guard predecessor is not a water source");
+        }
+        columns[i] = key;
+        heights[i] = y;
+      }
+    }
+
+    /// Finds the first possible guard without scanning other columns or earlier cut segments.
+    int firstAtOrAfter(long key, int y) {
+      int low = 0;
+      int high = columns.length;
+      while (low < high) {
+        int middle = (low + high) >>> 1;
+        if (Terrain.precedes(columns[middle], heights[middle], key, y)) low = middle + 1;
+        else high = middle;
+      }
+      return low;
+    }
+
+    boolean inColumnThrough(int index, long key, int high) {
+      return index < columns.length && columns[index] == key && heights[index] <= high;
+    }
+
+    void claim(int index) throws LoweringRefusal {
+      if (claimed[index]) throw Payload.corrupt("a source guard has more than one authored write");
+      claimed[index] = true;
+      unclaimed--;
+    }
+
+    void finish() throws LoweringRefusal {
+      if (unclaimed != 0) throw Payload.corrupt("a source guard has no authored write");
+    }
+  }
+
   /// Guards v3 edits against overlapping material writes and splits cuts around placements. The
   /// enclosing solution is explicit: a nonstatic inner class makes javac call the unavailable
   /// `Objects.requireNonNull` in its constructor.
@@ -189,8 +288,6 @@ final class LayeredSolution {
     private static final int PLACEMENT_SECTION = 1;
     private static final int EXACT_CELL_BYTES = 16;
     private static final int RESTORATION_BYTES = 20;
-    private static final BlockState WATER_SOURCE =
-        new BlockState("minecraft:water", Map.ofEntries(Map.entry("level", "0")));
     // Pending cuts leave cells available to authored placements. V5 also records emitted cut
     // segments in occupancy so a restoration cannot claim any excavated cell.
     private final TreeMap<Long, Box> remainingCuts = new TreeMap<>();
@@ -226,11 +323,12 @@ final class LayeredSolution {
     private void read() throws LoweringRefusal {
       readSection(CLEAR_SECTION);
       readSection(PLACEMENT_SECTION);
-      if (solution.file.version == Payload.RESTORATIONS_VERSION) readRestorations();
+      if (solution.file.version >= Payload.RESTORATIONS_VERSION) readRestorations();
       // Column-key order is exactly the declaration order validated above.
       for (Box cut : remainingCuts.values()) {
-        if (cut != null) solution.forms.add(new Form.Removal(cut, solution.natural));
+        if (cut != null) solution.emit(cut, null, solution.natural);
       }
+      if (solution.sourceGuards != null) solution.sourceGuards.finish();
     }
 
     /// A retired cell can only replace its predecessor and cannot share any current write.
@@ -312,9 +410,9 @@ final class LayeredSolution {
             section == CLEAR_SECTION ? "a version 3 removal" : "a version 3 placement");
         splitCut(columnKey, x, z, y, section);
         if (section == CLEAR_SECTION) {
-          solution.forms.add(new Form.Removal(cell, List.of(material.content().block())));
+          solution.emit(cell, null, List.of(material.content().block()));
         } else {
-          solution.forms.add(new Form.GuardedSolid(cell, material, solution.fillOver));
+          solution.emit(cell, material, solution.fillOver);
         }
       }
     }
@@ -330,10 +428,10 @@ final class LayeredSolution {
 
       if (y > cut.min().y()) {
         var lower = solution.area.checkedBox(x, z, (int) cut.min().y(), y - 1);
-        if (solution.file.version == Payload.RESTORATIONS_VERSION) {
+        if (solution.file.version >= Payload.RESTORATIONS_VERSION) {
           occupy(columnKey, lower, "a ground cut");
         }
-        solution.forms.add(new Form.Removal(lower, solution.natural));
+        solution.emit(lower, null, solution.natural);
       }
       // The allow-listed map has no remove operation. An exhausted cut has no remaining box.
       if (y == cut.max().y()) {

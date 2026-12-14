@@ -74,7 +74,8 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
     LAYERED(6),
     LAYERED_WITH_VEGETATION(6),
     LAYERED_WITH_OPENINGS(7),
-    LAYERED_WITH_RESTORATIONS(7);
+    LAYERED_WITH_RESTORATIONS(7),
+    LAYERED_WITH_SOURCE_GUARDS(7);
     final int columnBytes;
 
     Layout(int columnWords) {
@@ -82,7 +83,16 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
     }
 
     boolean hasOpenings() {
-      return this == LAYERED_WITH_OPENINGS || this == LAYERED_WITH_RESTORATIONS;
+      return this == LAYERED_WITH_OPENINGS || hasRestorations();
+    }
+
+    private boolean hasRestorations() {
+      return this == LAYERED_WITH_RESTORATIONS || this == LAYERED_WITH_SOURCE_GUARDS;
+    }
+
+    /// Guard refinements leave the authored footprint unchanged.
+    void readSourceGuards(ByteBuffer input, int paletteSize) throws IOException {
+      if (this == LAYERED_WITH_SOURCE_GUARDS) CellLocations.read(input, 1, paletteSize);
     }
 
     ExactEdits exactEdits(ByteBuffer input, int paletteSize) throws IOException {
@@ -90,9 +100,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
       var cleared = CellLocations.read(input, this == UNIFORM ? 0 : 1, paletteSize);
       var placed = CellLocations.read(input, 1, paletteSize);
       var restored =
-          this == LAYERED_WITH_RESTORATIONS
-              ? CellLocations.read(input, 2, paletteSize)
-              : CellLocations.EMPTY;
+          hasRestorations() ? CellLocations.read(input, 2, paletteSize) : CellLocations.EMPTY;
       return new ExactEdits(cleared, placed, restored);
     }
 
@@ -104,6 +112,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
         case 3 -> LAYERED_WITH_VEGETATION;
         case 4 -> LAYERED_WITH_OPENINGS;
         case 5 -> LAYERED_WITH_RESTORATIONS;
+        case 6 -> LAYERED_WITH_SOURCE_GUARDS;
         default ->
             throw new IOException("Unsupported Earthworks solution version " + version + ".");
       };
@@ -162,6 +171,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
     // The input fingerprints above change with any design edit; what follows is what is written.
     String content = digest(input.duplicate());
     int paletteSize = skipPalette(input);
+    layout.readSourceGuards(input, paletteSize);
 
     int count = count(input, layout.columnBytes);
     checkActive();

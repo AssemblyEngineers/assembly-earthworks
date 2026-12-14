@@ -1,27 +1,29 @@
 """Exercise solve, acceptance, planning and retirement using synthetic one-chunk captures."""
 
-import itertools
 import json
 import shutil
 import sys
 from pathlib import Path
 
-from fixture_capture import crossing_world, save_capture
+from fixture_capture import AIR, changed_capture, crossing_world, planned_changes, save_capture
 from fixture_publication import private_site
 
 from fixture import (
+    CROSSING_COLUMNS,
+    OPENING_FROM,
+    OPENING_TO,
     accept_fixture,
     assert_stale_plan,
     run,
     solved_payload,
 )
 
-AIR = {"block": "minecraft:air", "properties": {}}
 DIRT = {"block": "minecraft:dirt", "properties": {}}
 GRASS = {"block": "minecraft:grass_block", "properties": {"snowy": "true"}}
 SAND = {"block": "minecraft:sand", "properties": {}}
 SOURCE = {"block": "minecraft:water", "properties": {"level": "0"}}
 FLOWING = {"block": "minecraft:water", "properties": {"level": "1"}}
+BRICKS = {"block": "minecraft:bricks", "properties": {}}
 
 CHANNEL = {(x, y, z) for x in (4, 5) for y in (-62, -61) for z in range(4, 8)}
 SOLUTION = Path("data/solved/grade.solved")
@@ -31,12 +33,13 @@ GROUND = Path("data/stores/earthworks/grade/ground.aeground")
 class Basin:
     """All changes here replace local capture files or edit a private design. No server is used."""
 
-    def __init__(self, ae, site):
+    def __init__(self, ae, site, road_jar=None, *, opening_from=OPENING_FROM):
         self.ae = ae
         self.site = site
         shutil.rmtree(site / "data")
+        components = ["earthworks"] if road_jar is None else ["earthworks", "roadfixture"]
         (site / "site.ae").write_text(
-            'site basin_fixture { language = 1 uses = ["earthworks"]'
+            f"site basin_fixture {{ language = 1 uses = {json.dumps(components)}"
             ' dimension = "minecraft:overworld" bounds = { min = [0,-64,0] max = [15,8,15] } }\n'
         )
         _, registry_id, _, seed = crossing_world(site)
@@ -44,50 +47,51 @@ class Basin:
         registry = json.loads((registries / (registry_id + ".json")).read_bytes())
         blocks = registry["blocks"]
         blocks["minecraft:clay"] = blocks["minecraft:dirt"]
+        blocks["minecraft:bricks"] = blocks["minecraft:stone"]
         blocks["minecraft:grass_block"] = {
             **blocks["minecraft:dirt"],
             "states": {"default": {"snowy": "false"}, "properties": {"snowy": ["false", "true"]}},
         }
         self.registry = save_capture(registries, registry)
-        self.snapshots = site / ".ae/snapshots"
-        self.seed = json.loads((self.snapshots / (seed + ".json")).read_bytes())
-        (self.chunk,) = self.seed["chunks"]
-        runs = self.chunk["runs"]
-        self.originals = [
-            self.chunk["palette"][index]
-            for index, count in zip(runs[::2], runs[1::2], strict=True)
-            for _ in range(count)
-        ]
+        self.seed = seed
+        if road_jar is not None:
+            self.accept_road(road_jar, opening_from)
 
-    def design(self, shore=None):
-        fit = ""
+    def accept_road(self, road_jar, opening_from):
+        run(self.ae, self.site, "component", "add", "--file", str(road_jar))
+        stations = [[x, -58, z] for x in range(2, 8) for z in (5, 6)]
+        openings = [[x, opening_from, z] for x, z in CROSSING_COLUMNS]
+        (self.site / "road.ae").write_text(
+            f"fixture_road road {{ stations = {stations} openings = {openings} opening_to = {OPENING_TO} }}\n"
+        )
+        road = run(
+            self.ae, self.site, "solve", "road", "--component", "roadfixture", "--solver", "stations",
+            *self.capture({}),
+        )[-1]["result"]
+        assert road["outcome"] == "done", road
+        accept_fixture(self.site, road, "road", "formation", "roadfixture")
+
+    def design(self, shore=None, *, level=-61, depth=2, road=False, keep=None):
+        fits = ["road"] if road else []
         water = ""
         if shore is not None:
-            fit = " fits = [basin]"
+            fits.append("basin")
             water = (
                 "water_body basin { shape = channel points = [[5,0,4],[5,0,7]] width = 2"
-                f' level = -61 depth = 2 shore = "minecraft:{shore}" }}\n'
+                f' level = {level} depth = {depth} shore = "minecraft:{shore}" }}\n'
             )
+        fit = f" fits = [{', '.join(fits)}]" if fits else ""
+        protect = ""
+        if keep is not None:
+            corner = list(keep)
+            protect = f" keep = [{{ box = {{ min = {corner} max = {corner} }} }}]"
         (self.site / "grade.ae").write_text(
             "earthwork grade { areas = [{ box = { min = [1,-64,1] max = [10,-52,10] } }]"
-            f" cut_slope = 3 fill_slope = 3 replant = none{fit} }}\n{water}"
+            f" cut_slope = 3 fill_slope = 3 replant = none{fit}{protect} }}\n{water}"
         )
 
     def capture(self, changes):
-        """Model a later survey by replacing the specified states in a copy of the seed chunk."""
-        states = self.originals.copy()
-        for (x, y, z), state in changes.items():
-            height = y - self.seed["min_y"]
-            assert 0 <= x < 16 and 0 <= z < 16 and 0 <= height < self.seed["height"]
-            states[height * 256 + z * 16 + x] = state
-
-        palette, runs = [], []
-        for state, cells in itertools.groupby(states):
-            if state not in palette:
-                palette.append(state)
-            runs.extend((palette.index(state), sum(1 for _ in cells)))
-        chunk = {**self.chunk, "palette": palette, "runs": runs}
-        snapshot = save_capture(self.snapshots, {**self.seed, "chunks": [chunk]})
+        snapshot = changed_capture(self.site, self.seed, changes)
         return "--registry", self.registry, "--snapshot", snapshot
 
     def solve(self, inputs, expect=0):
@@ -95,7 +99,9 @@ class Basin:
         return run(self.ae, self.site, *args, *inputs, expect=expect)[-1]["result"]
 
     def accept(self, inputs):
-        accept_fixture(self.site, self.solve(inputs), "grade", "solved", "earthworks")
+        proposal = self.solve(inputs)
+        assert proposal["outcome"] == "done", proposal
+        accept_fixture(self.site, proposal, "grade", "solved", "earthworks")
 
     def verify_repeated_solve(self, inputs):
         repeated = self.solve(inputs)
@@ -110,12 +116,7 @@ class Basin:
         event = run(self.ae, self.site, "plan", *inputs)[-1]
         plan = self.site / event["path"]
         assert not json.loads((plan / "manifest.json").read_bytes())["blocking"], event
-        return {
-            tuple(cell["at"]): cell["to"]
-            for page in (plan / "cells").glob("*.json")
-            for cell in json.loads(page.read_bytes())
-            if cell["kind"] == "write"
-        }
+        return planned_changes(plan)
 
 
 def verify_retirement(basin):
@@ -151,10 +152,102 @@ def verify_retirement(basin):
     assert_stale_plan(basin.ae, basin.site, flowing)
     assert_stale_plan(basin.ae, basin.site, basin.capture(present | {first: DIRT}))
 
-    restored = basin.capture(present | retired)
+    restored_states = present | retired
+    restored = basin.capture(restored_states)
+    basin.design(keep=first)
+    (stop,) = basin.solve(stone_capture, expect=1)["report"]["stops"]
+    assert "Keep area" in stop["reason"] and stop["box"]["min"] == list(first), stop
     basin.accept(restored)
     assert solved_payload(basin.site, "grade", "solved").startswith(b"AEWS\3")
     assert basin.plan(restored) == {}
+
+    basin.design()
+    changed = basin.capture(restored_states | {first: {"block": "minecraft:stone", "properties": {}}})
+    basin.accept(changed)
+    assert basin.plan(changed) == {}
+    basin.design(keep=first)
+    edited = basin.capture(restored_states | {first: BRICKS})
+    basin.accept(edited)
+    assert basin.plan(edited) == {}
+
+
+def verify_lowering_level(basin):
+    basin.design("clay")
+    initial = basin.capture({})
+    basin.accept(initial)
+    present = basin.plan(initial)
+    captured = basin.capture(present)
+
+    upper = {cell for cell in CHANNEL if cell[1] == -61}
+    basin.design("clay", level=-62, depth=1)
+    verify_former_source_refusal(basin, present, min(upper))
+    basin.accept(captured)
+    basin.verify_repeated_solve(captured)
+    writes = basin.plan(captured)
+    uncleared = {cell for cell in upper if writes.get(cell) != AIR}
+    assert not uncleared, sorted(uncleared)
+    final = present | writes
+    assert {cell for cell, state in final.items() if state == SOURCE} == CHANNEL - upper
+
+    assert_stale_plan(basin.ae, basin.site, basin.capture(present | {min(upper): FLOWING}))
+    applied = basin.capture(final)
+    basin.accept(applied)
+    assert upper.isdisjoint(basin.plan(applied))
+
+
+def verify_removing_channel_at_opening(basin):
+    original = {(x, -61, z): GRASS for x in range(16) for z in range(16)}
+    initial = basin.capture(original)
+    basin.design("clay", road=True)
+    basin.accept(initial)
+    present = original | basin.plan(initial)
+    assert {cell for cell, state in present.items() if state == SOURCE} == CHANNEL
+    captured = basin.capture(present)
+
+    opening = {(x, y, z) for x, z in CROSSING_COLUMNS for y in range(OPENING_FROM, OPENING_TO + 1)}
+    upper = {cell for cell in CHANNEL & opening if cell[1] == -61}
+    basin.design(road=True)
+    verify_former_source_refusal(basin, present, min(upper))
+    basin.accept(captured)
+    basin.verify_repeated_solve(captured)
+    writes = basin.plan(captured)
+    uncleared = {cell for cell in CHANNEL & opening if writes.get(cell) != AIR}
+    assert not uncleared, sorted(uncleared)
+    final = present | writes
+    assert not {cell for cell in opening if final.get(cell, AIR) != AIR}
+    assert {cell: final[cell] for cell in CHANNEL - opening} == {
+        cell: GRASS if cell[1] == -61 else DIRT for cell in CHANNEL - opening
+    }
+
+    applied = basin.capture(final)
+    basin.accept(applied)
+    assert opening.isdisjoint(basin.plan(applied))
+
+
+def verify_former_source_refusal(basin, present, cell):
+    assert present[cell] == SOURCE
+    flowing = basin.capture(present | {cell: FLOWING})
+    result = basin.solve(flowing, expect=1)
+    assert result["outcome"] == "stopped" and not result["files"], result
+    (stop,) = result["report"]["stops"]
+    assert "level=1" in stop["reason"] and stop["box"]["min"] == list(cell), stop
+
+
+def verify_guard_refusal(basin):
+    initial = basin.capture({})
+    basin.design("clay")
+    basin.accept(initial)
+    present = basin.plan(initial)
+    bed = min((x, -63, z) for x, z in CROSSING_COLUMNS)
+    assert present[bed]["block"] == "minecraft:clay"
+
+    # The opening would clear the original dirt here. The verified clay is outside that guard.
+    basin.design(road=True)
+    result = basin.solve(basin.capture(present), expect=1)
+    assert result["outcome"] == "stopped" and not result["files"], result
+    (stop,) = result["report"]["stops"]
+    assert "cannot replace minecraft:clay with minecraft:air" in stop["reason"], stop
+    assert stop["box"]["min"] == list(bed), stop
 
 
 def verify_containment(basin):
@@ -183,10 +276,14 @@ def verify_containment(basin):
     assert with_history["report"]["stops"] == [stop], with_history
 
 
-def verify(runtime, target):
-    for check in (verify_retirement, verify_containment):
+def verify(runtime, target, road_jar):
+    for check in (verify_lowering_level, verify_retirement, verify_containment):
         with private_site(target) as site:
             check(Basin(runtime / "ae", site.resolve(strict=True)))
+    with private_site(target) as site:
+        verify_removing_channel_at_opening(Basin(runtime / "ae", site.resolve(strict=True), road_jar))
+    with private_site(target) as site:
+        verify_guard_refusal(Basin(runtime / "ae", site.resolve(strict=True), road_jar, opening_from=-63))
 
 
 if __name__ == "__main__":

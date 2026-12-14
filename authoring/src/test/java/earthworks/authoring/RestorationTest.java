@@ -12,6 +12,7 @@ import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;
 import earthworks.authoring.SolvedWriter.Restoration;
 import earthworks.authoring.SolvedWriter.Run;
+import earthworks.authoring.SolvedWriter.SourceGuard;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.lowering.Form;
@@ -26,7 +28,7 @@ import org.assemblyengine.extension.api.lowering.LoweringRefusal;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
 
-/// Exercises restoration ownership and the independent v5 payload and history layouts.
+/// Exercises restoration ownership and the independent guarded payload and history layouts.
 final class RestorationTest {
   private static final Cell FORMER_SOURCE = new Cell(4, 5, 5);
   private static final BlockState GRASS =
@@ -83,6 +85,85 @@ final class RestorationTest {
         new BlockState("minecraft:grass_block", Map.of("snowy", "false")),
         column.writes().get(-1).witnessed());
     assertEquals(ByteBuffer.wrap(golden), store.encode(solved));
+  }
+
+  @Test
+  void legacyHistoryReleasesOnlyNoOpsOutsideThePairedAuthoredFootprint() throws IOException {
+    var row = new Layered(4, 5, 5, 5, 0, List.of(new Run(5, 5, GRASS)));
+    var pending = new Restoration(new Cell(4, 5, 7), WaterBodies.SOURCE, GRASS);
+    var payload = ByteBuffer.wrap(encode(List.of(row), List.of(), List.of(pending)));
+    var ground = new IntactGround(0, 12);
+    var original = List.of(new IntactGround.Run(12, GRASS));
+    var noOp = new IntactGround.Write(GRASS, GRASS);
+    var awaitingRestore = new IntactGround.Write(GRASS, WaterBodies.SOURCE);
+    long activeColumn = Ground.key(4, 5);
+    long retiredColumn = Ground.key(5, 5);
+    ground.columns.put(
+        activeColumn,
+        new IntactGround.Column(
+            original, new TreeMap<>(Map.of(5, noOp, 6, noOp, 7, awaitingRestore))));
+    ground.columns.put(
+        retiredColumn, new IntactGround.Column(original, new TreeMap<>(Map.of(5, noOp))));
+    var legacy = IntactGround.decode(ground.encode(payload), payload, 0, 12);
+
+    AcceptedFootprint.discardCompletedRetirements(legacy, payload);
+
+    assertEquals(Map.of(5, noOp, 7, awaitingRestore), legacy.columns.get(activeColumn).writes());
+    assertFalse(legacy.columns.containsKey(retiredColumn));
+  }
+
+  @Test
+  void versionSixSplitsAMaterialRunAroundOnlyTheWitnessedSource() throws Exception {
+    // AEWS v6: water and dirt palette, a guard at (4, 5, 4), then a dirt run from Y 3 to 5.
+    byte[] golden =
+        hex(
+            """
+            41455753060000000000000000000000000000000000000000000000000000
+            0000000000000000000000000000000000020f6d696e6563726166743a7761
+            74657200000001056c6576656c01300e6d696e6563726166743a6469727400
+            00000000000001000000040000000500000004000000000000000100000004
+            00000005000000050000000500000000000000000000000100000003000000
+            05000000010000000000000000000000000cd67c6b
+            """);
+    var row = new Layered(4, 5, 5, 5, 0, List.of(new Run(3, 5, DIRT)));
+    var guard = new SourceGuard(new Cell(4, 5, 4), WaterBodies.SOURCE);
+    assertArrayEquals(golden, encode(List.of(row), List.of(), List.of(), List.of(guard)));
+
+    var forms = lower(golden);
+
+    assertEquals(3, forms.size());
+    for (int i = 0; i < forms.size(); i++) {
+      var solid = assertInstanceOf(Form.GuardedSolid.class, forms.get(i));
+      assertEquals(Ground.cell(4, i + 3, 5), solid.box());
+      assertEquals(DIRT, solid.part().content());
+      if (i == 1) assertEquals(List.of(WaterBodies.SOURCE.block()), solid.over());
+      else {
+        assertTrue(solid.over().contains(Ground.AIR));
+        assertFalse(solid.over().contains(WaterBodies.SOURCE.block()));
+      }
+    }
+  }
+
+  @Test
+  void sourceGuardCannotCreateAnUnownedWrite() throws IOException {
+    var guard = new SourceGuard(FORMER_SOURCE, WaterBodies.SOURCE);
+    byte[] payload = encode(List.of(), List.of(), List.of(), List.of(guard));
+
+    var failure = assertThrows(LoweringRefusal.class, () -> lower(payload));
+
+    assertTrue(failure.getMessage().contains("source guard has no authored write"));
+  }
+
+  @Test
+  void loweringRefusesFlowingWaterAsEvidenceForAnActiveWrite() throws IOException {
+    var cut = new Layered(4, 5, 5, 4, 0, List.of());
+    var flowing = new BlockState(WaterBodies.SOURCE.block(), Map.of("level", "1"));
+    var guard = new SourceGuard(FORMER_SOURCE, flowing);
+    byte[] payload = encode(List.of(cut), List.of(), List.of(), List.of(guard));
+
+    var failure = assertThrows(LoweringRefusal.class, () -> lower(payload));
+
+    assertTrue(failure.getMessage().contains("source guard predecessor is not a water source"));
   }
 
   @Test
@@ -146,9 +227,18 @@ final class RestorationTest {
 
   private byte[] encode(List<Layered> rows, List<Placement> placements, List<Restoration> retired)
       throws IOException {
+    return encode(rows, placements, retired, List.of());
+  }
+
+  private byte[] encode(
+      List<Layered> rows,
+      List<Placement> placements,
+      List<Restoration> retired,
+      List<SourceGuard> guards)
+      throws IOException {
     var bytes = new ByteArrayOutputStream();
     SolvedWriter.layered(
-        bytes, world.grading(world.survey()).design, rows, List.of(), placements, retired);
+        bytes, world.grading(world.survey()).design, rows, List.of(), placements, retired, guards);
     return bytes.toByteArray();
   }
 

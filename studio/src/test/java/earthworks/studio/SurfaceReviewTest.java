@@ -132,6 +132,18 @@ class SurfaceReviewTest {
   }
 
   @Test
+  void sourceGuardRefinesAnExistingCutWithoutChangingItsVolume() throws Exception {
+    var guarded = FrozenSurface.read(LayeredFixture.guarded(1, 5, 5, -60, 1));
+
+    assertEquals(2, guarded.cut());
+    assertEquals(0, guarded.fill());
+    assertEquals(List.of(new Column(5, 5, -59, -61)), guarded.columns());
+    assertEquals(0, guarded.exact().restored().size());
+    assertThrows(
+        IOException.class, () -> FrozenSurface.read(LayeredFixture.guarded(1, 5, 5, -60, 2)));
+  }
+
+  @Test
   void damagedChecksumRefusesAllShading() throws Exception {
     byte[] file = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
     file[file.length - 1] ^= 1;

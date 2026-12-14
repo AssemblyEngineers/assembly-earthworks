@@ -14,7 +14,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from fixture_acceptance import accept_fixture
-from fixture_capture import canonical, crossing_world, world
+from fixture_capture import canonical, changed_capture, crossing_world, planned_changes, world
 from fixture_publication import private_site, staging_site
 from fixture_runtime import (
     PACK_DIGEST,
@@ -202,12 +202,7 @@ def verify_area_floor_stop(ae, site):
 
 
 def verify_retired_write_floor_stop(ae, site):
-    """A floor above a write the saved solution made names its Area when nothing writes there now.
-
-    Lowering the pad to the ground leaves the hill nothing to fill, so the saved solution's writes
-    are retired and the next solve must restore them. Accepting that repaired solve and undoing it
-    returns the fixture's own saved pair, which is the history this solve starts from.
-    """
+    """An Area floor can block a pending restoration, but intact ground needs no restoration."""
     design = site / "grade.ae"
     original = design.read_bytes()
     repaired = (
@@ -217,21 +212,15 @@ def verify_retired_write_floor_stop(ae, site):
     ) + b"\nsettings earthworks { bench_every = 4 }\n"
     assert repaired != original
     inputs = selectors(site, "stone")
+    plan = run(ae, site, "plan", *inputs)[-1]
+    assert plan["event"] == "finished" and not plan["findings"], plan
+    applied = changed_capture(site, inputs[-1], planned_changes(site / plan["path"]))
+    applied_inputs = (*inputs[:-1], applied)
     try:
         design.write_bytes(repaired)
-        solved = run(
-            ae,
-            site,
-            "solve",
-            "grade",
-            "--component",
-            "earthworks",
-            "--solver",
-            "earthwork",
-            *inputs,
-        )[-1]["result"]
-        assert solved["outcome"] == "done" and not solved["report"]["stops"], solved
+        solve_example(ae, site, applied_inputs)
         design.write_bytes(repaired.replace(b"min = [4, -64, 4]", b"min = [4, -61, 4]"))
+        solve_example(ae, site, inputs)
         event = run(
             ae,
             site,
@@ -241,7 +230,7 @@ def verify_retired_write_floor_stop(ae, site):
             "earthworks",
             "--solver",
             "earthwork",
-            *inputs,
+            *applied_inputs,
             expect=1,
         )[-1]
         result = event["result"]

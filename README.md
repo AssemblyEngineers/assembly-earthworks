@@ -155,8 +155,9 @@ and explicitly restores discontinued edits. At other elevations it reads the cur
 saves the exact original state when it first writes there. For a previous write it checks the
 capture against the original, the accepted target, and the exact state validated during the
 accepted solve. Accepting a proposal therefore preserves evidence of work already present in the capture.
-Repeated solves against the same capture are deterministic. A new capture can change the evidence
-and can show that a restoration has already finished.
+Repeated solves against the same capture are deterministic. When a fresh capture shows the exact
+original at an unclaimed cell, Earthworks releases it. For older saved ground, Earthworks checks
+the paired solution's authored footprint before releasing a completed retirement.
 
 The solver checks each retired write against the complete write footprint before publishing.
 A restoration uses the original state including its properties, and only its own cell admits
@@ -166,10 +167,16 @@ saved solution to the captured evidence. That evidence includes the exact states
 the cells that back the banks and bed, even where the solve leaves those blocks in place.
 Planning against a capture with changed evidence requires another solve.
 
-The solved payload (AEWS) uses v5 only when it has restorations. V5 extends the v4 layout after
-the placements with a count and records of five big-endian integers in strict `(x, z, y)` order.
-The last two integers are palette references to the witnessed predecessor and exact original,
-in that order. A restoration whose original is air lowers to a guarded removal.
+The solved payload (AEWS) uses v5 when it has restorations and needs no source guards. V5 extends
+the v4 layout after the placements with a count and records of five big-endian integers in strict
+`(x, z, y)` order. The last two integers are palette references to the witnessed predecessor and
+exact original, in that order. A restoration whose original is air lowers to a guarded removal.
+
+AEWS v6 carries a source guard where an authored write replaces a verified former source. It
+inserts a count and records of four big-endian integers immediately after the v5 palette.
+Each record contains `x, z, y` in strict coordinate order and a palette reference to the witnessed
+level-0 water state. The guarded cell belongs to exactly one authored operation. Its guard takes
+the place of the ordinary guard only at that cell. The v5 restoration section remains present.
 
 Saved ground (AEGS) v5 keeps the v4 survey header and original runs. Each touched Y is followed by
 the proposed target and witnessed state as two big-endian palette references. States enter the
