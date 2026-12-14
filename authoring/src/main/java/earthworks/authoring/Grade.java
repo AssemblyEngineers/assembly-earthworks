@@ -230,7 +230,7 @@ final class Grade {
   void formation(List<Formation.Row> rows, List<Formation.Opening> openings, StopSubject subject) {
     pinFittedRows(rows, subject);
     for (var opening : openings) {
-      openFittedColumn(opening, subject);
+      mergeOpening(opening, subject);
     }
   }
 
@@ -265,13 +265,40 @@ final class Grade {
     }
   }
 
-  /// Keeps the band of a fitted column clear after checking that Earthworks may clear every cell.
+  /// Each fitted column can hold one inclusive opening band. Identical requests share that band.
+  private void mergeOpening(Formation.Opening opening, StopSubject subject) {
+    int column = surveyedGround.at(opening.x(), opening.z());
+    requireClearableOpening(opening, column, subject);
+
+    if (hasOpening[column]
+        && (openingFromY[column] != opening.fromY() || openingToY[column] != opening.toY())) {
+      throw surveyedGround
+          .stop(
+              "The opening from Y "
+                  + opening.fromY()
+                  + " to Y "
+                  + opening.toY()
+                  + " under Landforms to fit conflicts with an earlier opening from Y "
+                  + openingFromY[column]
+                  + " to Y "
+                  + openingToY[column]
+                  + " in the same column.",
+              column,
+              opening.fromY())
+          .at(subject);
+    }
+
+    hasOpening[column] = true;
+    openingFromY[column] = opening.fromY();
+    openingToY[column] = opening.toY();
+  }
+
+  /// Checks that Earthworks may clear every cell of the opening under the fitted surface.
   ///
   /// A cell of the band must be air, or natural ground that lies at or below the intact surface and
   /// that the work may write. Anything else, such as vegetation, a fluid or a structure, stops the
   /// job at that cell.
-  private void openFittedColumn(Formation.Opening opening, StopSubject subject) {
-    int column = surveyedGround.at(opening.x(), opening.z());
+  private void requireClearableOpening(Formation.Opening opening, int column, StopSubject subject) {
     int intactY = surveyedGround.intactTopY[column];
     if (opening.fromY() < surveyedGround.minY) {
       throw surveyedGround
@@ -328,10 +355,6 @@ final class Grade {
         throw surveyedGround.refusedWrite(column, y);
       }
     }
-
-    hasOpening[column] = true;
-    openingFromY[column] = opening.fromY();
-    openingToY[column] = opening.toY();
   }
 
   /// Merges compatible pins at the same height; neither a pin nor clearance may leave bounds.

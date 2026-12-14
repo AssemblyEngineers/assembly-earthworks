@@ -180,9 +180,11 @@ terraces = [{ box = { min = [20,40,20] max = [100,100,80] }
               step = 4 min_width = 12 edge_slope = 1/3 }]
 ```
 
-`edges = [west_edge]` names a `terrace_edge` with `points`, top-solid `level`, an optional `face` element and optional `radius`. Draw a crest from the terrace boundary or its old contour to the boundary or contour; a closed line replaces a closed crest. Coordinates use the x/z projection. A crossing, inconsistent pin or grade without a flat stops the solve rather than silently picking a side. A face marks downhill adjacency for a future wall; Earthworks does not construct it.
+`edges = [west_edge]` names a `terrace_edge` with `points`, top-solid `level`, an optional `face` element and optional `radius`. Start and end the crest on the terrace boundary or its old contour. Coordinates use the x/z projection. When both endpoints share a column, the nearest crest must form a single closed loop. If that crest ends or branches, the solve stops and shows the matched column. Crossings, inconsistent pins and grades without a flat also stop the solve. A face marks the downhill side for a future wall.
 
 Landforms accept `shape`, `points`, `height` and optional `width`, `floor`, and a ridge or valley optional `radius`.
+
+Each fitted column can have one opening beneath its surface. Formations that share an opening must agree on both Y limits. If two openings differ, the solve points to the later fit and reports both ranges.
 
 **Curves:** a channel, terrace edge, ridge or valley rounds its corners with `radius`, a list of whole blocks with one entry for each corner between the first and the last point, in order: `points = [[0,0,0], [20,0,0], [20,0,20], [40,0,20]] radius = [6, 0]` rounds the first corner with an arc of 6 and keeps the second sharp. Leave `radius` out to keep every corner sharp. The line is the Engine's walked path for those corners and radii, so a road, its bridge and a canal on the same corners agree cell for cell. A list of the wrong length or a `radius` on a lake, hill or bowl stops the solve at the member, and a negative radius or one above 33554432 stops it at that entry; nothing is trimmed, padded or clamped. Redrawing a line's points keeps its `radius`, so give it one entry per new inner corner.
 

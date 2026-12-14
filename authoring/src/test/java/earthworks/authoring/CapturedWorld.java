@@ -24,6 +24,7 @@ import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.SnapshotWorld;
 import org.assemblyengine.authoring.api.Solution;
+import org.assemblyengine.authoring.api.StoreFile;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.ElementKind;
 import org.assemblyengine.extension.api.Member;
@@ -73,6 +74,7 @@ final class CapturedWorld {
   private long padLevel;
   private final Map<Position, String> blocks = new HashMap<>();
   private final Map<Name, Element> named = new HashMap<>();
+  private StoreFile acceptedGround;
   private final Element element = proxy(Element.class, this::readElement);
   private final SnapshotWorld world = proxy(SnapshotWorld.class, this::readWorld);
   private final Problem problem = proxy(Problem.class, this::readProblem);
@@ -277,7 +279,13 @@ final class CapturedWorld {
         yield found;
       }
       case "stranded" -> List.of();
-      case "storeFile" -> Optional.empty();
+      case "storeFile" -> {
+        if (acceptedGround == null) {
+          yield Optional.empty();
+        }
+        assertEquals(acceptedGround.name(), arguments[0]);
+        yield Optional.of(acceptedGround.data());
+      }
       case "otherAreaPaths" -> peerAreas;
       case "bounds" -> box;
       case "world" -> world;
@@ -422,8 +430,16 @@ final class CapturedWorld {
     members.put("solved", solution);
   }
 
+  /// Models host acceptance of a proposal and its paired ground without applying any writes.
+  void acceptProposal(Solution solution) {
+    assertEquals(1, solution.storeFiles().size());
+    acceptedGround = solution.storeFiles().getFirst();
+    acceptSolution(solution);
+  }
+
   void clearAcceptedSolution() {
     members.remove("solved");
+    acceptedGround = null;
   }
 
   /// Lowers the accepted probe solution with the same registration path as a real component.
@@ -801,13 +817,18 @@ final class CapturedWorld {
     allowSlopes(1);
   }
 
-  /// Fits the named road from a formation the test wrote, without changing other fits.
+  /// Registers a formation as the road used by the single-road and channel fixtures.
   private Name fitRoad(Formation.Builder formation) throws IOException {
+    return registerFormation("road", formation);
+  }
+
+  /// Registers an independently written formation file without changing the fit order.
+  Name registerFormation(String name, Formation.Builder formation) throws IOException {
     var bytes = new ByteArrayOutputStream();
     formation.writeTo(bytes);
-    var road = new Name("road");
+    var fit = new Name(name);
     named.put(
-        road,
+        fit,
         proxy(
             Element.class,
             (method, args) -> {
@@ -817,7 +838,12 @@ final class CapturedWorld {
               requireMember(args, "formation");
               return ByteBuffer.wrap(bytes.toByteArray());
             }));
-    return road;
+    return fit;
+  }
+
+  /// References the registered formations in the order supplied by the design.
+  void fitFormations(Name... fits) {
+    members.put("fits", List.of(fits));
   }
 
   /// Fits only the road that a test's formation describes.

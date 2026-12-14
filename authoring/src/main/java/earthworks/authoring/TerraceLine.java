@@ -3,7 +3,6 @@ package earthworks.authoring;
 import static earthworks.authoring.Ground.Refusal;
 import static earthworks.authoring.Ground.name;
 
-import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import org.assemblyengine.authoring.api.StopSubject;
@@ -45,8 +44,8 @@ final class TerraceLine {
             (long) upperBandY - terrace.elevationStep,
             terrace.box,
             level);
-    BitSet oldCrest = tracedContour(terrace, upperBandY, lowerBandY);
-    if (oldCrest.isEmpty()) {
+    var contour = new TerraceContour(terrace, upperBandY, lowerBandY);
+    if (contour.isEmpty()) {
       throw new Refusal(
               "Crest level "
                   + upperBandY
@@ -69,7 +68,7 @@ final class TerraceLine {
 
       int first = terrace.localColumnAt(path.getFirst().x(), path.getFirst().z());
       int last = terrace.localColumnAt(path.getLast().x(), path.getLast().z());
-      BitSet separator = replaceArc(terrace, oldCrest, first, last, path.size(), edge);
+      BitSet separator = contour.remainingAfterReplacement(first, last, path.size(), edge);
       separator.or(drawnLine);
       reclassify(terrace, drawnLine, separator, upperBandY, lowerBandY);
     } catch (Refusal refused) {
@@ -83,24 +82,6 @@ final class TerraceLine {
     if (boundary == Boundary.RETAINING_FACE) {
       terrace.retainingFace.or(drawnLine);
     }
-  }
-
-  /// Finds the upper columns of the traced boundary between the specified adjacent levels.
-  private static BitSet tracedContour(Terraces terrace, int upperBandY, int lowerBandY) {
-    var oldCrest = new BitSet();
-    for (int i = 0; i < terrace.bandTopY.length; i++) {
-      if (terrace.bandTopY[i] != upperBandY) {
-        continue;
-      }
-      for (int direction = 0; direction < 4; direction++) {
-        int adjacent = terrace.neighbour(i, direction);
-        if (adjacent >= 0 && terrace.bandTopY[adjacent] == lowerBandY) {
-          oldCrest.set(i);
-          break;
-        }
-      }
-    }
-    return oldCrest;
   }
 
   /// Covers the drawn crest with the cells of a one-wide [Line] through its points, refusing a line
@@ -226,70 +207,6 @@ final class TerraceLine {
     }
   }
 
-  /// Removes the arc joining the nearest traced endpoints, or the whole loop for a closed path.
-  private static BitSet replaceArc(
-      Terraces terrace, BitSet oldCrest, int first, int last, int pointCount, Name edge) {
-    int start = nearest(terrace, oldCrest, first);
-    int end = nearest(terrace, oldCrest, last);
-    int[] parent = new int[terrace.bandTopY.length];
-    Arrays.fill(parent, -1);
-    int count = walkContour(terrace, oldCrest, start, parent);
-    if (parent[end] < 0) {
-      throw terrace.surveyedGround.stop(
-          "The first and last entries in Crest points (1 and "
-              + pointCount
-              + ") match different traced edges. Both must match the same traced edge.",
-          terrace.surveyColumnByLocalIndex[last],
-          terrace.bandTopY[end]);
-    }
-
-    // The contour walk is finished; consume its mask as the surviving portion of the separator.
-    BitSet remainingOldCrest = oldCrest;
-    if (first == last) {
-      for (int i = 0; i < count; i++) {
-        remainingOldCrest.clear(terrace.localColumnQueue[i]);
-      }
-      return remainingOldCrest;
-    }
-    for (int localColumn = end; ; localColumn = parent[localColumn]) {
-      remainingOldCrest.clear(localColumn);
-      if (localColumn == start) {
-        break;
-      }
-    }
-    int firstPointNumber = 1;
-    requireJoin(terrace, first, remainingOldCrest, terrace.bandTopY[start], firstPointNumber, edge);
-    requireJoin(terrace, last, remainingOldCrest, terrace.bandTopY[end], pointCount, edge);
-    return remainingOldCrest;
-  }
-
-  /// Follows diagonal as well as cardinal contacts: upper cells of a continuous contour can touch
-  /// only at a corner. This walk selects the old arc, not either side of the line.
-  private static int walkContour(Terraces terrace, BitSet oldCrest, int start, int[] parent) {
-    int tail = 1;
-    terrace.localColumnQueue[0] = start;
-    parent[start] = start;
-    for (int head = 0; head < tail; head++) {
-      int localColumn = terrace.localColumnQueue[head];
-      int x = localColumn / terrace.zColumnCount;
-      int z = localColumn % terrace.zColumnCount;
-      int minX = Math.max(0, x - 1);
-      int maxX = Math.min(terrace.xColumnCount - 1, x + 1);
-      int minZ = Math.max(0, z - 1);
-      int maxZ = Math.min(terrace.zColumnCount - 1, z + 1);
-      for (int nearX = minX; nearX <= maxX; nearX++) {
-        for (int nearZ = minZ; nearZ <= maxZ; nearZ++) {
-          int adjacent = nearX * terrace.zColumnCount + nearZ;
-          if (oldCrest.get(adjacent) && parent[adjacent] < 0) {
-            parent[adjacent] = localColumn;
-            terrace.localColumnQueue[tail++] = adjacent;
-          }
-        }
-      }
-    }
-    return tail;
-  }
-
   /// Only components touching the replacement crest can switch to their majority band.
   private static void reclassify(
       Terraces terrace, BitSet drawnLine, BitSet separator, int upperBandY, int lowerBandY) {
@@ -382,63 +299,5 @@ final class TerraceLine {
         }
       }
     }
-  }
-
-  /// An open replacement must reconnect to the surviving crest or reach the terrace boundary.
-  private static void requireJoin(
-      Terraces terrace,
-      int endpoint,
-      BitSet remainingOldCrest,
-      int upperBandY,
-      int pointNumber,
-      Name edge) {
-    if (!joins(terrace, endpoint, remainingOldCrest)) {
-      throw terrace
-          .surveyedGround
-          .stop(
-              "Point "
-                  + pointNumber
-                  + " in Crest points must meet its traced edge at Crest level "
-                  + upperBandY
-                  + " or the edge of the Box for "
-                  + terrace.terraceName
-                  + ".",
-              terrace.surveyColumnByLocalIndex[endpoint],
-              upperBandY)
-          .at(new StopSubject(edge, name("points"), pointNumber - 1));
-    }
-  }
-
-  /// Requires a connection to the terrace boundary or a remaining crest cell within one step.
-  private static boolean joins(Terraces terrace, int localColumn, BitSet remainingOldCrest) {
-    int x = localColumn / terrace.zColumnCount;
-    int z = localColumn % terrace.zColumnCount;
-    if (x == 0 || x == terrace.xColumnCount - 1 || z == 0 || z == terrace.zColumnCount - 1) {
-      return true;
-    }
-    for (int nearX = x - 1; nearX <= x + 1; nearX++) {
-      for (int nearZ = z - 1; nearZ <= z + 1; nearZ++) {
-        if (remainingOldCrest.get(nearX * terrace.zColumnCount + nearZ)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /// Chooses the nearest traced column by squared distance; ties retain raster order.
-  private static int nearest(Terraces terrace, BitSet oldCrest, int localColumn) {
-    int best = -1;
-    long minimum = Long.MAX_VALUE;
-    for (int i = oldCrest.nextSetBit(0); i >= 0; i = oldCrest.nextSetBit(i + 1)) {
-      long dx = i / terrace.zColumnCount - localColumn / terrace.zColumnCount;
-      long dz = i % terrace.zColumnCount - localColumn % terrace.zColumnCount;
-      long distance = dx * dx + dz * dz;
-      if (distance < minimum) {
-        minimum = distance;
-        best = i;
-      }
-    }
-    return best;
   }
 }
