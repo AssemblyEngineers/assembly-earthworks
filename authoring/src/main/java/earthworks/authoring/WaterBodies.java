@@ -543,9 +543,9 @@ final class WaterBodies {
   }
 
   /// A falling face seals only when its uninterrupted stack reaches non-falling ground.
-  private boolean stableSeal(String[] column, int y) {
+  private boolean stableSeal(String[][] reconstructedCells, int column, int y) {
     for (int i = y - surveyedGround.minY; i >= 0; i--) {
-      String id = column[i];
+      String id = observedSealBlock(reconstructedCells, column, surveyedGround.minY + i);
       if (!isKnownSealingBlock(id)) {
         return false;
       }
@@ -554,6 +554,13 @@ final class WaterBodies {
       }
     }
     return false;
+  }
+
+  /// Containment uses the reconstructed block, but plan preflight must replay the exact capture at
+  /// every cell in the seal, including ones the plan will leave alone.
+  private String observedSealBlock(String[][] reconstructedCells, int column, int y) {
+    surveyedGround.observeCapturedState(column, y);
+    return reconstructedCells[column][y - surveyedGround.minY];
   }
 
   private static boolean falls(String id) {
@@ -641,7 +648,8 @@ final class WaterBodies {
   private void verifyContainment(String[][] reconstructedCells, int column, Body body) {
     String[] bedColumn = reconstructedCells[column];
     int bedYOffset = body.bedTopY - surveyedGround.minY;
-    if (!stableSeal(bedColumn, body.bedTopY) || !isKnownSealingBlock(bedColumn[bedYOffset - 1])) {
+    if (!stableSeal(reconstructedCells, column, body.bedTopY)
+        || !isKnownSealingBlock(observedSealBlock(reconstructedCells, column, body.bedTopY - 1))) {
       throw gapUnderBed(body, column, body.bedTopY);
     }
     if (!body.shore.block().equals(bedColumn[bedYOffset])) {
@@ -668,7 +676,7 @@ final class WaterBodies {
             y);
       }
       for (int adjacent : surveyedGround.neighbour[column]) {
-        if (bodyByBedColumn[adjacent] != body && !stableSeal(reconstructedCells[adjacent], y)) {
+        if (bodyByBedColumn[adjacent] != body && !stableSeal(reconstructedCells, adjacent, y)) {
           String block = reconstructedCells[adjacent][yOffset];
           throw surveyedGround
               .stop(

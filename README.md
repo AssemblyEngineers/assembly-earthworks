@@ -145,11 +145,12 @@ The v3 solver surveys built and unknown blocks before it writes a solution. Put 
 `clear = changed` removes vegetation that obstructs the work. `clear = all` also removes it from otherwise unchanged land; it reports optional trees it could not take whole. `replant = match` samples nearby ground, including bare columns, and writes finished plants. Use `replant_from` to select a captured donor box and `replant_slope` to limit destination grade. `clear = all` suppresses matching unless explicitly overridden on the element.
 
 **Re-solving previously graded land:** accept the proposed solution and saved
-ground together. The saved ground keeps full
-original columns, including vegetation, under `data/stores/earthworks/`. A re-solve overlays
-those originals and explicitly restores discontinued edits. For each write it checks the capture
-against the original, the accepted target, and the exact state validated during the accepted
-solve. Accepting a proposal therefore preserves evidence of work already present in the capture.
+ground together. The saved ground keeps complete column runs, including vegetation, under
+`data/stores/earthworks/`. A re-solve overlays saved originals at previously authored elevations
+and explicitly restores discontinued edits. At other elevations it reads the current capture and
+saves the exact original state when it first writes there. For a previous write it checks the
+capture against the original, the accepted target, and the exact state validated during the
+accepted solve. Accepting a proposal therefore preserves evidence of work already present in the capture.
 Repeated solves against the same capture are deterministic. A new capture can change the evidence
 and can show that a restoration has already finished.
 
@@ -157,7 +158,9 @@ The solver checks each retired write against the complete write footprint before
 A restoration uses the original state including its properties, and only its own cell admits
 the validated predecessor's block ID. Ordinary material runs and placements keep the usual fill
 guard. The solver requires level 0 for an authored water source, and the Engine binds the solver's
-saved solution to its capture. Planning against a different snapshot requires another solve.
+saved solution to the captured evidence. That evidence includes the exact states of bank faces and
+the cells that back the banks and bed, even where the solve leaves those blocks in place.
+Planning against a capture with changed evidence requires another solve.
 
 The solved payload (AEWS) uses v5 only when it has restorations. V5 extends the v4 layout after
 the placements with a count and records of five big-endian integers in strict `(x, z, y)` order.

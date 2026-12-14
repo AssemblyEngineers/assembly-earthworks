@@ -103,7 +103,7 @@ final class SolveHistory {
     }
   }
 
-  /// Reads accepted original ground where available and the current capture elsewhere.
+  /// Reads accepted originals at prior writes and current ground at unowned elevations.
   String originalBlock(int x, int y, int z, WorldView current) {
     return acceptedOriginals.block(x, y, z, current);
   }
@@ -176,7 +176,7 @@ final class SolveHistory {
           continue;
         }
         var original = column.original(y);
-        var captured = verifyPredecessor(survey, x, y, z, original, previous.getValue());
+        var captured = verifyPredecessor(survey, x, y, z, column, previous.getValue());
         if (!original.equals(captured)) {
           restorations.add(new Restoration(Cell.fromWorldCoordinates(x, y, z), captured, original));
         }
@@ -186,7 +186,7 @@ final class SolveHistory {
     return List.copyOf(restorations);
   }
 
-  /// Saves the original column on first use and checks each new write against the capture once.
+  /// Checks each write once and saves the current exact state when it first enters the footprint.
   private void touch(Ground survey, int x, int y, int z, BlockState target) {
     long columnKey = key(x, z);
     var column = acceptedOriginals.columns.get(columnKey);
@@ -196,14 +196,20 @@ final class SolveHistory {
     }
     var currentWrites = currentWriteYByColumn.computeIfAbsent(columnKey, _ -> new HashSet<>());
     var previous = column.writes().get(y);
-    var witnessed =
-        currentWrites.add(y)
-            ? verifyPredecessor(survey, x, y, z, column.original(y), previous)
-            : previous.witnessed();
+    if (!currentWrites.add(y)) {
+      column.writes().put(y, new Write(target, previous.witnessed()));
+      return;
+    }
+
+    var witnessed = verifyPredecessor(survey, x, y, z, column, previous);
+    if (previous == null) {
+      column = column.withOriginal(survey.minY, y, witnessed);
+      acceptedOriginals.columns.put(columnKey, column);
+    }
     column.writes().put(y, new Write(target, witnessed));
   }
 
-  /// Saves complete originals even where the current solution only writes part of the column.
+  /// Initializes the complete column runs required by the store format.
   private IntactGround.Column captureColumn(Ground survey, int x, int z) {
     var runs = new ArrayList<IntactGround.Run>();
     BlockState previous = null;
@@ -238,9 +244,11 @@ final class SolveHistory {
 
   /// Refuses writes into protected, data-bearing or independently changed cells.
   private BlockState verifyPredecessor(
-      Ground survey, int x, int y, int z, BlockState original, Write previous) {
-    verifyPermission(survey, x, y, z, original);
+      Ground survey, int x, int y, int z, IntactGround.Column column, Write previous) {
+    verifyPermission(survey, x, y, z);
     var captured = state(x, y, z);
+    var original = previous == null ? captured : column.original(y);
+    verifyRestorable(x, y, z, original);
     if (captured.equals(original) || matchesAcceptedWrite(captured, original, previous)) {
       return captured;
     }
@@ -256,8 +264,8 @@ final class SolveHistory {
         .at(survey.subject("solved"));
   }
 
-  /// Protects the capture and the original even if the proposed restoration would be a no-op.
-  private void verifyPermission(Ground survey, int x, int y, int z, BlockState original) {
+  /// Applies the same area and protection rules to active and retired writes.
+  private static void verifyPermission(Ground survey, int x, int y, int z) {
     int column = survey.at(x, z);
     if (column < 0 || !survey.writable(column, y)) {
       var refused = column < 0 ? survey.noAreaCovers(x, y, z) : survey.refusedWrite(column, y);
@@ -265,6 +273,10 @@ final class SolveHistory {
           refused.getMessage()
               + " Details: history write outside areas or inside keep/protection.");
     }
+  }
+
+  /// Neither the captured cell nor its original may need data a block state cannot restore.
+  private void verifyRestorable(int x, int y, int z, BlockState original) {
     if (job.hasBlockEntity(x, y, z)
         || VanillaTraits.BLOCK_ENTITY.contains(shortId(original.block()))) {
       throw new Refusal(

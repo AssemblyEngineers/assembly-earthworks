@@ -12,6 +12,7 @@ import java.util.TreeMap;
 import org.assemblyengine.authoring.api.ElementAreaPath;
 import org.assemblyengine.authoring.api.Job;
 import org.assemblyengine.authoring.api.Problem;
+import org.assemblyengine.authoring.api.SnapshotWorld;
 import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
@@ -242,7 +243,8 @@ final class Ground {
   // cells[column][y - minY] covers the full inclusive site height, even outside an area's Y range.
   final String[][] cells;
   private final Map<Long, Integer> columnByKey;
-  final WorldView world;
+  private final WorldView intactWorld;
+  private final SnapshotWorld capturedWorld;
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
   // Without such a sample the level is Integer.MIN_VALUE; it is not a per-body water surface.
   int waterLevel = Integer.MIN_VALUE;
@@ -289,7 +291,8 @@ final class Ground {
     kept = new boolean[columnCount];
     cells = new String[columnCount][];
     columnByKey = new HashMap<>();
-    world = intact;
+    intactWorld = intact;
+    capturedWorld = problem.world();
 
     capture(columns, job);
     connectNeighbours();
@@ -484,7 +487,7 @@ final class Ground {
   /// Reads the intact capture, refusing at the exact cell when the snapshot does not cover it.
   private String readSnapshot(int x, int y, int z) {
     try {
-      return world.block(x, y, z);
+      return intactWorld.block(x, y, z);
     } catch (IllegalStateException unknown) {
       throw new Refusal(
           "The ground capture is missing a block needed to solve."
@@ -497,6 +500,20 @@ final class Ground {
               + "): "
               + unknown.getMessage(),
           cell(x, y, z));
+    }
+  }
+
+  /// Records the exact captured state for plan preflight, including when the intact survey replayed
+  /// an original here. The Engine does not record the survey's block ID reads.
+  void observeCapturedState(int column, int y) {
+    try {
+      capturedWorld.blockState(worldX[column], y, worldZ[column]);
+    } catch (IllegalStateException unknown) {
+      throw stop(
+          "The ground capture is missing a block needed to check water containment. Details: "
+              + unknown.getMessage(),
+          column,
+          y);
     }
   }
 

@@ -73,6 +73,7 @@ final class CapturedWorld {
   private static final int PAD_TOP = GRASS_TOP + 2;
   private long padLevel;
   private final Map<Position, String> blocks = new HashMap<>();
+  private final Set<Position> exactStateReads = new HashSet<>();
   private final Map<Name, Element> named = new HashMap<>();
   private StoreFile acceptedGround;
   private final Element element = proxy(Element.class, this::readElement);
@@ -251,11 +252,18 @@ final class CapturedWorld {
     String id = block((int) at[0], (int) at[1], (int) at[2]);
     return switch (method) {
       case "block" -> id;
-      case "blockState" -> new BlockState(id, Map.of());
+      case "blockState" -> {
+        exactStateReads.add(new Position((int) at[0], (int) at[1], (int) at[2]));
+        yield new BlockState(id, Map.of());
+      }
       case "hasBlockEntity" -> VanillaTraits.BLOCK_ENTITY.contains(Ground.shortId(id));
       case "biome" -> throw new IllegalStateException("missing biome");
       default -> throw new AssertionError(method);
     };
+  }
+
+  Set<Position> exactStateReads() {
+    return Set.copyOf(exactStateReads);
   }
 
   /// The unmodified control world has one grass layer over dirt and a solid rock foundation.

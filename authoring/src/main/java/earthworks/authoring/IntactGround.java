@@ -67,12 +67,13 @@ final class IntactGround {
     }
   }
 
-  /// Pairs the read-only original runs with reviewed writes ordered by increasing world Y.
+  /// Pairs original runs with reviewed writes ordered by increasing world Y.
   ///
   /// Runs start implicitly at `minY`; their inclusive ends strictly increase through `maxY`.
-  /// Adjacent runs never repeat a state, so readers can share the original runs without copying.
-  /// [SolveHistory] replaces each write's evidence only after checking the capture. A retired
-  /// cell's target is its original state, while the witness records whether restoration is pending.
+  /// Adjacent runs never repeat a state. Only elevations in the write footprint have a saved
+  /// original for replay. Other elevations are context from the capture that created the column. A
+  /// retired cell's target is its original state; its witness records whether restoration is
+  /// pending.
   record Column(List<Run> runs, NavigableMap<Integer, Write> writes) {
     Column {
       runs = List.copyOf(runs);
@@ -80,6 +81,10 @@ final class IntactGround {
 
     /// Finds the first run whose inclusive end is at or above the requested elevation.
     BlockState original(int y) {
+      return runs.get(runAt(y)).state();
+    }
+
+    private int runAt(int y) {
       int lower = 0;
       int upper = runs.size() - 1;
       while (lower < upper) {
@@ -90,7 +95,39 @@ final class IntactGround {
           upper = middle;
         }
       }
-      return runs.get(lower).state();
+      return lower;
+    }
+
+    /// Saves the exact state at a newly written elevation and keeps adjacent runs canonical.
+    Column withOriginal(int minY, int y, BlockState state) {
+      int index = runAt(y);
+      var run = runs.get(index);
+      if (run.state().equals(state)) {
+        return this;
+      }
+
+      var updated = new ArrayList<>(runs.subList(0, index));
+      int startY = index == 0 ? minY : runs.get(index - 1).through() + 1;
+      if (startY < y) {
+        appendRun(updated, new Run(y - 1, run.state()));
+      }
+      appendRun(updated, new Run(y, state));
+      if (y < run.through()) {
+        appendRun(updated, run);
+      }
+      for (var following : runs.subList(index + 1, runs.size())) {
+        appendRun(updated, following);
+      }
+      return new Column(updated, writes);
+    }
+
+    /// A new original can join either neighbouring run or both.
+    private static void appendRun(List<Run> runs, Run run) {
+      if (!runs.isEmpty() && runs.getLast().state().equals(run.state())) {
+        runs.set(runs.size() - 1, run);
+      } else {
+        runs.add(run);
+      }
     }
   }
 
@@ -128,10 +165,10 @@ final class IntactGround {
     }
   }
 
-  /// Uses accepted originals within stored columns and the selected capture everywhere else.
+  /// Replays only previously authored elevations; other cells must come from the current capture.
   String block(int x, int y, int z, WorldView current) {
     var column = columns.get(Ground.key(x, z));
-    return column != null && y >= minY && y <= maxY
+    return column != null && column.writes().containsKey(y)
         ? column.original(y).block()
         : current.block(x, y, z);
   }

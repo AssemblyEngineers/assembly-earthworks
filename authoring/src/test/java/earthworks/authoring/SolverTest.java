@@ -540,6 +540,28 @@ final class SolverTest {
   /// Requires contained source cells, stable banks and biome evidence for each basin.
   @Nested
   class Basin {
+    /// The already lined bank and the solid ground under its sand supply capture evidence.
+    @Test
+    void containmentObservesAnUntouchedBankAndItsBacking() throws Exception {
+      world.fitBasin(BasinShape.LAKE);
+      for (int y = 3; y <= 5; y++) {
+        world.captureBlock(2, y, 3, "minecraft:sand");
+      }
+      var warm = new EarthworkSolver((_, _, _) -> WaterBodies.Climate.STABLE);
+
+      var solution = assertInstanceOf(Solution.class, world.solve(warm));
+
+      var store =
+          IntactGround.decode(solution.storeFiles().getFirst().data(), solution.data(), 0, 12);
+      assertFalse(store.columns.containsKey(Ground.key(2, 3)));
+      var observed = world.exactStateReads();
+      for (int y = 2; y <= 5; y++) {
+        var cell = new Position(2, y, 3);
+        assertTrue(observed.contains(cell), cell::toString);
+      }
+      assertFalse(observed.contains(new Position(2, 1, 3)));
+    }
+
     @ParameterizedTest
     @EnumSource(BasinShape.class)
     void warmBasinLowersToExactRepeatableSourcesAndLinedBed(BasinShape shape) throws Exception {
@@ -1002,8 +1024,12 @@ final class SolverTest {
             .thenComparingLong(Position::y);
 
     private Stop historyStop(HistoryJob host) {
+      return historyStop(host, new EarthworkSolver());
+    }
+
+    private Stop historyStop(HistoryJob host, EarthworkSolver solver) {
       host.pending = null;
-      var stopped = assertInstanceOf(Stopped.class, world.solve(host));
+      var stopped = assertInstanceOf(Stopped.class, world.solve(solver, host));
       assertEquals(1, stopped.stops().size());
       assertNull(host.pending, "stopped solve proposed history");
       return stopped.stops().getFirst();
@@ -1109,6 +1135,61 @@ final class SolverTest {
       host.accept(repeated);
       host.apply();
       assertEquals("minecraft:stone", host.state(4, 3, 5).block());
+    }
+
+    @Test
+    void aGapInNeverAuthoredBedBackingStopsTheSameSolveWithOrWithoutHistory() {
+      var host = new HistoryJob();
+      var warm = new EarthworkSolver((_, _, _) -> WaterBodies.Climate.STABLE);
+      world.fitBasin(BasinShape.LAKE);
+      var solution = host.propose(warm);
+      host.accept(solution);
+      var column =
+          IntactGround.decode(host.accepted, solution.data(), 0, 12).columns.get(Ground.key(3, 3));
+      assertEquals(Set.of(3, 4, 5), column.writes().keySet());
+
+      world.captureBlock(3, 2, 3, Ground.AIR);
+      var withHistory = historyStop(host, warm);
+      world.clearAcceptedSolution();
+      var fresh = assertInstanceOf(Stopped.class, world.solve(warm));
+
+      assertEquals(Ground.cell(3, 2, 3), withHistory.box());
+      assertTrue(withHistory.reason().contains("gap underneath"), withHistory::reason);
+      assertEquals(List.of(withHistory), fresh.stops());
+    }
+
+    @Test
+    void aNewlyLinedElevationKeepsItsExactOriginalBesideOlderSourceWrites() throws Exception {
+      var host = new HistoryJob();
+      var warm = new EarthworkSolver((_, _, _) -> WaterBodies.Climate.STABLE);
+      var bed = new Position(3, 3, 3);
+      var surface = new Position(3, 5, 3);
+      var grass = new BlockState("minecraft:grass_block", Map.of("snowy", "true"));
+      var surfaceGrass = new BlockState(grass.block(), Map.of("snowy", "false"));
+      host.properties.put(surface, surfaceGrass);
+      world.fitBasin(BasinShape.LAKE, "minecraft:stone");
+      host.accept(host.propose(warm));
+      assertFalse(host.apply().contains(bed));
+
+      world.captureBlock(bed, grass.block());
+      host.properties.put(bed, grass);
+      var lined = host.propose(warm);
+      var column =
+          IntactGround.decode(host.pending, lined.data(), 0, 12).columns.get(Ground.key(3, 3));
+
+      assertEquals(List.of(3, 4, 5), List.copyOf(column.writes().keySet()));
+      assertEquals(new BlockState("minecraft:stone", Map.of()), column.writes().get(3).target());
+      assertEquals(grass, column.original(3));
+      assertEquals(grass, column.writes().get(3).witnessed());
+      assertEquals(new BlockState("minecraft:dirt", Map.of()), column.original(4));
+      assertEquals(surfaceGrass, column.original(5));
+      assertEquals(WaterBodies.SOURCE, column.writes().get(5).witnessed());
+      host.accept(lined);
+      assertTrue(host.apply().contains(bed));
+      world.fitNothing();
+      host.accept(host.propose(warm));
+      assertTrue(host.apply().contains(bed));
+      assertEquals(grass, host.state(3, 3, 3));
     }
 
     @Test
