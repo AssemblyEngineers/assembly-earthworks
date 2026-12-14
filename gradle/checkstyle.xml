@@ -16,12 +16,10 @@
             <property name="max" value="4"/>
         </module>
         <module name="MethodLength">
-            <property name="severity" value="warning"/>
             <property name="countEmpty" value="false"/>
             <property name="max" value="80"/>
         </module>
         <module name="CyclomaticComplexity">
-            <property name="severity" value="warning"/>
             <property name="switchBlockAsSingleDecisionPoint" value="true"/>
             <property name="max" value="15"/>
         </module>

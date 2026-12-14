@@ -8,17 +8,20 @@ checkstyle {
 
 // One report also covers included builds and fixture components without compiling them.
 def sourceRoots = allprojects.collect { it.file('src') }
-sourceRoots.addAll([file('build-logic/src'), file('gate-checks/src')])
+sourceRoots.addAll(['build-logic/src', 'gate-checks/src', 'fixtures', 'conformance', 'tools']
+        .collect { file(it) })
+// Nested test projects contribute their own src roots above. Omit their build directories.
+sourceRoots.add(fileTree('tests') { include '*.java' })
 
 def javaQuality = tasks.register('javaQuality', Checkstyle) {
     group = 'verification'
     description = 'Checks Java style, method length and control flow across the repository.'
     source sourceRoots
     include '**/*.java'
-    showViolations = false
+    maxWarnings = 0
     classpath = files()
     configFile = file('gradle/checkstyle.xml')
-    maxHeapSize = '1g'
+    maxHeapSize = '2g'
     reports {
         xml.required = true
         html.required = true
@@ -26,10 +29,7 @@ def javaQuality = tasks.register('javaQuality', Checkstyle) {
 }
 tasks.named('check') { dependsOn javaQuality }
 
-/*
- * On a push, apply the method limits to every Java file in the change. The full
- * report remains available even when a build runs from an exported source tree.
- */
+// A quick local check for work in progress. The full check also runs in a source archive.
 def base = providers.gradleProperty('qualityBase')
 if (base.isPresent()) {
     def changed = providers.exec {
@@ -44,7 +44,6 @@ if (base.isPresent()) {
         classpath = files()
         configFile = file('gradle/checkstyle.xml')
         maxWarnings = 0
-        maxHeapSize = '1g'
+        maxHeapSize = '2g'
     }
-    javaQuality.configure { dependsOn changedJavaQuality }
 }

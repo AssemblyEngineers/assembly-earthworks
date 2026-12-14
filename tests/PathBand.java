@@ -1,5 +1,4 @@
 import java.util.ArrayList;
-import java.util.List;
 import org.assemblyengine.extension.api.space.Path;
 import org.assemblyengine.extension.api.space.Position;
 

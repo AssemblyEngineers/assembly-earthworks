@@ -41,11 +41,11 @@ Use explicit imports, named domain types and operations with one clear responsib
 validation and state changes distinct. Document the invariant, failure mode or ordering that a reader
 cannot infer from the code. Give changes a focused regression test.
 
-Run `./gradlew spotlessApply`, review the diff and run `./gradlew check -PqualityBase=HEAD`
-from the Gradle build root after staging new files. Spotless uses Google Java Format.
-Checkstyle rejects wildcard imports, missing spaces after commas and deep nesting.
-On changed Java files, split methods over 80 nonblank lines or cyclomatic complexity 15
-at a meaningful domain boundary. The full report is in `build/reports/checkstyle/javaQuality.html`.
+Run `./gradlew spotlessApply` from the Gradle build root, inspect the diff and run the affected
+tests. Run `./gradlew check` before publishing. Spotless uses Google Java Format. Checkstyle
+checks imports, spacing, nesting, method length (80 nonblank lines) and cyclomatic complexity
+(15) across the source tree. Split work at a boundary that has a clear name and invariant.
+See `build/reports/checkstyle/javaQuality.html` for the full report.
 
-Explain decisions in the source tree. Keep internal notes, local paths and external task numbers
-out of comments, examples and user messages. Do not commit credentials or personal data.
+Write comments, tests and examples that a reader can understand from this checkout alone.
+Use portable paths and synthetic examples. Keep credentials and personal data out of commits.
