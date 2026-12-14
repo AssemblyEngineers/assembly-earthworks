@@ -1,6 +1,7 @@
 package earthworks.authoring;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,6 +10,8 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 import org.assemblyengine.authoring.api.BoxInput;
 import org.assemblyengine.authoring.api.Edit;
+import org.assemblyengine.authoring.api.OverlayLine;
+import org.assemblyengine.authoring.api.OverlayOutline;
 import org.assemblyengine.authoring.api.SequenceInput;
 import org.assemblyengine.authoring.api.ToolInputRefused;
 import org.assemblyengine.extension.api.Element;
@@ -31,6 +34,8 @@ class TerrainGestureTest {
       new SequenceInput(
           List.of(new Position(0, -12, 0), new Position(5, 3, 0), new Position(5, 8, 7)));
   private static final String POINTS = "[[0,-12,0],[5,3,0],[5,8,7]]";
+  private static final SequenceInput LINE = new SequenceInput(SHAPE.points().subList(0, 2));
+  private static final String LINE_POINTS = "[[0,-12,0],[5,3,0]]";
 
   @Test
   void smoothAppendsTheNewBoxWithTheDefaultRadiusAndPreservesTheOldRadius() {
@@ -100,10 +105,11 @@ class TerrainGestureTest {
   void newFittedElementsHaveTheDefaultsForTheirGesture(
       TerrainGesture tool, String kind, String name, String shape) {
     var session = tool.scratch(new Name(kind), new Name(name));
+    boolean closed = tool == TerrainGesture.LANDFORM || tool == TerrainGesture.WATER;
 
-    session.gesture(SHAPE);
+    session.gesture(closed ? SHAPE : LINE);
 
-    var points = edit("points", POINTS);
+    var points = edit("points", closed ? POINTS : LINE_POINTS);
     var shapeEdit = edit("shape", shape);
     var height = edit("height", "1");
     var depth = edit("depth", "1");
@@ -121,13 +127,37 @@ class TerrainGestureTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"LANDFORM", "RIDGE", "WATER", "CANAL"})
-  void redrawingASelectedFittedElementOnlyReplacesPoints(TerrainGesture tool) {
-    var session = tool.begin(withRecords("", List.of()));
+  @CsvSource({
+    "hill, 0, LANDFORM, RIDGE, true",
+    "ridge, 1, RIDGE, LANDFORM, false",
+    "bowl, 2, LANDFORM, RIDGE, true",
+    "valley, 3, RIDGE, LANDFORM, false",
+    "lake, 0, WATER, CANAL, true",
+    "channel, 1, CANAL, WATER, false"
+  })
+  void redrawingRequiresTheBoundShapeToMatchTheTool(
+      String shape,
+      int choice,
+      TerrainGesture matching,
+      TerrainGesture mismatched,
+      boolean closed) {
+    var element = withShape(choice);
+    var wrong = mismatched.begin(element);
 
-    session.gesture(SHAPE);
+    assertThrows(ToolInputRefused.class, () -> wrong.gesture(closed ? LINE : SHAPE), shape);
+    assertTrue(wrong.state().overlay().isEmpty());
+    assertTrue(wrong.commit().edits().isEmpty());
 
-    assertEquals(List.of(edit("points", POINTS)), session.commit().edits());
+    var right = matching.begin(element);
+    if (closed) assertThrows(ToolInputRefused.class, () -> right.gesture(LINE), shape);
+    var preview = right.gesture(closed ? SHAPE : LINE);
+
+    if (closed) {
+      assertTrue(assertInstanceOf(OverlayOutline.class, preview.overlay().getFirst()).closed());
+    } else {
+      assertInstanceOf(OverlayLine.class, preview.overlay().getFirst());
+    }
+    assertEquals(List.of(edit("points", closed ? POINTS : LINE_POINTS)), right.commit().edits());
   }
 
   @Test
@@ -145,6 +175,17 @@ class TerrainGestureTest {
 
   private static Edit edit(String member, String text) {
     return new Edit(new Name(member), text);
+  }
+
+  /// Exposes the bound choice index, the only member a fitted redraw needs to read.
+  private static Element withShape(int choice) {
+    return proxy(
+        Element.class,
+        (_, method, args) -> {
+          assertEquals("choice", method.getName());
+          assertEquals(new Name("shape"), args[0]);
+          return choice;
+        });
   }
 
   /// Exposes just the declared row list, so drawing cannot read any unrelated member.

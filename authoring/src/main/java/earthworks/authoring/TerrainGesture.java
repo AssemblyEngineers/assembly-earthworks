@@ -41,6 +41,15 @@ enum TerrainGesture implements Tool {
   KEEP("keep", "earthwork", "keep", new BoxGesture()),
   SECTION("section", "earthwork", "", new SequenceGesture(2, 2, false));
 
+  private static final Name SHAPE = new Name("shape");
+
+  /// Only scratch creates a shape and profile. A redraw keeps both from the bound element.
+  private enum Mode {
+    SCRATCH,
+    REDRAW,
+    INCOMPATIBLE
+  }
+
   private final Name name;
   private final Name kind;
   private final String member;
@@ -70,7 +79,7 @@ enum TerrainGesture implements Tool {
 
   @Override
   public Session scratch(Name kind, Name element) {
-    return new Drawing(this, List.of(), true);
+    return new Drawing(this, List.of(), Mode.SCRATCH);
   }
 
   @Override
@@ -84,7 +93,30 @@ enum TerrainGesture implements Tool {
         }
       }
     }
-    return new Drawing(this, existing, false);
+    var mode = matchesBoundShape(element) ? Mode.REDRAW : Mode.INCOMPATIBLE;
+    return new Drawing(this, existing, mode);
+  }
+
+  /// A fitted redraw preserves the shape. Match its closure using the kind's choice order.
+  private boolean matchesBoundShape(Element element) {
+    if (!(gesture instanceof SequenceGesture sequence) || this == SECTION) return true;
+
+    int shape = element.choice(SHAPE);
+    return switch (this) {
+      case LANDFORM, RIDGE ->
+          switch (shape) {
+            case 0, 2 -> sequence.closed(); // Hill and bowl.
+            case 1, 3 -> !sequence.closed(); // Ridge and valley.
+            default -> false;
+          };
+      case WATER, CANAL ->
+          switch (shape) {
+            case 0 -> sequence.closed(); // Lake.
+            case 1 -> !sequence.closed(); // Channel.
+            default -> false;
+          };
+      default -> throw new IllegalStateException("expected a fitted shape");
+    };
   }
 
   /// Preserves existing box settings when the drawn box is appended.
@@ -126,13 +158,13 @@ enum TerrainGesture implements Tool {
   private static final class Drawing implements Session {
     private final TerrainGesture tool;
     private final List<String> rows;
-    private final boolean scratch;
+    private final Mode mode;
     private State preview = empty();
 
-    Drawing(TerrainGesture tool, List<String> rows, boolean scratch) {
+    Drawing(TerrainGesture tool, List<String> rows, Mode mode) {
       this.tool = tool;
       this.rows = rows;
-      this.scratch = scratch;
+      this.mode = mode;
     }
 
     private static State empty() {
@@ -154,15 +186,14 @@ enum TerrainGesture implements Tool {
               case GRADE, KEEP -> area;
               default -> throw new IllegalStateException("expected a box tool");
             });
-        if (scratch && tool != GRADE) edits.add(new Edit(new Name("areas"), "[" + area + "]"));
+        if (mode == Mode.SCRATCH && tool != GRADE) {
+          edits.add(new Edit(new Name("areas"), "[" + area + "]"));
+        }
         edits.add(new Edit(new Name(tool.member), "[" + String.join(", ", items) + "]"));
         overlay = List.of();
       } else if (tool.gesture instanceof SequenceGesture geometry
           && input instanceof SequenceInput(var points)) {
-        if (points.size() < geometry.min() || points.size() > geometry.max())
-          throw new ToolInputRefused();
-        long unique = points.stream().map(p -> List.of(p.x(), p.z())).distinct().count();
-        if (unique < geometry.min()) throw new ToolInputRefused();
+        validateSequence(geometry, points);
         overlay =
             geometry.closed()
                 ? List.of(new OverlayOutline(points, true, OverlayStyle.PROPOSED))
@@ -175,11 +206,20 @@ enum TerrainGesture implements Tool {
                   .map(TerrainGesture::position)
                   .collect(Collectors.joining(",", "[", "]"));
           edits.add(new Edit(new Name(tool.member), positions));
-          if (scratch) setDimensions(edits, points.getFirst().y());
+          if (mode == Mode.SCRATCH) setDimensions(edits, points.getFirst().y());
         }
       } else throw new ToolInputRefused();
       preview = new State(List.of(), new Proposal(edits), overlay);
       return preview;
+    }
+
+    /// Refuse a shape mismatch as ordinary input so the worker can cancel the session normally.
+    private void validateSequence(SequenceGesture geometry, List<Position> points) {
+      if (mode == Mode.INCOMPATIBLE) throw new ToolInputRefused();
+      if (points.size() < geometry.min() || points.size() > geometry.max())
+        throw new ToolInputRefused();
+      long unique = points.stream().map(p -> List.of(p.x(), p.z())).distinct().count();
+      if (unique < geometry.min()) throw new ToolInputRefused();
     }
 
     /// Scratch shapes need a valid initial profile. Redrawing an existing shape leaves its profile
@@ -194,7 +234,7 @@ enum TerrainGesture implements Tool {
             case RIDGE -> "ridge";
             default -> throw new IllegalStateException("expected a fitted shape");
           };
-      edits.add(Edit.word(new Name("shape"), new Name(shape)));
+      edits.add(Edit.word(SHAPE, new Name(shape)));
       edits.add(new Edit(new Name(water ? "depth" : "height"), "1"));
       if (water) edits.add(new Edit(new Name("level"), Long.toString(y)));
       if (tool == CANAL || tool == RIDGE) edits.add(new Edit(new Name("width"), "3"));
