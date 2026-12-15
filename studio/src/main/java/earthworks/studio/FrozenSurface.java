@@ -113,7 +113,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
         case 3 -> LAYERED_WITH_VEGETATION;
         case 4 -> LAYERED_WITH_OPENINGS;
         case 5 -> LAYERED_WITH_RESTORATIONS;
-        case 6 -> LAYERED_WITH_SOURCE_GUARDS;
+        case 6, 7 -> LAYERED_WITH_SOURCE_GUARDS;
         default ->
             throw new IOException("Unsupported Earthworks solution version " + version + ".");
       };

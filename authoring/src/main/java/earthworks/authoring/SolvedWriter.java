@@ -26,6 +26,7 @@ public final class SolvedWriter {
   static final int LAYERED_OPENINGS_VERSION = 4;
   static final int LAYERED_RESTORATIONS_VERSION = 5;
   static final int LAYERED_SOURCE_GUARDS_VERSION = 6;
+  static final int LAYERED_PLANTING_GUARDS_VERSION = 7;
   static final int DIGEST_BYTES = 32;
   private static final int MAX_TOKEN_BYTES = 255;
 
@@ -48,7 +49,7 @@ public final class SolvedWriter {
   /// The lowerer uses the predecessor's ID as the guard at this cell.
   record Restoration(Cell cell, BlockState predecessor, BlockState original) {}
 
-  /// Replaces the ordinary guard at an authored cell with the verified former source.
+  /// Refines one authored cell using its exact former water or planting state.
   record SourceGuard(Cell cell, BlockState predecessor) {}
 
   private static final Comparator<Cell> CELL_ORDER =
@@ -148,7 +149,8 @@ public final class SolvedWriter {
     layered(output, captured, rows, clears, placements, restorations, List.of());
   }
 
-  /// V6 inserts sorted source guards after the palette, leaving the v5 sections intact.
+  /// V6 inserts sorted source guards after the palette. V7 keeps that layout and admits a verified
+  /// planting state only as the predecessor of a cut.
   static void layered(
       OutputStream output,
       Element captured,
@@ -188,7 +190,7 @@ public final class SolvedWriter {
     var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
     int version = layeredVersion(rows, retired, guarded);
     header(data, captured, palette, version);
-    if (version == LAYERED_SOURCE_GUARDS_VERSION) {
+    if (version >= LAYERED_SOURCE_GUARDS_VERSION) {
       writeSourceGuards(data, guarded, palette);
     }
     writeLayeredColumns(data, rows, palette, version >= LAYERED_OPENINGS_VERSION);
@@ -203,6 +205,9 @@ public final class SolvedWriter {
   /// Retains earlier layouts whenever they can represent every operation.
   private static int layeredVersion(
       List<Layered> rows, List<Restoration> restorations, List<SourceGuard> guards) {
+    if (guards.stream().anyMatch(guard -> Forest.vanillaTreeBlock(guard.predecessor.block()))) {
+      return LAYERED_PLANTING_GUARDS_VERSION;
+    }
     if (!guards.isEmpty()) return LAYERED_SOURCE_GUARDS_VERSION;
     if (!restorations.isEmpty()) return LAYERED_RESTORATIONS_VERSION;
     return rows.stream().anyMatch(Layered::hasOpening)

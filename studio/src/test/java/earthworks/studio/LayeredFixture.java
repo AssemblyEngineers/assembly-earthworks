@@ -68,9 +68,9 @@ final class LayeredFixture {
         new int[] {5, 5, -61, -56, 0, 1, -59, -58, 2, -60, -60, 0, -57, -56, 0});
   }
 
-  /// V6 refines a cut at an existing cell and leaves its geometric footprint intact.
-  static byte[] guarded(int... sourceGuards) throws IOException {
-    return payload(6, sourceGuards, new int[] {0}, new int[] {5, 5, -59, -61, 0, 0, 0});
+  /// Both guard layouts refine a cut at an existing cell and leave its geometric footprint intact.
+  static byte[] guarded(int version, int... sourceGuards) throws IOException {
+    return payload(version, sourceGuards, new int[] {0}, new int[] {5, 5, -59, -61, 0, 0, 0});
   }
 
   private static byte[] encode(int version, int[]... rows) throws IOException {
@@ -100,14 +100,9 @@ final class LayeredFixture {
       data.writeBytes("minecraft:stone");
       words(data, 0);
     }
-    if (version == 6) {
-      data.writeByte("minecraft:water".length());
-      data.writeBytes("minecraft:water");
-      words(data, 1);
-      data.writeByte(5);
-      data.writeBytes("level");
-      data.writeByte(1);
-      data.writeBytes("0");
+    if (version >= 6) {
+      if (version == 6) writeGuardState(data, "minecraft:water", "level", "0");
+      else writeGuardState(data, "minecraft:oak_log", "axis", "y");
       words(data, guards);
     }
     words(data, rows.length);
@@ -121,6 +116,17 @@ final class LayeredFixture {
     checksum.update(bytes.toByteArray(), payload, bytes.size() - payload);
     data.writeInt((int) checksum.getValue());
     return bytes.toByteArray();
+  }
+
+  private static void writeGuardState(
+      DataOutputStream data, String block, String property, String value) throws IOException {
+    data.writeByte(block.length());
+    data.writeBytes(block);
+    words(data, 1);
+    data.writeByte(property.length());
+    data.writeBytes(property);
+    data.writeByte(value.length());
+    data.writeBytes(value);
   }
 
   private static void words(DataOutputStream output, int... values) throws IOException {

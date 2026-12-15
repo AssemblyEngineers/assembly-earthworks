@@ -132,16 +132,18 @@ class SurfaceReviewTest {
         () -> FrozenSurface.read(LayeredFixture.restored(2, 3, 7, -59, 0, 1, 3, 7, -59, 1, 0)));
   }
 
-  @Test
-  void sourceGuardRefinesAnExistingCutWithoutChangingItsVolume() throws Exception {
-    var guarded = FrozenSurface.read(LayeredFixture.guarded(1, 5, 5, -60, 1));
+  @ParameterizedTest
+  @ValueSource(ints = {6, 7})
+  void sourceGuardRefinesAnExistingCutWithoutChangingItsVolume(int version) throws Exception {
+    var guarded = FrozenSurface.read(LayeredFixture.guarded(version, 1, 5, 5, -60, 1));
 
     assertEquals(2, guarded.cut());
     assertEquals(0, guarded.fill());
     assertEquals(List.of(new Column(5, 5, -59, -61)), guarded.columns());
     assertEquals(0, guarded.exact().restored().size());
     assertThrows(
-        IOException.class, () -> FrozenSurface.read(LayeredFixture.guarded(1, 5, 5, -60, 2)));
+        IOException.class,
+        () -> FrozenSurface.read(LayeredFixture.guarded(version, 1, 5, 5, -60, 2)));
   }
 
   @Test

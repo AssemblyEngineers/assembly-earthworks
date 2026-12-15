@@ -4,17 +4,20 @@ import static earthworks.authoring.SolvedWriter.AEWS_MAGIC;
 import static earthworks.authoring.SolvedWriter.DIGEST_BYTES;
 import static earthworks.authoring.SolvedWriter.LAYERED_EXACT_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_OPENINGS_VERSION;
+import static earthworks.authoring.SolvedWriter.LAYERED_PLANTING_GUARDS_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_RESTORATIONS_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_SOURCE_GUARDS_VERSION;
 import static earthworks.authoring.SolvedWriter.UNIFORM_VERSION;
 
 import earthworks.authoring.Forest.ForestCell;
+import earthworks.authoring.SolvedWriter.Cell;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.zip.CRC32;
+import org.assemblyengine.extension.api.space.BlockState;
 
 /// Reads the authored footprint and bare tree placements from the payload paired with accepted
 /// ground. The ground stores the payload digest, so replay can use this evidence after the design
@@ -23,7 +26,7 @@ final class AcceptedSolution {
   private static final int WORD = Integer.BYTES;
 
   private final ByteBuffer payload;
-  private Map<ForestCell, String> plantings;
+  private Evidence evidence;
 
   AcceptedSolution(ByteBuffer payload) {
     this.payload = payload.asReadOnlyBuffer();
@@ -33,54 +36,101 @@ final class AcceptedSolution {
   void releaseCompletedRetirements(IntactGround ground) {
     var footprint = AcceptedFootprint.retirementCandidates(ground);
     if (!footprint.isEmpty()) {
-      plantings = read(footprint);
+      evidence = read(footprint);
       footprint.releaseUnclaimed(ground);
     }
   }
 
   /// Placement evidence is optional. A failure here leaves ordinary exact history checks in force.
   Map<ForestCell, String> plantingPlacements() {
-    if (plantings == null) {
+    return Map.copyOf(evidence().plantings);
+  }
+
+  /// Identifies a cut interval in the paired payload, including cells consumed by its placements.
+  boolean containsCut(Cell cell) {
+    return evidence().containsCut(new ForestCell(cell.x(), cell.y(), cell.z()));
+  }
+
+  /// Carries the exact predecessor while an accepted planting removal is still pending.
+  BlockState plantingCutPredecessor(Cell cell) {
+    return evidence().plantingGuards.get(new ForestCell(cell.x(), cell.y(), cell.z()));
+  }
+
+  private Evidence evidence() {
+    if (evidence == null) {
       try {
-        plantings = read(AcceptedFootprint.NONE);
+        evidence = read(AcceptedFootprint.NONE);
       } catch (IllegalArgumentException unreadable) {
-        plantings = Map.of();
+        evidence = new Evidence();
       }
     }
-    return plantings;
+    return evidence;
   }
 
   /// All sections must be readable before either caller can use any of the evidence.
-  private Map<ForestCell, String> read(AcceptedFootprint footprint) {
+  private Evidence read(AcceptedFootprint footprint) {
     var data = verifiedBody(payload);
     try {
       if (data.getInt() != AEWS_MAGIC) throw invalid("unknown header");
       int version = Byte.toUnsignedInt(data.get());
-      if (version < UNIFORM_VERSION || version > LAYERED_SOURCE_GUARDS_VERSION) {
+      if (version < UNIFORM_VERSION || version > LAYERED_PLANTING_GUARDS_VERSION) {
         throw invalid("unknown version " + version);
       }
       skip(data, 1, DIGEST_BYTES);
       skip(data, data.getInt(), DIGEST_BYTES);
       skip(data, data.getInt(), DIGEST_BYTES);
-      var palette = readPalette(data, version >= LAYERED_EXACT_VERSION);
-      var placements = new HashMap<ForestCell, String>();
+      var palette = readPalette(data, version);
+      var parsed = new Evidence();
 
-      if (version == LAYERED_SOURCE_GUARDS_VERSION) {
-        readExactCells(data, palette, ExactSection.SOURCE_GUARDS, footprint, placements);
+      if (version >= LAYERED_SOURCE_GUARDS_VERSION) {
+        var guards =
+            version == LAYERED_SOURCE_GUARDS_VERSION
+                ? ExactSection.WATER_GUARDS
+                : ExactSection.SOURCE_GUARDS;
+        readExactCells(data, palette, guards, footprint, parsed);
       }
-      readColumns(data, version, palette, footprint);
+      readColumns(data, version, palette, footprint, parsed);
       if (version == UNIFORM_VERSION || version >= LAYERED_EXACT_VERSION) {
         var clears = version == UNIFORM_VERSION ? ExactSection.UNIFORM_CLEARS : ExactSection.CLEARS;
-        readExactCells(data, palette, clears, footprint, placements);
-        readExactCells(data, palette, ExactSection.PLACEMENTS, footprint, placements);
+        readExactCells(data, palette, clears, footprint, parsed);
+        readExactCells(data, palette, ExactSection.PLACEMENTS, footprint, parsed);
       }
       if (version >= LAYERED_RESTORATIONS_VERSION) {
-        readExactCells(data, palette, ExactSection.RESTORATIONS, footprint, placements);
+        readExactCells(data, palette, ExactSection.RESTORATIONS, footprint, parsed);
       }
       if (data.hasRemaining()) throw invalid("trailing data");
-      return Map.copyOf(placements);
+      parsed.checkPlantingGuards();
+      return parsed;
     } catch (BufferUnderflowException truncated) {
       throw invalid("truncated data");
+    }
+  }
+
+  private record Cut(int low, int high) {}
+
+  /// Guard coordinates are separate from writes, so they cannot keep a retired cell in history.
+  private static final class Evidence {
+    private final Map<ForestCell, String> plantings = new HashMap<>();
+    private final Map<Long, Cut> cuts = new HashMap<>();
+    private final Map<ForestCell, BlockState> plantingGuards = new HashMap<>();
+
+    private boolean containsCut(ForestCell cell) {
+      var cut = cuts.get(Ground.key(cell.x(), cell.z()));
+      return cut != null && cut.low <= cell.y() && cell.y() <= cut.high;
+    }
+
+    private void checkPlantingGuards() {
+      for (var cell : plantingGuards.keySet()) {
+        if (!containsCut(cell)) throw invalid("a planting guard has no ground cut");
+      }
+    }
+
+    /// Only v7 admits exact planting predecessors. Its other guard entries are still water.
+    private void readSourceGuard(Palette palette, int index, ForestCell cell) {
+      var predecessor = palette.sourceStates.get(index);
+      if (WaterBodies.SOURCE.equals(predecessor)) return;
+      if (predecessor == null) throw invalid("invalid source guard predecessor");
+      plantingGuards.put(cell, predecessor);
     }
   }
 
@@ -99,7 +149,7 @@ final class AcceptedSolution {
 
   /// Uniform rows write between their tops. Layered rows claim the cut and each material run.
   private static void readColumns(
-      ByteBuffer data, int version, Palette palette, AcceptedFootprint footprint) {
+      ByteBuffer data, int version, Palette palette, AcceptedFootprint footprint, Evidence parsed) {
     boolean uniform = version == UNIFORM_VERSION;
     boolean hasOpenings = version >= LAYERED_OPENINGS_VERSION;
     int words = uniform ? 5 : hasOpenings ? 7 : 6;
@@ -117,7 +167,10 @@ final class AcceptedSolution {
           footprint.claim(key, Math.min(intact, target) + 1, Math.max(intact, target));
       } else {
         data.getInt(); // Face mask
-        if (target < intact) footprint.claim(key, target + 1, intact);
+        if (target < intact) {
+          footprint.claim(key, target + 1, intact);
+          if (version >= LAYERED_EXACT_VERSION) parsed.cuts.put(key, new Cut(target + 1, intact));
+        }
         if (hasOpenings) readOpening(data);
         readRuns(data, palette, footprint, key);
       }
@@ -151,6 +204,7 @@ final class AcceptedSolution {
   /// Restorations and source guards confer no authorship. Planting provenance requires exact
   /// placements from v3 onward because the legacy uniform writer accepts arbitrary edits.
   private enum ExactSection {
+    WATER_GUARDS(1, false),
     SOURCE_GUARDS(1, false),
     UNIFORM_CLEARS(0, true),
     CLEARS(1, true),
@@ -171,7 +225,7 @@ final class AcceptedSolution {
       Palette palette,
       ExactSection section,
       AcceptedFootprint footprint,
-      Map<ForestCell, String> placements) {
+      Evidence parsed) {
     ForestCell previous = null;
     for (int cells = count(data, (3 + section.paletteReferences) * WORD); cells > 0; cells--) {
       int x = data.getInt();
@@ -182,18 +236,24 @@ final class AcceptedSolution {
         throw invalid("cells in " + section + " are out of order or repeated");
       }
       previous = cell;
+      if (section != ExactSection.SOURCE_GUARDS && parsed.plantingGuards.containsKey(cell)) {
+        throw invalid("a planting guard overlaps an exact edit");
+      }
       if (section.authored) footprint.claim(Ground.key(x, z), y, y);
       for (int reference = 0; reference < section.paletteReferences; reference++) {
         int index = palette.index(data);
-        if (section == ExactSection.PLACEMENTS) {
+        if (section == ExactSection.SOURCE_GUARDS) {
+          parsed.readSourceGuard(palette, index, cell);
+        } else if (section == ExactSection.PLACEMENTS) {
           String block = palette.bareTrees.get(index);
-          if (block != null) placements.put(cell, block);
+          if (block != null) parsed.plantings.put(cell, block);
         }
       }
     }
   }
 
-  private record Palette(int size, Map<Integer, String> bareTrees) {
+  private record Palette(
+      int size, Map<Integer, String> bareTrees, Map<Integer, BlockState> sourceStates) {
     int index(ByteBuffer data) {
       int index = data.getInt();
       if (index < 0 || index >= size) throw invalid("material index out of range");
@@ -202,25 +262,42 @@ final class AcceptedSolution {
   }
 
   /// Preserve indexes and validate the wire tokens without materializing unrelated block states.
-  private static Palette readPalette(ByteBuffer data, boolean collectTrees) {
+  private static Palette readPalette(ByteBuffer data, int version) {
     int states = count(data, 6);
     var bareTrees = new HashMap<Integer, String>();
+    var sourceStates = new HashMap<Integer, BlockState>();
     for (int i = 0; i < states; i++) {
       String block = token(data);
-      int properties = count(data, 4);
-      if (collectTrees && properties == 0 && Forest.vanillaTreeBlock(block)) {
+      int propertyCount = count(data, 4);
+      boolean tree = Forest.vanillaTreeBlock(block);
+      if (version >= LAYERED_EXACT_VERSION && propertyCount == 0 && tree) {
         bareTrees.put(i, block);
       }
-      String previous = "";
-      for (int property = 0; property < properties; property++) {
-        String key = token(data);
-        if (previous.compareTo(key) >= 0)
-          throw invalid("palette properties are out of order or repeated");
-        token(data);
-        previous = key;
+      boolean source =
+          version >= LAYERED_PLANTING_GUARDS_VERSION
+              && (tree || WaterBodies.SOURCE.block().equals(block));
+      var properties = readProperties(data, propertyCount, source);
+      if (source && !properties.isEmpty()) {
+        var state = new BlockState(block, properties);
+        if (tree || WaterBodies.SOURCE.equals(state)) sourceStates.put(i, state);
       }
     }
-    return new Palette(states, bareTrees);
+    return new Palette(states, bareTrees, sourceStates);
+  }
+
+  private static Map<String, String> readProperties(ByteBuffer data, int count, boolean keep) {
+    Map<String, String> properties = keep ? new HashMap<>() : Map.of();
+    String previous = "";
+    for (int property = 0; property < count; property++) {
+      String key = token(data);
+      if (previous.compareTo(key) >= 0) {
+        throw invalid("palette properties are out of order or repeated");
+      }
+      String value = token(data);
+      if (keep) properties.put(key, value);
+      previous = key;
+    }
+    return properties;
   }
 
   private static String token(ByteBuffer data) {

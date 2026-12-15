@@ -11,6 +11,7 @@ import org.assemblyengine.extension.api.space.BlockState;
 final class Payload {
   static final int RESTORATIONS_VERSION = 5;
   static final int SOURCE_GUARDS_VERSION = 6;
+  static final int PLANTING_GUARDS_VERSION = 7;
   private static final int MAGIC = 0x41455753;
   private static final int DIGEST_BYTES = 32;
   private static final int CRC_POLYNOMIAL = 0xedb88320;
@@ -35,7 +36,7 @@ final class Payload {
 
     int magic = readSignedInt("header magic");
     version = readUnsignedOctet("header version");
-    if (magic != MAGIC || version < 1 || version > SOURCE_GUARDS_VERSION) {
+    if (magic != MAGIC || version < 1 || version > PLANTING_GUARDS_VERSION) {
       throw new LoweringRefusal("Saved solution uses an unsupported file type or version.");
     }
   }

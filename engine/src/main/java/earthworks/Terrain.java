@@ -70,7 +70,9 @@ final class Terrain implements Lowerer {
           "minecraft:sweet_berry_bush",
           "minecraft:tall_grass",
           "minecraft:torchflower",
-          "minecraft:white_tulip",
+          "minecraft:white_tulip");
+  private static final List<String> PLANTED_TREE_BLOCKS =
+      List.of(
           "minecraft:acacia_log",
           "minecraft:birch_log",
           "minecraft:cherry_log",
@@ -88,8 +90,16 @@ final class Terrain implements Lowerer {
           "minecraft:jungle_leaves",
           "minecraft:mangrove_leaves",
           "minecraft:oak_leaves",
-          "minecraft:spruce_leaves",
-          "minecraft:vine");
+          "minecraft:spruce_leaves");
+
+  /// Only the vanilla logs and leaves supported by the vegetation allowlist can guard a cut.
+  static boolean plantingBlock(String block) {
+    for (String planted : PLANTED_TREE_BLOCKS) {
+      if (planted.equals(block)) return true;
+    }
+    return false;
+  }
+
   static final List<String> NATURAL =
       List.of(
           "minecraft:air",
@@ -196,10 +206,12 @@ final class Terrain implements Lowerer {
 
   /// A fill can replace surveyed vegetation coalesced into a material run. A ground cut cannot.
   private static List<String> withVegetation(List<String> soil) {
-    var blocks = new String[soil.size() + VEGETATION.size()];
+    var blocks = new String[soil.size() + VEGETATION.size() + PLANTED_TREE_BLOCKS.size() + 1];
     int next = 0;
     for (String block : soil) blocks[next++] = block;
     for (String plant : VEGETATION) blocks[next++] = plant;
+    for (String plant : PLANTED_TREE_BLOCKS) blocks[next++] = plant;
+    blocks[next] = "minecraft:vine";
     return List.of(blocks);
   }
 

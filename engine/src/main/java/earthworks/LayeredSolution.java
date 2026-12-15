@@ -13,7 +13,7 @@ import org.assemblyengine.extension.api.lowering.Part;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 
-/// Reads layered terrain from AEWS v2 to v6. Later layouts add exact cells, openings, restorations
+/// Reads layered terrain from AEWS v2 to v7. Later layouts add exact cells, openings, restorations
 /// and cell-specific guards on authored writes.
 final class LayeredSolution {
   private static final long BELOW_WIRE_HEIGHTS = -2147483649L;
@@ -43,7 +43,7 @@ final class LayeredSolution {
     this.natural = natural;
     this.fillOver = fillOver;
     sourceGuards =
-        file.version == Payload.SOURCE_GUARDS_VERSION ? new SourceGuards(file, palette) : null;
+        file.version >= Payload.SOURCE_GUARDS_VERSION ? new SourceGuards(file, palette) : null;
     exact = file.version >= EXACT_CELLS_VERSION ? new ExactCells(this) : null;
   }
 
@@ -172,15 +172,20 @@ final class LayeredSolution {
       highestBackedY = StrictMath.max(highestBackedY, high);
 
       Box box = area.checkedBox(x, z, low, high);
-      emit(box, material, fillOver);
+      emit(box, material, fillOver, false);
       if (exact != null) exact.occupy(columnKey, box, "a material run");
     }
     if (highestBackedY < targetY) throw fillGap(x, z, highestBackedY + 1);
   }
 
+  private void emitCut(Box box) throws LoweringRefusal {
+    emit(box, null, natural, true);
+  }
+
   /// Splits an authored interval around each source guard while keeping its target and ordinary
   /// guard on the rest. Exact clears and placements use the same path with a one-cell interval.
-  private void emit(Box box, Part material, List<String> ordinary) throws LoweringRefusal {
+  private void emit(Box box, Part material, List<String> ordinary, boolean cut)
+      throws LoweringRefusal {
     if (sourceGuards == null) {
       emitForm(box, material, ordinary);
       return;
@@ -198,8 +203,8 @@ final class LayeredSolution {
       if (next < y) {
         emitForm(area.checkedBox(x, z, (int) next, y - 1), material, ordinary);
       }
-      sourceGuards.claim(index);
-      emitForm(area.checkedBox(x, z, y, y), material, List.of(WATER_SOURCE.block()));
+      String predecessor = sourceGuards.claim(index, cut);
+      emitForm(area.checkedBox(x, z, y, y), material, List.of(predecessor));
       next = (long) y + 1;
     }
     if (next <= high) {
@@ -226,6 +231,7 @@ final class LayeredSolution {
     private static final int ENTRY_BYTES = 16;
     private final long[] columns;
     private final int[] heights;
+    private final String[] blocks;
     private final boolean[] claimed;
     private int unclaimed;
 
@@ -234,6 +240,7 @@ final class LayeredSolution {
       int count = file.count(section, ENTRY_BYTES);
       columns = new long[count];
       heights = new int[count];
+      blocks = new String[count];
       claimed = new boolean[count];
       unclaimed = count;
       for (int i = 0; i < count; i++) {
@@ -245,11 +252,24 @@ final class LayeredSolution {
           throw Payload.corrupt("source guards are out of order or repeated" + atColumn(x, z));
         }
         var predecessor = Terrain.readPart(file, palette, section).content();
-        if (!WATER_SOURCE.equals(predecessor)) {
-          throw Payload.corrupt("a source guard predecessor is not a water source");
-        }
+        validatePredecessor(file.version, predecessor);
         columns[i] = key;
         heights[i] = y;
+        blocks[i] = predecessor.block();
+      }
+    }
+
+    /// The state properties belong to the solve's exact evidence. The planner consumes its ID.
+    private static void validatePredecessor(int version, BlockState predecessor)
+        throws LoweringRefusal {
+      if (WATER_SOURCE.equals(predecessor)) return;
+      if (version == Payload.SOURCE_GUARDS_VERSION) {
+        throw Payload.corrupt("a source guard predecessor is not a water source");
+      }
+      if (!Terrain.plantingBlock(predecessor.block())
+          || predecessor.equals(new BlockState(predecessor.block(), Map.ofEntries()))) {
+        throw Payload.corrupt(
+            "a source guard predecessor must be a water source or a planting state");
       }
     }
 
@@ -269,10 +289,15 @@ final class LayeredSolution {
       return index < columns.length && columns[index] == key && heights[index] <= high;
     }
 
-    void claim(int index) throws LoweringRefusal {
+    String claim(int index, boolean cut) throws LoweringRefusal {
       if (claimed[index]) throw Payload.corrupt("a source guard has more than one authored write");
+      String block = blocks[index];
+      if (!cut && !WATER_SOURCE.block().equals(block)) {
+        throw Payload.corrupt("a planting guard must belong to a ground cut");
+      }
       claimed[index] = true;
       unclaimed--;
+      return block;
     }
 
     void finish() throws LoweringRefusal {
@@ -326,7 +351,7 @@ final class LayeredSolution {
       if (solution.file.version >= Payload.RESTORATIONS_VERSION) readRestorations();
       // Column-key order is exactly the declaration order validated above.
       for (Box cut : remainingCuts.values()) {
-        if (cut != null) solution.emit(cut, null, solution.natural);
+        if (cut != null) solution.emitCut(cut);
       }
       if (solution.sourceGuards != null) solution.sourceGuards.finish();
     }
@@ -410,9 +435,9 @@ final class LayeredSolution {
             section == CLEAR_SECTION ? "a version 3 removal" : "a version 3 placement");
         splitCut(columnKey, x, z, y, section);
         if (section == CLEAR_SECTION) {
-          solution.emit(cell, null, List.of(material.content().block()));
+          solution.emit(cell, null, List.of(material.content().block()), false);
         } else {
-          solution.emit(cell, material, solution.fillOver);
+          solution.emit(cell, material, solution.fillOver, false);
         }
       }
     }
@@ -431,7 +456,7 @@ final class LayeredSolution {
         if (solution.file.version >= Payload.RESTORATIONS_VERSION) {
           occupy(columnKey, lower, "a ground cut");
         }
-        solution.emit(lower, null, solution.natural);
+        solution.emitCut(lower);
       }
       // The allow-listed map has no remove operation. An exhausted cut has no remaining box.
       if (y == cut.max().y()) {

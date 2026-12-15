@@ -52,6 +52,7 @@ final class SolveHistory {
   private static final BlockState CLEAR = new BlockState(AIR, Map.of());
   private final IntactGround acceptedOriginals;
   private final StoreJob job;
+  private final AcceptedSolution acceptedSolution;
   private final PlantingPredecessors acceptedPlantings;
   private final DefaultBlockStates defaults;
   // Job-local membership keeps the first captured-state check separate from persisted history.
@@ -68,6 +69,7 @@ final class SolveHistory {
       Problem problem) {
     this.acceptedOriginals = acceptedOriginals;
     this.job = job;
+    this.acceptedSolution = acceptedSolution;
     acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
     defaults = new DefaultBlockStates(problem);
   }
@@ -161,15 +163,7 @@ final class SolveHistory {
   /// A placement consumes the cut at its cell, so only the placement's guard applies there.
   private void recordLayeredWrites(Ground survey, List<Layered> rows, Set<Cell> placementCells) {
     for (var row : rows) {
-      for (long y = (long) row.targetY() + 1; y <= row.intactY(); y++) {
-        var captured = touch(survey, row.x(), (int) y, row.z(), CLEAR);
-        if (!cutAllows(survey, captured.block())) {
-          var cell = new Cell(row.x(), row.z(), (int) y);
-          if (!placementCells.contains(cell)) {
-            requireGuard(survey, cell, captured, CLEAR);
-          }
-        }
-      }
+      recordCut(survey, row, placementCells);
       for (var run : row.runs()) {
         var target = defaults.forWrite(run.material(), new Cell(row.x(), row.z(), run.low()));
         for (long y = run.low(); y <= run.high(); y++) {
@@ -180,6 +174,40 @@ final class SolveHistory {
         }
       }
     }
+  }
+
+  /// A planting guard needs accepted ownership as well as the permission and exact state checked by
+  /// touch. A placement that consumes the cut still uses its own guard.
+  private void recordCut(Ground survey, Layered row, Set<Cell> placementCells) {
+    if (row.targetY() >= row.intactY()) return;
+    var column = acceptedOriginals.columns.get(key(row.x(), row.z()));
+    for (long y = (long) row.targetY() + 1; y <= row.intactY(); y++) {
+      var previous = column == null ? null : column.writes().get((int) y);
+      var captured = touch(survey, row.x(), (int) y, row.z(), CLEAR);
+      if (cutAllows(survey, captured.block())) continue;
+      var cell = new Cell(row.x(), row.z(), (int) y);
+      if (placementCells.contains(cell)) continue;
+      if (matchesFormerPlanting(cell, captured, previous)
+          && !captured.equals(column.original((int) y))) {
+        sourceGuards.add(new SourceGuard(cell, captured));
+      } else {
+        requireGuard(survey, cell, captured, CLEAR);
+      }
+    }
+  }
+
+  /// The paired cut must already contain the cell. On the first transition, the paired placement
+  /// and saved target establish its applied state. On replay, the guard and saved witness must
+  /// agree exactly while the saved target is air.
+  private boolean matchesFormerPlanting(Cell cell, BlockState captured, Write previous) {
+    if (previous == null || acceptedSolution == null || !acceptedSolution.containsCut(cell)) {
+      return false;
+    }
+    var planted = acceptedPlantings.appliedState(cell.x(), cell.y(), cell.z());
+    if (captured.equals(planted)) return true;
+    return CLEAR.equals(previous.target())
+        && captured.equals(previous.witnessed())
+        && captured.equals(acceptedSolution.plantingCutPredecessor(cell));
   }
 
   /// Records the resulting air, rather than the expected material, for each removal.
