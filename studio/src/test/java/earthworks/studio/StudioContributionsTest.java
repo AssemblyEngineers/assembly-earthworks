@@ -54,7 +54,6 @@ class StudioContributionsTest {
                 "pad",
                 "solve.details",
                 "solve.show-folder",
-                "solve.copy-command",
                 "solve.open-receipt",
                 "solve.copy-report"),
             List.copyOf(host.actions.keySet()));
@@ -514,7 +513,8 @@ class StudioContributionsTest {
   void solveFailuresStayInDetailsUntilTheNextAttempt() throws Exception {
     var module = new EarthworksStudio();
     var host = new ReviewWorkspace(new TestTokens());
-    String refused = "Archive the old-format ground in .ae/stores/earthworks.";
+    host.appliedReceipts.put("grade", new SiteFiles.NotApplied());
+    String refused = "This site has old-format earthworks ground.";
     String finding = "java.lang.IllegalArgumentException: invalid solver store";
     String failed = finding + " The job failed, so there is no result to preview.";
 
@@ -540,24 +540,19 @@ class StudioContributionsTest {
                 .findFirst()
                 .orElseThrow();
         assertFalse(folder.isBorderPainted());
-        assertTrue(
-            components(controls, javax.swing.JButton.class)
-                .filter(button -> "Copy archive command".equals(button.getText()))
-                .findFirst()
-                .orElseThrow()
-                .isBorderPainted());
+        assertTrue(host.actions.get("solve.show-folder").unavailableReason().get().isEmpty());
         folder.doClick();
         assertEquals(1, host.shownLegacyStore);
         var details = textArea(host, "earthworks-solve-details");
         var toggle =
             components(controls, javax.swing.JToggleButton.class).findFirst().orElseThrow();
         assertFalse(toggle.isBorderPainted());
+        assertFalse(toggle.isVisible());
+        assertTrue(host.solveStatus.orElseThrow().detailAction().isEmpty());
         assertFalse(details.isVisible());
-        toggle.doClick();
-        assertTrue(
-            details
-                .getText()
-                .contains("mv .ae/stores/earthworks .ae/earthworks-saved-ground-archive"));
+        assertTrue(details.getText().isEmpty());
+        host.actions.get("solve.details").run().run();
+        assertFalse(details.isVisible());
 
         host.siteFilesChanged();
         host.drain();
@@ -585,44 +580,93 @@ class StudioContributionsTest {
   }
 
   @Test
-  void appliedEarthworkOpensItsReceiptBeforeOfferingTheArchive() throws Exception {
+  void oneEarthworksReceiptCannotAuthorizeArchivingTheSiteStore() throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var copied = new ArrayList<String>();
+    var module = new EarthworksStudio(copied::add);
+    host.legacyStore = true;
+    host.appliedReceipts.put("grade", new SiteFiles.NotApplied());
+    host.appliedReceipts.put("bank", new SiteFiles.Applied("receipt-bank", Optional.empty()));
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer("bank.ae", "earthwork bank { areas = [] }");
+      host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
+      module.start(host);
+      try {
+        host.drain();
+
+        assertFalse(host.actions.containsKey("solve.copy-command"));
+        assertFalse(solveButton(host).isEnabled());
+        var note = textArea(host, "earthworks-solve-note").getText();
+        assertTrue(note.contains("every earthwork with ground in .ae/stores/earthworks"));
+        assertTrue(
+            note.contains("Roll back all remaining legacy changes before moving the folder"));
+        var openReceipt = host.actions.get("solve.open-receipt");
+        assertTrue(openReceipt.unavailableReason().get().isPresent());
+        openReceipt.run().run();
+        host.actions.get("solve.show-folder").run().run();
+        host.drain();
+
+        assertEquals(1, host.shownLegacyStore);
+        assertTrue(host.openedReceipts.isEmpty());
+        assertTrue(copied.isEmpty());
+
+        host.select("bank", "bank.ae", Map.of("solved", Workspace.SolveState.ABSENT));
+        host.drain();
+        assertFalse(solveButton(host).isEnabled());
+        assertTrue(openReceipt.unavailableReason().get().isEmpty());
+        openReceipt.run().run();
+        host.drain();
+        assertEquals(List.of("receipt-bank"), host.openedReceipts);
+      } finally {
+        module.close();
+      }
+    });
+  }
+
+  @Test
+  void appliedEarthworkOffersItsReceiptAndExactRollbackCommand() throws Exception {
     var host = new ReviewWorkspace(new TestTokens());
     var copied = new ArrayList<String>();
     var module = new EarthworksStudio(copied::add);
     var receipt = "r-000000000123";
     var rollback = "ae rollback r-000000000123 --server earthworks";
     host.legacyStore = true;
-    host.appliedReceipt = new SiteFiles.Applied(receipt, Optional.of(rollback));
+    host.appliedReceipts.put("grade", new SiteFiles.Applied(receipt, Optional.of(rollback)));
 
     SwingUtilities.invokeAndWait(() -> {
       host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
       module.start(host);
       host.drain();
       try {
-        assertTrue(outcome(host).getText().contains("earlier changes are still in the world"));
+        assertTrue(outcome(host).getText().contains("apply receipt with no verified rollback"));
         assertFalse(solveButton(host).isEnabled());
-        assertTrue(host.actions.get("solve.copy-command").unavailableReason().get().isPresent());
-        host.actions.get("solve.open-receipt").run().run();
+        assertEquals(Optional.of("solve.details"), host.solveStatus.orElseThrow().detailAction());
+        host.actions.get("solve.details").run().run();
+        var details = textArea(host, "earthworks-solve-details");
+        assertTrue(details.isVisible());
+        assertEquals(rollback, details.getText());
+
+        var openReceipt = host.actions.get("solve.open-receipt");
+        openReceipt.run().run();
         host.drain();
         assertEquals(List.of(receipt), host.openedReceipts);
         assertEquals(List.of(), copied);
 
         host.receiptViewAvailable = false;
-        host.actions.get("solve.open-receipt").run().run();
+        openReceipt.run().run();
         host.drain();
         assertEquals(List.of(rollback), copied);
 
-        host.appliedReceipt = new SiteFiles.NotApplied();
-        host.actions.get("solve.show-folder").run().run();
+        host.appliedReceipts.put("grade", new SiteFiles.NotApplied());
+        openReceipt.run().run();
         host.drain();
-        assertEquals(EarthworkInspector.LEGACY_SUMMARY, outcome(host).getText());
-        assertTrue(
-            textArea(host, "earthworks-solve-note")
-                .getText()
-                .contains("captures the ground fresh"));
-        host.actions.get("solve.copy-command").run().run();
-        host.drain();
-        assertEquals(List.of(rollback, EarthworkInspector.ARCHIVE_COMMAND), copied);
+        assertEquals("This site has old-format earthworks ground.", outcome(host).getText());
+        assertEquals(List.of(receipt, receipt), host.openedReceipts);
+        assertEquals(List.of(rollback), copied);
+        assertTrue(openReceipt.unavailableReason().get().isPresent());
+        assertTrue(host.solveStatus.orElseThrow().detailAction().isEmpty());
+        assertFalse(details.isVisible());
       } finally {
         module.close();
       }
@@ -634,19 +678,135 @@ class StudioContributionsTest {
     var host = new ReviewWorkspace(new TestTokens());
     var module = new EarthworksStudio();
     host.legacyStore = true;
-    host.appliedReceipt = new SiteFiles.Unknown();
 
     SwingUtilities.invokeAndWait(() -> {
       host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
       module.start(host);
       host.drain();
       try {
-        assertEquals("No record of whether these changes were applied.", outcome(host).getText());
+        assertEquals(
+            "Studio cannot verify whether this earthwork's earlier changes are still applied.",
+            outcome(host).getText());
         var note = textArea(host, "earthworks-solve-note").getText();
-        assertTrue(note.contains("roll them back first"));
-        assertTrue(note.contains("Archive the old-format ground in .ae/stores/earthworks"));
+        assertTrue(
+            note.contains(
+                "If a receipt is unavailable, verify whether those changes are still in the world."));
         assertFalse(solveButton(host).isEnabled());
         assertTrue(host.actions.get("solve.open-receipt").unavailableReason().get().isPresent());
+        assertTrue(host.actions.get("solve.show-folder").unavailableReason().get().isEmpty());
+        assertTrue(host.solveStatus.orElseThrow().detailAction().isEmpty());
+      } finally {
+        module.close();
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @CsvSource({"bank, bank.ae", "grade, moved.ae"})
+  void legacyActionsStayWithTheElementAndFileThatOfferedThem(String element, String file)
+      throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    host.legacyStore = true;
+    host.appliedReceipts.put("grade", new SiteFiles.Applied("receipt-before", Optional.empty()));
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer(file, "earthwork " + element + " { areas = [] }");
+      host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
+      // Another host listener can activate a command before Earthworks receives the selection.
+      var earlier = host.selection().listen(_ -> host.actions.get("solve.show-folder").run().run());
+      try {
+        module.start(host);
+        host.drain();
+        var openReceipt = host.actions.get("solve.open-receipt");
+        openReceipt.run().run();
+        host.work();
+
+        host.appliedReceipts.put(element, new SiteFiles.Applied("receipt-after", Optional.empty()));
+        host.select(element, file, Map.of("solved", Workspace.SolveState.ABSENT));
+        host.drain();
+
+        assertEquals(0, host.shownLegacyStore);
+        assertTrue(host.openedReceipts.isEmpty());
+        assertTrue(openReceipt.unavailableReason().get().isEmpty());
+        openReceipt.run().run();
+        host.drain();
+        assertEquals(List.of("receipt-after"), host.openedReceipts);
+      } finally {
+        earlier.close();
+        module.close();
+      }
+    });
+  }
+
+  @Test
+  void openingAReceiptUsesFreshEvidenceEvenWhenTheFolderIsOpenedAgain() throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    host.legacyStore = true;
+    host.appliedReceipts.put("grade", new SiteFiles.Applied("receipt-before", Optional.empty()));
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
+      module.start(host);
+      try {
+        host.drain();
+        var showFolder = host.actions.get("solve.show-folder");
+        showFolder.run().run();
+        host.work();
+
+        host.appliedReceipts.put("grade", new SiteFiles.Applied("receipt-after", Optional.empty()));
+        host.actions.get("solve.open-receipt").run().run();
+        showFolder.run().run();
+        host.drain();
+
+        assertEquals(2, host.shownLegacyStore);
+        assertEquals(List.of("receipt-after"), host.openedReceipts);
+      } finally {
+        module.close();
+      }
+    });
+  }
+
+  @Test
+  void legacyGroundKeepsTheAcceptedSurfaceReviewableUntilTheSiteIsMigrated() throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    var current = LayeredFixture.solution(2);
+    var proposed = LayeredFixture.solution(3, new FrozenSurface.Column(8, 5, -61, -57));
+    var ground = new byte[] {1};
+    host.legacyStore = true;
+    host.appliedReceipts.put("grade", new SiteFiles.NotApplied());
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.binary.put("data/solved/grade.solved", current);
+      host.binary.put("data/stores/earthworks/grade/ground.aeground", ground);
+      module.start(host);
+      try {
+        host.drain();
+        assertFalse(solveButton(host).isEnabled());
+        assertSavedColumnAt(host, 5);
+        var selection = host.selection().current();
+        var points = List.of(new Workspace.Point(4, 0, 5), new Workspace.Point(7, 0, 5));
+        host.finish(
+            "section", new Viewport.Finished(points, selection, selection, Optional.empty()));
+        host.drain();
+        assertEquals("Target", host.profiles.get("terrain-section").lines().getLast().label());
+
+        // The builder has verified all affected earthworks and archived the legacy folder.
+        host.legacyStore = false;
+        host.actions.get("solve.show-folder").run().run();
+        host.drain();
+
+        assertTrue(solveButton(host).isEnabled());
+        assertSame(current, host.binary.get("data/solved/grade.solved"));
+        assertSame(ground, host.binary.get("data/stores/earthworks/grade/ground.aeground"));
+        openSolveReview(host, proposed);
+        host.binary.put("data/solved/grade.solved", proposed);
+        host.decide("accepted");
+        host.drain();
+        assertSavedColumnAt(host, 8);
+        assertEquals("Solved", textArea(host, "earthworks-solve-state").getText());
       } finally {
         module.close();
       }

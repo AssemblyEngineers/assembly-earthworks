@@ -30,6 +30,7 @@ public final class EarthworksStudio implements StudioModule {
   private EarthworkInspector inspector;
   private SolveStops stops;
   private Registration reading;
+  private Registration legacyReading;
   private Registration sectionReading;
   private Registration detailsSection;
   // The address belongs to the current read even before it produces a selected earthwork.
@@ -66,6 +67,12 @@ public final class EarthworksStudio implements StudioModule {
   /// Site and module identity are implicit in the owning Studio lifetime.
   private record ElementAddress(String file, String element) {}
 
+  /// A folder refresh must not supersede an explicit request to open a receipt.
+  private enum LegacyCheck {
+    REFRESH,
+    OPEN_RECEIPT
+  }
+
   @Override
   public void start(StudioContext supplied) {
     context = supplied;
@@ -92,7 +99,6 @@ public final class EarthworksStudio implements StudioModule {
             context.tokens(),
             solve,
             this::showLegacyGround,
-            this::copyGroundArchiveCommand,
             this::openRollbackReceipt);
     stops = new SolveStops(context);
     lifetime.own(stops);
@@ -232,59 +238,77 @@ public final class EarthworksStudio implements StudioModule {
     if (selected != null
         && !selected.legacyStore()
         && stops.current(false).status() == SolveStops.Status.UNAVAILABLE) {
-      checkLegacyGround(_ -> {});
+      checkLegacyGround(LegacyCheck.REFRESH);
     }
   }
 
   private void showLegacyGround() {
-    if (!lifetime.isOpen()) return;
+    var address = readAddress;
+    if (selected == null || !isCurrentSelection(address)) return;
     context.siteFiles().showLegacyStore();
-    checkLegacyGround(_ -> {});
-  }
-
-  private void copyGroundArchiveCommand() {
-    checkLegacyGround(receipt -> {
-      if (!(receipt instanceof SiteFiles.Applied)) {
-        clipboard.accept(EarthworkInspector.ARCHIVE_COMMAND);
-      }
-    });
+    if (isCurrentSelection(address)) checkLegacyGround(LegacyCheck.REFRESH);
   }
 
   private void openRollbackReceipt() {
-    checkLegacyGround(receipt -> {
-      if (receipt instanceof SiteFiles.Applied applied
-          && !context.siteFiles().openReceipt(applied.receiptId())) {
-        applied.rollbackCommand().ifPresent(clipboard);
-      }
-    });
+    if (selected != null && selected.legacyReceipt().orElse(null) instanceof SiteFiles.Applied)
+      checkLegacyGround(LegacyCheck.OPEN_RECEIPT);
   }
 
-  /// Rechecks receipt evidence before handing over a command, and drops results for old selections.
-  private void checkLegacyGround(Consumer<SiteFiles.AppliedReceipt> action) {
-    var requested = selected;
-    if (!lifetime.isOpen() || requested == null) return;
+  /// A receipt recheck belongs to the current design read, including its file and site. Only the
+  /// latest check may publish receipt evidence or open a receipt.
+  private void checkLegacyGround(LegacyCheck check) {
+    var address = readAddress;
+    if (selected == null || !isCurrentSelection(address)) return;
+    if (legacyReading != null) {
+      if (check == LegacyCheck.REFRESH) return;
+      legacyReading.close();
+    }
+    String element = selected.name();
     var files = context.siteFiles();
-    lifetime.submit(
-        context.background(),
-        () ->
-            files.legacyStorePresent()
-                ? Optional.of(files.appliedReceipt(requested.name()))
-                : Optional.<SiteFiles.AppliedReceipt>empty(),
-        receipt -> {
-          if (selected != requested) return;
-          if (receipt.isEmpty()) {
-            reload();
-            return;
-          }
-          var current = receipt.orElseThrow();
-          var verified = requested.withLegacyReceipt(current);
-          selected = verified;
-          render();
-          if (lifetime.isOpen() && selected == verified) action.accept(current);
-        },
-        failure -> {
-          if (selected == requested) failed(failure);
-        });
+    legacyReading =
+        lifetime.submit(
+            context.background(),
+            () ->
+                files.legacyStorePresent()
+                    ? Optional.of(files.appliedReceipt(element))
+                    : Optional.<SiteFiles.AppliedReceipt>empty(),
+            receipt -> {
+              legacyReading = null;
+              if (!isCurrentSelection(address)) return;
+              if (receipt.isEmpty()) {
+                reload();
+                return;
+              }
+              var current = receipt.orElseThrow();
+              var verified = selected.withLegacyReceipt(current);
+              selected = verified;
+              render();
+              if (check == LegacyCheck.OPEN_RECEIPT
+                  && current instanceof SiteFiles.Applied applied
+                  && legacyReading == null
+                  && selected == verified
+                  && isCurrentSelection(address)) revealReceipt(files, address, applied);
+            },
+            failure -> {
+              legacyReading = null;
+              if (isCurrentSelection(address)) failed(failure);
+            });
+  }
+
+  /// If Studio cannot navigate to this receipt, hand over only its exact recorded command.
+  private void revealReceipt(SiteFiles files, ElementAddress address, SiteFiles.Applied receipt) {
+    if (!files.openReceipt(receipt.receiptId()) && isCurrentSelection(address))
+      receipt.rollbackCommand().ifPresent(clipboard);
+  }
+
+  /// Selection notifications can be delayed. A matching name in another file is another address.
+  private boolean isCurrentSelection(ElementAddress address) {
+    if (!lifetime.isOpen() || address == null || address != readAddress) return false;
+    var elements = context.selection().current().elements();
+    if (elements.size() != 1) return false;
+    var element = elements.getFirst();
+    return address.element().equals(element.id())
+        && element.file().filter(address.file()::equals).isPresent();
   }
 
   /// The host already applied the append and may have invalidated the selection read. Retain the
@@ -334,6 +358,10 @@ public final class EarthworksStudio implements StudioModule {
     designFailure = "";
     unreadable = false;
     if (reading != null) reading.close();
+    if (legacyReading != null) {
+      legacyReading.close();
+      legacyReading = null;
+    }
     if (sectionReading != null) sectionReading.close();
     section.publish(List.of());
     selected = null;

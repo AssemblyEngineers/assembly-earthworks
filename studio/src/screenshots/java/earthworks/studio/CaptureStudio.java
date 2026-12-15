@@ -26,6 +26,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.PaletteCapture;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Tokens;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -301,26 +302,25 @@ final class CaptureStudio {
   private static void captureSolveFailures(
       ReviewWorkspace host, JComponent inspector, String suffix) throws IOException {
     var button = find(inspector, JButton.class, "earthworks-solve");
-    String refusal = "Archive the old-format ground in .ae/stores/earthworks.";
+    String refusal = "This site has old-format earthworks ground.";
+    host.appliedReceipts.put("grade", new SiteFiles.NotApplied());
     button.doClick();
     host.refuseLegacyStore();
     host.drain();
-    capture(inspector, 420, 280, "solve-refused-" + suffix);
+    capture(inspector, 420, 320, "solve-refused-" + suffix);
     assertOutcomeFits(inspector, refusal, "Solve unavailable");
     if (button.isEnabled() || !refusal.equals(button.getToolTipText()))
       throw new AssertionError("Solve must be unavailable while the old folder remains.");
     if (!find(inspector, JTextArea.class, "earthworks-solve-note")
         .getText()
-        .equals("Keep the saved solution and its current ground in data/ in place."))
+        .contains("Leave any saved solutions and paired ground in data/ where they are."))
       throw new AssertionError("Archived and current ground must be distinct.");
     assertAdjacent(
         find(inspector, JTextArea.class, "earthworks-solve-state").getParent(), "Fill", "20");
     var details =
         find(inspector, javax.swing.JToggleButton.class, "earthworks-solve-details-toggle");
-    details.doClick();
-    capture(inspector, 420, 295, "solve-refused-details-" + suffix);
-    if (!find(inspector, JTextArea.class, "earthworks-solve-details").getText().contains("mv "))
-      throw new AssertionError("The disclosed repair does not include the move command.");
+    if (details.isVisible())
+      throw new AssertionError("Unexpected command in legacy recovery details.");
     host.legacyStore = false;
     host.siteFilesChanged();
     host.drain();

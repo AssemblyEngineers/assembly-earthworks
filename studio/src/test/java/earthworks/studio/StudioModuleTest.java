@@ -86,7 +86,7 @@ class StudioModuleTest {
     var module = new EarthworksStudio();
     SwingUtilities.invokeAndWait(() -> {
       host.legacyStore = true;
-      host.appliedReceipt = new SiteFiles.Applied("receipt-1", Optional.empty());
+      host.appliedReceipts.put("grade", new SiteFiles.Applied("receipt-1", Optional.empty()));
       module.start(host);
       host.drain();
       host.actions.get("solve.open-receipt").run().run();

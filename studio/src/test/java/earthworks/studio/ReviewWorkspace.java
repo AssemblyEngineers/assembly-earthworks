@@ -75,7 +75,7 @@ final class ReviewWorkspace implements StudioContext {
   IOException directoryReadFailure;
   boolean legacyStore;
   int shownLegacyStore;
-  SiteFiles.AppliedReceipt appliedReceipt = new SiteFiles.NotApplied();
+  final Map<String, SiteFiles.AppliedReceipt> appliedReceipts = new LinkedHashMap<>();
   final List<String> openedReceipts = new ArrayList<>();
   boolean receiptViewAvailable = true;
   private Jobs.Preview review;
@@ -462,18 +462,21 @@ final class ReviewWorkspace implements StudioContext {
 
       @Override
       public boolean legacyStorePresent() {
+        if (SwingUtilities.isEventDispatchThread()) throw new AssertionError("Store check on EDT");
         return legacyStore;
       }
 
       @Override
       public void showLegacyStore() {
+        if (!SwingUtilities.isEventDispatchThread())
+          throw new AssertionError("Legacy folder opened off EDT");
         shownLegacyStore++;
       }
 
       @Override
       public SiteFiles.AppliedReceipt appliedReceipt(String element) {
         if (SwingUtilities.isEventDispatchThread()) throw new AssertionError("Receipt read on EDT");
-        return appliedReceipt;
+        return appliedReceipts.getOrDefault(element, new SiteFiles.Unknown());
       }
 
       @Override

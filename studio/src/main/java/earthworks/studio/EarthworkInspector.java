@@ -35,17 +35,17 @@ import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Tokens;
-import org.assemblyengine.studio.api.Workspace;
 
 /// Keeps the solve state and its counts together without hiding the Solve action.
 final class EarthworkInspector {
-  static final String LEGACY_SUMMARY = "Archive the old-format ground in .ae/stores/earthworks.";
-  private static final String KEEP_CURRENT =
-      "Keep the saved solution and its current ground in data/ in place.";
-  static final String ARCHIVE_COMMAND =
-      "test ! -e .ae/earthworks-saved-ground-archive && "
-          + "test ! -L .ae/earthworks-saved-ground-archive && "
-          + "mv .ae/stores/earthworks .ae/earthworks-saved-ground-archive";
+  /// Studio can show an element's receipt, but the private store can contain other earthworks.
+  private static final String LEGACY_GUIDANCE =
+      "Check the receipts for every earthwork with ground in .ae/stores/earthworks."
+          + " If a receipt is unavailable, verify whether those changes are still in the world."
+          + " Roll back all remaining legacy changes before moving the folder to an unused backup"
+          + " location. Leave any saved solutions and paired ground in data/ where they are."
+          + " Then solve again.";
+
   private static final String FAILED_SUMMARY =
       "Earthworks could not read the files for this solve.";
 
@@ -60,7 +60,6 @@ final class EarthworkInspector {
   private final JPanel repairActions = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
   private final JToggleButton detailToggle = new JToggleButton("Details");
   private final JButton copyReport;
-  private final JButton copyCommand;
   private final JButton showFolder;
   private final JButton rollbackReceipt;
   private final SolveContent solveContent = new SolveContent();
@@ -86,14 +85,12 @@ final class EarthworkInspector {
       Tokens tokens,
       Contributions.Action solve,
       Runnable openFolder,
-      Runnable copyArchiveCommand,
       Runnable openRollbackReceipt) {
     this.tokens = tokens;
     this.solve = solve;
     solveRow = controls.row("", solveContent);
     solveButton = compactButton(solve.title());
     copyReport = compactButton("Copy");
-    copyCommand = compactButton("Copy archive command");
     showFolder = compactButton("Show folder");
     rollbackReceipt = compactButton("Open receipt");
     ((FlowLayout) repairActions.getLayout()).setHgap(tokens.size("space-4"));
@@ -124,15 +121,12 @@ final class EarthworkInspector {
     detailToggle.addActionListener(_ -> showDetails(detailToggle.isSelected()));
     showFolder.setActionCommand("solve.show-folder");
     showFolder.addActionListener(_ -> openFolder.run());
-    copyCommand.setActionCommand("solve.copy-command");
-    copyCommand.addActionListener(_ -> copyArchiveCommand.run());
     rollbackReceipt.setActionCommand("solve.open-receipt");
     rollbackReceipt.addActionListener(_ -> openRollbackReceipt.run());
     copyReport.setActionCommand("solve.copy-report");
     copyReport.addActionListener(_ -> copy(solveDetail.getText()));
     repairActions.setOpaque(false);
     repairActions.add(rollbackReceipt);
-    repairActions.add(copyCommand);
     repairActions.add(showFolder);
     repairActions.add(detailToggle);
     repairActions.add(copyReport);
@@ -151,12 +145,8 @@ final class EarthworkInspector {
   List<Contributions.Action> repairCommands() {
     return List.of(
         repairCommand(
-            detailToggle, "Solve details", "Show the original solver report or recovery command."),
+            detailToggle, "Solve details", "Show the solve report or recorded rollback command."),
         repairCommand(showFolder, "Show folder", "Open the old saved ground folder."),
-        repairCommand(
-            copyCommand,
-            "Copy archive command",
-            "Copy the command for archiving the old saved ground."),
         repairCommand(
             rollbackReceipt,
             "Open receipt",
@@ -173,10 +163,16 @@ final class EarthworkInspector {
         Optional.empty(),
         Optional.empty(),
         () ->
-            repair.isVisible() && button.isVisible()
+            offers(button)
                 ? Optional.empty()
                 : Optional.of("Select an earthwork that offers this repair."),
-        () -> button.doClick(0));
+        () -> {
+          if (offers(button)) button.doClick(0);
+        });
+  }
+
+  private boolean offers(AbstractButton button) {
+    return repair.isVisible() && button.isVisible();
   }
 
   JPanel panel() {
@@ -346,8 +342,8 @@ final class EarthworkInspector {
 
   /// No saved heights are reported as zero, and no successful solve erases an engine diagnostic.
   void render(Snapshot view) {
-    updateSolve(view);
     updateOutcome(view);
+    updateSolve(view);
     if (previous == null
         || previous.surface() != view.surface()
         || previous.terrain() != view.terrain()
@@ -381,11 +377,11 @@ final class EarthworkInspector {
         legacy
             ? legacyHeadline(receipt)
             : failed ? failureHeadline(view.attempt().detail()) : view.groundIssue();
-    String note = legacy ? legacyNote(view.selection(), receipt) : "";
+    String note = legacy ? LEGACY_GUIDANCE : "";
     String detail =
         receipt instanceof SiteFiles.Applied applied
             ? applied.rollbackCommand().orElse("")
-            : legacy ? ARCHIVE_COMMAND : failed ? view.attempt().detail() : "";
+            : failed ? view.attempt().detail() : "";
     boolean changed =
         !headline.equals(solveOutcome.getText())
             || !note.equals(solveNote.getText())
@@ -409,7 +405,6 @@ final class EarthworkInspector {
     detailToggle.setVisible(!detail.isBlank());
     showFolder.setVisible(legacy);
     rollbackReceipt.setVisible(receipt instanceof SiteFiles.Applied);
-    copyCommand.setVisible(legacy && !(receipt instanceof SiteFiles.Applied));
     if (changed) showDetails(false);
     repair.setVisible(view.selection() != null && !headline.isEmpty());
   }
@@ -422,23 +417,10 @@ final class EarthworkInspector {
 
   static String legacyHeadline(SiteFiles.AppliedReceipt receipt) {
     return switch (receipt) {
-      case SiteFiles.Applied _ -> "This earthwork's earlier changes are still in the world.";
-      case SiteFiles.NotApplied _ -> LEGACY_SUMMARY;
-      case SiteFiles.Unknown _ -> "No record of whether these changes were applied.";
-    };
-  }
-
-  /// Never asks a builder to recapture terrain that still contains earlier earthwork changes.
-  private static String legacyNote(SelectedEarthwork selection, SiteFiles.AppliedReceipt receipt) {
-    return switch (receipt) {
-      case SiteFiles.Applied _ ->
-          "Roll back those changes first. Then archive the old-format ground in .ae/stores/earthworks and solve again.";
-      case SiteFiles.NotApplied _ ->
-          selection != null && selection.solveState().orElse(null) == Workspace.SolveState.ABSENT
-              ? "Solve again after archiving. The next solve captures the ground fresh."
-              : KEEP_CURRENT;
+      case SiteFiles.Applied _ -> "This earthwork has an apply receipt with no verified rollback.";
+      case SiteFiles.NotApplied _ -> "This site has old-format earthworks ground.";
       case SiteFiles.Unknown _ ->
-          "If earlier changes are still in the world, roll them back first. Archive the old-format ground in .ae/stores/earthworks before solving again.";
+          "Studio cannot verify whether this earthwork's earlier changes are still applied.";
     };
   }
 
@@ -490,7 +472,7 @@ final class EarthworkInspector {
                     selection.name(),
                     standing,
                     Optional.of(solve.id()),
-                    attempt == Status.UNAVAILABLE || attempt == Status.FAILED
+                    detailToggle.isVisible()
                         ? Optional.of(detailToggle.getActionCommand())
                         : Optional.empty(),
                     Optional.empty()));

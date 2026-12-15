@@ -434,12 +434,14 @@ from a checkpoint that includes the accepted pair. The automatic checkpoint befo
 acceptance contains the earlier files. Recovering the pair preserves the evidence
 needed to restore ground the current design no longer touches.
 
-An old-format store under `.ae/stores/earthworks` is a separate recovery case. If the
-earlier work is still applied, use the Engine receipt to roll it back before archiving
-the legacy store and solving again. In Studio, **Open receipt** uses the recorded
-apply receipt when one is available. If the receipt status is unknown, establish whether
-the earlier changes are still present before relying on a fresh capture. Keep any
-current solution and paired ground under `data/` in place.
+The old-format store at `.ae/stores/earthworks` is shared by all earthworks in the site.
+In Studio, **Show folder** reveals the store and **Open receipt** opens the selected
+earthwork's recorded apply receipt when available. Check every earthwork with legacy
+ground in that folder. If a receipt is unavailable, establish whether that earthwork's
+earlier changes are still present. Use the Engine receipts to roll back any remaining
+legacy changes. Once all affected earthworks are clear, move `.ae/stores/earthworks`
+from this site to an unused backup location, then solve again. Keep any current
+solutions and paired ground under `data/` in place.
 
 ## Design inputs
 
