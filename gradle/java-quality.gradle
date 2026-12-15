@@ -18,7 +18,11 @@ sourceRoots.add(fileTree('tests') { include '*.java' })
 def formatters = allprojects.collect { project ->
     project.tasks.matching { it.name == 'spotlessApply' }
 }
-tasks.withType(Checkstyle).configureEach { mustRunAfter formatters }
+tasks.withType(Checkstyle).configureEach {
+    mustRunAfter formatters
+    // Reports contain absolute source paths, so cache entries belong to one checkout.
+    inputs.property('reportSourceRoot', layout.projectDirectory.asFile.canonicalPath)
+}
 
 def javaQuality = tasks.register('javaQuality', Checkstyle) {
     group = 'verification'
