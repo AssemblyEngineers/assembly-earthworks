@@ -16,8 +16,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.junit.jupiter.api.Test;
@@ -287,6 +289,79 @@ class LevelReachTest {
   }
 
   @Test
+  void anOversizedDraftGetsASolveMessageAndASmallerNearbyDraftCanStillBeChecked() throws Exception {
+    var columns = new ArrayList<SurveyedGround.Column>();
+    survey(columns, 0, 199, 0, 199);
+    survey(columns, 220, 230, 0, 10);
+    var ground = new SurveyedGround(-128, 144, true, List.copyOf(columns));
+    var text =
+        """
+        earthwork grade {
+          areas = [{ box = { min = [0, -128, 0] max = [199, 144, 199] } },
+                   { box = { min = [220, -128, 0] max = [230, 144, 10] } }]
+          cut_slope = 1
+          fill_slope = 1
+          shoreline = change
+        }
+        """;
+    var block = DesignFile.read(text).earthwork("grade").orElseThrow();
+    var settings =
+        new Contributions.LevelSettings(
+            Map.of(), Map.of("earthworks", boundSettings(block)), Optional.of(List.of()));
+    var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
+    var pad = new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
+    var broad = Optional.of(new Contributions.Footprint(98, 100, 98, 100));
+    var local = Optional.of(new Contributions.Footprint(225, 5, 225, 5));
+
+    SwingUtilities.invokeAndWait(() -> {
+      int[] refreshes = {0};
+      try (var lifetime = new StudioLifetime();
+          var reach = new LevelReach(host.background(), () -> refreshes[0]++, lifetime)) {
+        reach.select("grade", design(text), false, true);
+        reach.ground(ground);
+
+        assertEquals(Optional.empty(), reach.levelRange(pad, broad, settings));
+        host.work();
+        reach.cancelLevelRange(pad, broad);
+        host.deliver();
+        assertEquals(0, refreshes[0]);
+
+        assertEquals(Optional.empty(), reach.levelRange(pad, broad, settings));
+        host.drain();
+        var unchecked =
+            new Contributions.UncheckedLevel(
+                "Pad 1's slopes span too much ground for Studio to check. Solve to check its level.");
+        assertEquals(Optional.of(unchecked), reach.levelRange(pad, broad, settings));
+        assertEquals(1, refreshes[0]);
+
+        assertEquals(Optional.empty(), reach.levelRange(pad, local, settings));
+        host.drain();
+        assertEquals(
+            Optional.of(new Contributions.LevelRange(0, 10)),
+            reach.levelRange(pad, local, settings));
+        assertEquals(2, refreshes[0]);
+      }
+    });
+  }
+
+  @Test
+  void aSmallHeightChangeLimitKeepsALargeDraftCheckable() throws InterruptedException {
+    var columns = new ArrayList<SurveyedGround.Column>();
+    survey(columns, 0, 199, 0, 199);
+    var ground = new SurveyedGround(-128, 144, true, List.copyOf(columns));
+    var design =
+        """
+        earthwork grade {
+          areas = [{ box = { min = [0, -128, 0] max = [199, 144, 199] } }]
+          cut_slope = 1 fill_slope = 1 max_change = 1
+        }
+        """;
+    var center = new Contributions.Footprint(98, 100, 98, 100);
+
+    assertEquals(new Contributions.LevelRange(4, 6), reach(design, ground, true).drawn(0, center));
+  }
+
+  @Test
   void aNewPadIsJudgedByItsFootprint() throws InterruptedException {
     var reach =
         reach(HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 6 }]\n}\n");
@@ -474,17 +549,19 @@ class LevelReachTest {
         new Contributions.NoLevel("Pad 1's slopes can't reach Area 1's edge."), reach.existing(0));
   }
 
-  /// A conflict between other settings stops the solve whatever this pad's level, so it does not
-  /// make this pad's level unreachable. The other pad's slopes still shape what this one can reach.
+  /// An existing conflict leaves no final profile, and the picker can still allow level edits.
   @Test
-  void anotherPadsConflictDoesNotRefuseThisPad() throws InterruptedException {
+  void anotherPadsConflictLeavesTheFinalProfileUnchecked() throws InterruptedException {
     var reach =
         reach(
             HEAD
                 + " pads = [{ box = { min = [0, 0, 4] max = [0, 12, 4] } level = 9 },"
                 + " { box = { min = [5, 0, 5] max = [5, 12, 5] } level = 6 }]\n}\n");
 
-    assertInstanceOf(Contributions.LevelRange.class, reach.existing(1));
+    assertEquals(
+        new Contributions.UncheckedLevel(
+            "Existing grade constraints conflict around Pad 2. Solve to check its level."),
+        reach.existing(1));
   }
 
   @Test

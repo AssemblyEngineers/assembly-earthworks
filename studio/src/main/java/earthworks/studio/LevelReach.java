@@ -240,8 +240,10 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
               failure ->
                   finish(
                       flight,
-                      new Contributions.UncheckedLevel(
-                          "Studio could not check this pad level. Solve to check it.")));
+                      failure instanceof GradeWork.LimitReached
+                          ? PadGrade.workLimit(query.row())
+                          : new Contributions.UncheckedLevel(
+                              "Studio could not check this pad level. Solve to check it.")));
     } finally {
       if (active == flight && flight.work == null) active = null;
     }

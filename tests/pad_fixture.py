@@ -1,11 +1,12 @@
 """Compare the pad picker with the offline solver in one JUnit-owned test site."""
 
+import json
 import shutil
 import sys
 from pathlib import Path
 
 from fixture_acceptance import accept_fixture
-from fixture_capture import world
+from fixture_capture import AIR, changed_capture, save_capture, world
 from fixture_publication import private_site
 from fixture_runtime import ROOT
 from fixture_session import presentation_replies
@@ -13,13 +14,15 @@ from fixture_session import presentation_replies
 from fixture import run
 
 
-def prepare(site):
+def prepare(site, terrain="flat"):
     with private_site(ROOT / "build/fixture") as seed:
         shutil.copyfile(seed / "ae.lock", site / "ae.lock")
         shutil.copytree(seed / ".ae/components", site / ".ae/components")
+    edge, top = (111, 24) if terrain == "wide_step" else (15, 12)
     (site / "site.ae").write_text(
         'site pad_fixture { language = 1 uses = ["earthworks"]'
-        ' dimension = "minecraft:overworld" bounds = { min = [0,-64,0] max = [15,12,15] } }\n'
+        ' dimension = "minecraft:overworld" bounds = { min = [0,-64,0]'
+        f' max = [{edge},{top},{edge}] }} }}\n'
     )
 
 
@@ -35,10 +38,40 @@ def settings(ae, site):
             print(f"{field['name']}={field['effectiveValue']}")
 
 
-def solve(ae, site, operation):
+def ground(site, terrain):
+    if terrain == "flat":
+        return world(site, "stone", ground_y=5, soil_depth=2)
+    registry, snapshot = world(site, "stone", ground_y=6, soil_depth=2)
+    if terrain == "wide_step":
+        return registry, tile_wide_survey(site, snapshot)
+    removed = {(5, 6, 5): AIR}
+    if terrain == "recess":
+        removed[(5, 5, 5)] = AIR
+    elif terrain != "step":
+        raise ValueError(f"Unknown terrain {terrain}")
+    return registry, changed_capture(site, snapshot, removed)
+
+
+def tile_wide_survey(site, snapshot):
+    """Cover the 100-by-100 work area with a step at X49, Z50."""
+    directory = site / ".ae/snapshots"
+    stepped = changed_capture(site, snapshot, {(1, 6, 2): AIR})
+    flat = json.loads((directory / f"{snapshot}.json").read_bytes())
+    regular_chunk, = flat["chunks"]
+    stepped_chunk, = json.loads((directory / f"{stepped}.json").read_bytes())["chunks"]
+    flat["box"]["count_x"] = flat["box"]["count_z"] = 7
+    flat["chunks"] = [
+        dict(stepped_chunk if (cx, cz) == (3, 3) else regular_chunk, chunk=[cx, cz])
+        for cz in range(7)
+        for cx in range(7)
+    ]
+    return save_capture(directory, flat)
+
+
+def solve(ae, site, operation, terrain):
     if operation == "accept":
-        prepare(site)
-    registry, snapshot = world(site, "stone", ground_y=5, soil_depth=2)
+        prepare(site, terrain)
+    registry, snapshot = ground(site, terrain)
     args = (
         "solve",
         "grade",
@@ -61,14 +94,14 @@ def solve(ae, site, operation):
             print(stop["reason"])
 
 
-def main(operation, ae):
+def main(operation, ae, terrain="flat"):
     site = Path.cwd()
     if site.parent != (ROOT / "build").resolve() or not site.name.startswith("pad-picker-"):
         raise ValueError("Expected the disposable pad picker test directory")
     if operation == "settings":
         settings(ae, site)
     elif operation in ("accept", "done", "stopped"):
-        solve(ae, site, operation)
+        solve(ae, site, operation, terrain)
     else:
         raise ValueError(f"Unknown operation {operation}")
 

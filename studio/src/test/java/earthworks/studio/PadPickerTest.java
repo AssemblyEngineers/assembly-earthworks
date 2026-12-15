@@ -99,6 +99,65 @@ class PadPickerTest {
   }
 
   @Test
+  void anAdjacentConflictSplitsTheReachableLevelsOnUnevenGround() throws Exception {
+    write("grade.ae", unevenDesign(6));
+    run("accept", "recess");
+    write("grade.ae", unevenDesign(3));
+    run("done", "recess");
+    write("grade.ae", unevenDesign(5));
+    assertTrue(run("stopped", "recess").contains("Y 6 to Y 4 over 1 columns"));
+
+    checkPicker(
+        unevenDesign(5),
+        slopes("1"),
+        result ->
+            assertEquals(
+                new Contributions.UncheckedLevel(
+                    "Pad 1 has separate bands of reachable levels in Area 1. Solve to check a level."),
+                result));
+  }
+
+  @Test
+  void aShallowStepKeepsTheExactContiguousRangeFromTheSolver() throws Exception {
+    write("grade.ae", unevenDesign(6));
+    run("accept", "step");
+    write("grade.ae", unevenDesign(2));
+    run("done", "step");
+    write("grade.ae", unevenDesign(10));
+    run("done", "step");
+    write("grade.ae", unevenDesign(1));
+    assertTrue(run("stopped", "step").contains("Y 6 to Y 1 over 4 columns"));
+    write("grade.ae", unevenDesign(11));
+    assertTrue(run("stopped", "step").contains("Y 6 to Y 8 over 1 columns"));
+
+    checkPicker(
+        unevenDesign(6),
+        slopes("1"),
+        result -> assertEquals(new Contributions.LevelRange(2, 10), result));
+  }
+
+  @Test
+  void aDraftOnTenThousandSurveyedColumnsAgreesWithTheSolver() throws Exception {
+    write("grade.ae", wideDesign(6));
+    run("accept", "wide_step");
+    write("grade.ae", wideDesign(-6));
+    run("done", "wide_step");
+    write("grade.ae", wideDesign(18));
+    run("done", "wide_step");
+    write("grade.ae", wideDesign(-7));
+    assertTrue(run("stopped", "wide_step").contains("lowest -6"));
+    write("grade.ae", wideDesign(19));
+    assertTrue(run("stopped", "wide_step").contains("highest 18"));
+
+    var draft = Optional.of(new Contributions.Footprint(48, 50, 48, 50));
+    var beforePad = wideDesign(6).replaceFirst("(?m)^  pads = .*\\R", "");
+    withPicker(
+        beforePad,
+        Optional.of(slopes("1/4")),
+        host -> assertEquals(new Contributions.LevelRange(-6, 18), answer(host, LEVEL, draft)));
+  }
+
+  @Test
   void aProtectedCenterRequiresCheckingMaterialWritesForBothPadPickers() throws Exception {
     var cell = new Jobs.Cell(5, 5, 5);
     var bound = protect(cell, cell);
@@ -509,6 +568,23 @@ class PadPickerTest {
         .formatted(level, settings);
   }
 
+  private static String unevenDesign(int level) {
+    return design(level, "cut_slope = 1 fill_slope = 1")
+        .replace("[5, -64, 5]", "[4, -64, 5]")
+        .replace("[5, 12, 5]", "[4, 12, 5]");
+  }
+
+  private static String wideDesign(int level) {
+    return """
+    earthwork grade {
+      areas = [{ box = { min = [0, -64, 0] max = [99, 24, 99] } }]
+      pads = [{ box = { min = [48, -64, 50] max = [48, 24, 50] } level = %d }]
+      cut_slope = 1/4 fill_slope = 1/4 replant = none
+    }
+    """
+        .formatted(level);
+  }
+
   /// Accept a level pad on dirt through Y5. The picker and solver then see the same ground.
   private void saveFlatSurvey(String settings) throws Exception {
     write("grade.ae", design(5, settings));
@@ -536,10 +612,15 @@ class PadPickerTest {
   }
 
   private String run(String operation) throws Exception {
+    return run(operation, "flat");
+  }
+
+  private String run(String operation, String terrain) throws Exception {
     var script = Path.of("tests/pad_fixture.py").toAbsolutePath().toString();
     Path log = site.resolve(operation + ".log");
     var process =
-        new ProcessBuilder("python3", "-B", script, operation, System.getProperty("earthworks.ae"))
+        new ProcessBuilder(
+                "python3", "-B", script, operation, System.getProperty("earthworks.ae"), terrain)
             .directory(site.toFile())
             .redirectErrorStream(true)
             .redirectOutput(log.toFile())

@@ -5,20 +5,22 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.IntUnaryOperator;
 import org.assemblyengine.studio.api.Jobs;
 
 /// The cardinal graph of surveyed columns in the current area union. Missing interior neighbours
 /// mark gaps in the evidence, even when they were edges of the saved survey.
 final class GradeSurvey {
+  static final int EAST = 1;
+  static final int SOUTH = 3;
   private static final int[] DX = {-1, 1, 0, 0};
   private static final int[] DZ = {0, 0, -1, 1};
-  private static final int DIRECTIONS = DX.length;
+  static final int DIRECTIONS = DX.length;
 
   private final List<SurveyedGround.Column> columns;
   final SurveyedGround surface;
   final boolean current;
   private final int[] neighbours;
+  private final boolean[] kept;
   final int[] missingArea;
   final String[] holder;
   final boolean[] blending;
@@ -54,6 +56,7 @@ final class GradeSurvey {
 
     int count = count();
     neighbours = new int[Math.multiplyExact(count, DIRECTIONS)];
+    kept = new boolean[count];
     missingArea = new int[count];
     holder = new String[count];
     blending = new boolean[count];
@@ -102,13 +105,20 @@ final class GradeSurvey {
     return holder[column] != null;
   }
 
-  private int neighbour(int column, int direction) {
+  int neighbour(int column, int direction) {
     return neighbours[column * DIRECTIONS + direction];
+  }
+
+  /// Only a pair of keep columns interrupts a grade profile. Edge and shore holds still join it.
+  int profileNeighbour(int column, int direction) {
+    int adjacent = neighbour(column, direction);
+    return adjacent >= 0 && kept[column] && kept[adjacent] ? -1 : adjacent;
   }
 
   /// The solver rounds a moved tie only beside an unchanged candidate. Read unrounded neighbours
   /// and keep the center's double weight so the result is independent of visitation order.
-  int roundTie(int column, int target, IntUnaryOperator targetAt) {
+  int roundTie(int column, int[] targets) {
+    int target = targets[column];
     if (target == candidate(column)) return target;
     long sum = 2L * target;
     int weight = 2;
@@ -116,7 +126,7 @@ final class GradeSurvey {
     for (int direction = 0; direction < DIRECTIONS; direction++) {
       int adjacent = neighbour(column, direction);
       if (adjacent < 0) continue;
-      int neighbourTarget = targetAt.applyAsInt(adjacent);
+      int neighbourTarget = targets[adjacent];
       sum += neighbourTarget;
       weight++;
       meetsCandidate |= neighbourTarget == candidate(adjacent);
@@ -127,6 +137,17 @@ final class GradeSurvey {
   /// Cardinal distance and optional nearest seed, with -1 for columns a front cannot reach.
   int[] distances(List<Integer> seeds, int[] origin) throws InterruptedException {
     return flood(seeds, origin, Integer.MAX_VALUE);
+  }
+
+  /// Repeated grade trials visit the connected component in survey order.
+  static int[] connectedColumns(int[] distance) throws InterruptedException {
+    int[] columns = new int[distance.length];
+    int count = 0;
+    for (int i = 0; i < distance.length; i++) {
+      checkpoint(i);
+      if (distance[i] >= 0) columns[count++] = i;
+    }
+    return Arrays.copyOf(columns, count);
   }
 
   /// Both grade and shore fronts use the same connectivity and leave survey gaps unbridged.
@@ -219,6 +240,7 @@ final class GradeSurvey {
       if (box.maximum().y() < intact) {
         lowerKeep[column] |= box.maximum().y() >= surface.minY();
       } else if (low <= intact) {
+        kept[column] = true;
         if (!held(column)) holder[column] = "Keep area " + (row + 1);
       } else if (low <= maximum[column]) {
         maximum[column] = (int) (low - 1);

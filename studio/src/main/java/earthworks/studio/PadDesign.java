@@ -108,6 +108,9 @@ record PadDesign(
     Slope {
       if (rise.signum() <= 0 || run.signum() <= 0)
         throw new IllegalArgumentException("A slope needs positive rise and run.");
+      var divisor = rise.gcd(run);
+      rise = rise.divide(divisor);
+      run = run.divide(divisor);
     }
 
     static Slope read(String text) {
@@ -126,6 +129,15 @@ record PadDesign(
 
     boolean steeperThanOne() {
       return rise.compareTo(run) > 0;
+    }
+
+    /// Compares a signed rise to the exact grade. A difference of two int heights times a positive
+    /// int denominator fits in a long, as does the product for the horizontal run.
+    int compareRise(long height, int columns) {
+      if (rise.bitLength() <= 31 && run.bitLength() <= 31)
+        return Long.compare(height * run.longValue(), columns * rise.longValue());
+      return run.multiply(BigInteger.valueOf(height))
+          .compareTo(rise.multiply(BigInteger.valueOf(columns)));
     }
   }
 
