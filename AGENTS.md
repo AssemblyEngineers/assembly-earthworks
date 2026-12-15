@@ -4,13 +4,17 @@ Earthworks is an Assembly Engine component. It plans terrain from reviewed, froz
 
 Keep lowerers deterministic and inside the extension API bytecode allow-list. It governs engine main classes (including fixture engines), not tests or authoring. No clocks, random state, filesystem access, iteration in unspecified order, lambdas, own records or enums in the engine part. Where Java guidance calls for an unavailable feature, the loader contract wins. Keep solver and writer code out of the engine classpath. Define binary format changes before implementation and give each format change a version and a fixture.
 
-Run `./gradlew build fixtureSite` with the repository's pinned Gradle 9.8.1 wrapper. Set `AE_RUNTIME` to the pinned distribution described in README. Do not use `clean` or stop the daemon. Use plain imperative commit subjects. No em dashes in source or documentation.
+Run the repository's pinned Gradle 9.8.1 wrapper from this checkout. Do not use `clean` or stop the daemon. Use plain imperative commit subjects. No em dashes in source or documentation.
 
 ## Working
 
 Work directly in this repository: make the change, run the checks it touches and show the result.
-Use the published API artifacts for compilation. A Studio checkout is needed only for
-optional host-side screenshot checks.
+Use the [published APIs to assemble](README.md#assemble-earthworks) with Java 25.
+For `fixtureSite`, `planTest` and `check`, follow the
+[offline integration setup](README.md#offline-integration-checks) to select or provision the
+pinned Engine. A standalone fixture run needs both the installed runtime and the Maven APIs.
+When using `-PapiRepository`, [add the 0.5.22 compatibility API](README.md#add-the-compatibility-api-to-a-local-repository)
+before running `planTest` or `check`.
 
 ## Java
 

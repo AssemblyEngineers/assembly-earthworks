@@ -13,8 +13,10 @@ part lowers the saved solution to guarded forms. Only `earthwork` emits forms.
 
 ## Build and check
 
-Use Java 25 and run the Gradle 9.8.1 wrapper from this checkout. Gradle resolves these
-`org.assemblyengine` modules from GitHub Packages.
+### Assemble Earthworks
+
+Start with Git and a Java 25 JDK. You can assemble Earthworks with this checkout alone.
+The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub Packages.
 
 | Package repository | Modules |
 | --- | --- |
@@ -27,13 +29,16 @@ Use a GitHub username and a token with read access to the packages. The [CI work
 assembles Earthworks from published APIs before provisioning the pinned Engine for integration checks.
 
 ```sh
+git clone https://github.com/AssemblyEngineers/assembly-earthworks.git
+cd assembly-earthworks
+java -version
 ./gradlew assemble
 ```
 
-Assembly needs only this checkout and the build dependencies. For a local build,
-`-PapiRepository=/absolute/path/to/maven` replaces both GitHub Packages repositories for
-the modules in the table. Supply their jars and Maven metadata there. Add `--offline` once
-the Gradle distribution, toolchain and remaining dependencies are available locally.
+If you already have the API jars and Maven metadata in a local Maven repository,
+`-PapiRepository=/absolute/path/to/maven` uses that repository for the API modules.
+Add `--offline` once the Gradle distribution, toolchain and remaining dependencies are
+available locally.
 
 The three production projects keep their source and tests in `src/main/java` and
 `src/test/java` respectively.
@@ -57,11 +62,36 @@ against that jar. With the override set, Gradle excludes the testkit's transitiv
 
 ### Offline integration checks
 
-Install the Engine revision in [`gradle/engine-runtime.json`](gradle/engine-runtime.json).
-Set `AE_RUNTIME` to the absolute path of that installation if it differs from the
-home-relative `path` in the pin. CI provisions the runtime with `:app:installEngine`
-from the pinned `studioInstaller` revision. Integration checks also need Python 3.10
-or newer.
+The fixture needs Python 3.10 or newer, a runnable pinned Engine and the Maven API
+dependencies from the build. If you already have the pinned runtime, set `AE_RUNTIME`
+to its absolute path or leave it unset to use the home-relative `path` in
+[`gradle/engine-runtime.json`](gradle/engine-runtime.json).
+
+To provision the runtime, run the following from the Earthworks root. The Studio
+checkout runs the installer without opening the desktop app. The revision check
+ensures that the installer will build the same Engine commit the fixture expects.
+
+```sh
+engine_revision=$(python3 -c 'import json; print(json.load(open("gradle/engine-runtime.json"))["revision"])')
+studio_revision=$(python3 -c 'import json; print(json.load(open("gradle/engine-runtime.json"))["studioInstaller"])')
+sources="$PWD/build/integration"
+runtimes="$sources/runtimes"
+mkdir -p "$sources" &&
+git clone --no-checkout https://github.com/AssemblyEngineers/assembly-engine.git "$sources/assembly-engine" &&
+git clone --no-checkout https://github.com/AssemblyEngineers/assembly-studio.git "$sources/assembly-studio" &&
+git -C "$sources/assembly-engine" checkout --detach "$engine_revision" &&
+git -C "$sources/assembly-studio" checkout --detach "$studio_revision" &&
+(
+  cd "$sources/assembly-studio" &&
+  test "$(cat tools/engine-runtime/runtime-revision)" = "$engine_revision" &&
+  ./gradlew :app:installEngine \
+    -PengineCheckout="$sources/assembly-engine" -PengineRuntimes="$runtimes"
+) && export AE_RUNTIME="$runtimes/$engine_revision"
+```
+
+For existing source checkouts, fetch updates and use their absolute paths in the
+checkout and installer commands. A failed revision check means that the selected
+Studio installer builds a different Engine revision than the fixture expects.
 
 The fixture checks the runtime revision, module inventory, executables and any recorded
 jar or launcher digests. It verifies the Vanilla 1.20.1 physics pack against
@@ -69,16 +99,18 @@ jar or launcher digests. It verifies the Vanilla 1.20.1 physics pack against
 `packs/vanilla-1.20.1/vanilla-1.20.1.jar`. An explicit `AE_ENGINE_CLONE` can also
 supply the pack from the pinned commit for an older runtime.
 
+Run the fixture and its plan checks from the Earthworks root. With a local Maven
+repository, [add the compatibility API](#add-the-compatibility-api-to-a-local-repository)
+before running `planTest`.
+
 ```sh
-./gradlew build
-# With a populated local Maven repository and Gradle cache:
-./gradlew --offline -PapiRepository=/absolute/path/to/maven build
+./gradlew fixtureSite planTest
 ```
 
-Both `build` and `check` run `fixtureSite`. It installs the assembled component with
-`ae component add --file` to exercise the engine loader's allow-list, checks the lock,
-installed bytes and packaged Studio entry, then solves and plans
-[`grade.ae`](fixture/example/grade.ae) against a synthetic stone-backed snapshot.
+Both `build` and `check` run `fixtureSite` and `planTest`. The fixture installs the
+assembled component with `ae component add --file` to exercise the engine loader's
+allow-list, checks the lock, installed bytes and packaged Studio entry, then solves and
+plans [`grade.ae`](fixture/example/grade.ae) against a synthetic stone-backed snapshot.
 Successful installation publishes the site with its saved solution and ground in
 `build/fixture/`. Failed publication preserves the previous fixture, and the next
 install recovers an interrupted publication. Copy the site to keep edits across builds.
@@ -114,6 +146,42 @@ uses the pond and canal records and archived sites from [the water gate](tests/w
 The offline mode of [the history gate](tests/history_gate.py) needs the archived
 `build/history-results/original-road/record.json` and the matching registry, initial
 snapshot and after-apply snapshot.
+
+### Add the compatibility API to a local repository
+
+`planTest` compiles the [formation example](#publish-a-formation-from-another-component)
+against `org.assemblyengine:extension-api:0.5.22` and `authoring-api:0.2.3`. A local Maven
+repository populated from the current Engine and Studio staging builds has the four
+versions in the table. Add `0.5.22` before running `planTest`, `check` or `build`.
+
+From the Engine's GitHub Packages Maven repository, mirror just
+`org/assemblyengine/extension-api/0.5.22/` into the same path under your local Maven
+repository. Include the jar, POM and any Gradle module metadata. You can also stage
+that version from the
+[Engine revision that declares it](https://github.com/AssemblyEngineers/assembly-engine/commit/c0773ec0c3bab4cf9815570cbfd5b663aa8a794a).
+From the Earthworks root, set `api_repository` to your local Maven repository and run
+the following. Copying just the version directory keeps the other API versions available.
+
+```sh
+api_repository=/absolute/path/to/maven
+legacy_engine="$PWD/build/engine-api-0.5.22"
+version_dir=org/assemblyengine/extension-api/0.5.22
+git clone --no-checkout https://github.com/AssemblyEngineers/assembly-engine.git "$legacy_engine" &&
+git -C "$legacy_engine" checkout --detach c0773ec0c3bab4cf9815570cbfd5b663aa8a794a &&
+(
+  cd "$legacy_engine/engine" &&
+  ./gradlew :extension-api:publishAllPublicationsToStagingRepository
+) && mkdir -p "$api_repository/$(dirname "$version_dir")" &&
+  cp -R "$legacy_engine/engine/build/api-repository/$version_dir" \
+    "$api_repository/$(dirname "$version_dir")/"
+```
+
+With the pinned runtime selected and Gradle's other dependencies cached, run the same
+checks using the local Maven repository.
+
+```sh
+./gradlew --offline -PapiRepository=/absolute/path/to/maven fixtureSite planTest
+```
 
 ## Solve against captured ground
 
