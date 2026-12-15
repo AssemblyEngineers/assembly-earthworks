@@ -7,7 +7,6 @@ import static earthworks.authoring.Ground.key;
 import static earthworks.authoring.Ground.name;
 import static earthworks.authoring.Ground.shortId;
 
-import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.IntactGround.Write;
 import earthworks.authoring.SolvedWriter.Cell;
@@ -120,27 +119,9 @@ final class SolveHistory {
     return acceptedOriginals.block(x, y, z, current);
   }
 
-  /// Checks the accepted predecessor before the removal-only support query. Only a verified,
-  /// unchanged trunk may consume its cut for that query. The ordinary write checks still apply.
-  boolean retainsPlantedTrunk(Ground survey, ForestCell cell, String planting) {
-    if (!planting.startsWith("minecraft:") || !Forest.log(planting)) {
-      return false;
-    }
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    if (column == null) return false;
-    var previous = column.writes().get(cell.y());
-    if (previous == null
-        || !previous.target().block().equals(planting)
-        || !previous.target().properties().isEmpty()) {
-      return false;
-    }
-
-    var original = column.original(cell.y());
-    if (previous.target().equals(original)) return false;
-    verifyPermission(survey, cell.x(), cell.y(), cell.z());
-    var captured = state(cell.x(), cell.y(), cell.z());
-    verifyPredecessor(survey, cell.x(), cell.y(), cell.z(), original, captured, previous);
-    return acceptedPlantings.retainsTrunk(cell, planting, captured);
+  /// Uses the final targets and verified capture witnesses after restorations have been selected.
+  void checkSupport(Problem problem, List<Restoration> restorations) {
+    TerrainSupport.check(problem, acceptedOriginals, restorations);
   }
 
   /// Records the survey inputs that produced the proposed grading.

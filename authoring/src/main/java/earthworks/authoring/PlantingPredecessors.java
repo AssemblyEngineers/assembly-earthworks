@@ -14,8 +14,6 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// supporting log. Infer only distances one through six within the accepted planting footprint.
 /// Nearby captured vegetation cannot expand that footprint or supply support for recognition.
 final class PlantingPredecessors {
-  private static final Map<String, String> LOG_PROPERTIES = Map.of("axis", "y");
-
   private final AcceptedSolution solved;
   private Map<ForestCell, BlockState> normalized;
 
@@ -43,22 +41,13 @@ final class PlantingPredecessors {
     return captured.equals(normalized.get(new ForestCell(x, y, z)));
   }
 
-  /// Leaving the cell out of a removal check must preserve the captured support. Require the same
-  /// exact planting in the saved solution and its bare or normalized vertical state.
-  boolean retainsTrunk(ForestCell cell, String planting, BlockState captured) {
-    return solved != null
-        && planting.equals(captured.block())
-        && (captured.properties().isEmpty() || captured.properties().equals(LOG_PROPERTIES))
-        && planting.equals(solved.plantingPlacements().get(cell));
-  }
-
   /// A shared frontier assigns each planted leaf its shortest face-connected distance.
   private static Map<ForestCell, BlockState> normalize(Map<ForestCell, String> plantings) {
     var states = new HashMap<ForestCell, BlockState>();
     var frontier = new ArrayDeque<ForestCell>();
     for (var entry : plantings.entrySet()) {
       if (Forest.log(entry.getValue())) {
-        states.put(entry.getKey(), new BlockState(entry.getValue(), LOG_PROPERTIES));
+        states.put(entry.getKey(), new BlockState(entry.getValue(), VanillaTraits.LOG_DEFAULTS));
         frontier.add(entry.getKey());
       }
     }

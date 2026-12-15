@@ -64,15 +64,24 @@ final class EarthworkSolver implements Solver {
 
       var rows = Materials.choose(ground, target, rules);
       var landscape = new Landscape(ground, rules, target);
-      landscape.plan(problem, element, rows, history);
+      landscape.plan(element, rows);
       var edits = TerrainEdits.capture(ground, rules, rows, landscape);
-
-      WaterBodies.Biomes surfaceClimate =
-          biomes == null ? (x, y, z) -> WaterBodies.climate(capturedWorld, x, y, z) : biomes;
-      var footprint = check.verify(edits, surfaceClimate);
       var clears = edits.clearsForFreeze();
       var placements = edits.placementsForFreeze();
-      var historyEdits = history.recordWritesAndPlanRestorations(ground, rows, clears, placements);
+      WaterBodies.Biomes surfaceClimate =
+          biomes == null ? (x, y, z) -> WaterBodies.climate(capturedWorld, x, y, z) : biomes;
+
+      SolveHistory.HistoryEdits historyEdits;
+      try {
+        historyEdits = history.recordWritesAndPlanRestorations(ground, rows, clears, placements);
+      } catch (Refusal refused) {
+        // An invalid terrain edit keeps its terrain diagnostic even when it cannot enter history.
+        check.verify(edits, surfaceClimate);
+        throw refused;
+      }
+      // Keep the Engine's stranded-cell diagnosis ahead of the terrain replay's wet-face stop.
+      history.checkSupport(problem, historyEdits.restorations());
+      var footprint = check.verify(edits, surfaceClimate);
       check.verifyRestorations(footprint, historyEdits.restorations());
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
 

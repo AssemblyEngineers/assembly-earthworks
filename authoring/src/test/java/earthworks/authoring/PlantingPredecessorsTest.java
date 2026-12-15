@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.IntactGround.Write;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
@@ -60,8 +59,6 @@ final class PlantingPredecessorsTest {
     assertFalse(accepted.matches(5, 7, 2, VERTICAL_LOG, AIR, LOG_WRITE));
     assertFalse(accepted.matches(6, 7, 2, VERTICAL_LOG, AIR, LOG_WRITE));
     assertFalse(accepted.matches(4, 7, 3, VERTICAL_LOG, AIR, LOG_WRITE));
-    assertTrue(accepted.retainsTrunk(new ForestCell(4, 7, 2), LOG.block(), LOG));
-    assertFalse(accepted.retainsTrunk(new ForestCell(2, 7, 2), LOG.block(), LOG));
   }
 
   @Test

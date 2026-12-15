@@ -43,7 +43,7 @@ PLANTS = {
 }
 
 REPLAY = {"bare": (), "log": (TRUNK,), "leaf": (CROWN[0],), "normalized": PLANTS}
-CASES = (*REPLAY, "retirement", "edits", "cut", "changed-donor", "guarded")
+CASES = (*REPLAY, "retirement", "edits", "cut", "changed-donor", "lost-support", "guarded")
 
 
 class Grove:
@@ -214,14 +214,35 @@ def refused_solve(grove, inputs):
 
 
 def verify_changed_donor(grove, plan):
-    """A different trunk cannot be represented by the removal-only support query."""
+    """Both replacement trunks support the existing crowns throughout the transition."""
     verify_replay(grove, plan, grove.plants)
-    inputs = grove.capture(plan | {DONOR_TRUNK: state(BIRCH_LOG, axis="y")})
+    birch = state(BIRCH_LOG, axis="y")
+    donor = {DONOR_TRUNK: birch}
+    inputs = grove.capture(plan | donor)
 
-    stop = refused_solve(grove, inputs)
+    grove.accept(inputs)
+    accepted = solved_payload(grove.site, "grade", "solved")
+    replacements = dict.fromkeys(((5, -59, 5), (5, -59, 6)), birch)
+    assert grove.plan(inputs) == replacements
+    grove.accept(inputs)
+    assert solved_payload(grove.site, "grade", "solved") == accepted
+    assert grove.plan(inputs) == replacements
+
+    applied = grove.capture(plan | donor | replacements)
+    grove.accept(applied)
+    assert solved_payload(grove.site, "grade", "solved") == accepted
+    assert grove.plan(applied) == {}
+
+
+def verify_lost_support(grove, plan):
+    """Retiring both trunks would strand leaves added beyond the saved planting."""
+    extensions = {(x, -58, 5): leaf(6 - x) for x in range(3)}
+    grove.design(plant=False)
+
+    stop = refused_solve(grove, grove.capture(plan | extensions))
 
     assert "Engine stranded minecraft:oak_leaves" in stop["reason"], stop
-    first_leaf = list(min(grove.plants))
+    first_leaf = list(min(extensions))
     assert stop["box"] == {"min": first_leaf, "max": first_leaf}, stop
 
 
@@ -252,7 +273,7 @@ def verify_case(runtime, target, case):
         grove = Grove(
             runtime / "ae",
             site.resolve(strict=True),
-            cut=case in ("cut", "changed-donor", "guarded"),
+            cut=case in ("cut", "changed-donor", "lost-support", "guarded"),
             water=guarded,
         )
         grove.design(plant=True, channel=(-59, 2) if guarded else None)
@@ -270,6 +291,8 @@ def verify_case(runtime, target, case):
             verify_retirement(grove, plan)
         elif case == "changed-donor":
             verify_changed_donor(grove, plan)
+        elif case == "lost-support":
+            verify_lost_support(grove, plan)
         elif case == "retirement":
             verify_retirement(grove, plan)
         elif case == "edits":

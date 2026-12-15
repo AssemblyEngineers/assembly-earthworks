@@ -25,6 +25,34 @@ final class VanillaTraits {
           "minecraft:podzol", Map.of("snowy", "false"),
           "minecraft:redstone_ore", Map.of("lit", "false"));
 
+  static final Map<String, String> LOG_DEFAULTS = Map.of("axis", "y");
+  private static final Map<String, String> LEAF_DEFAULTS =
+      Map.of("distance", "7", "persistent", "false", "waterlogged", "false");
+  private static final Map<String, String> VINE_DEFAULTS =
+      Map.of("east", "false", "north", "false", "south", "false", "up", "false", "west", "false");
+
+  /// Expands bare targets covered by the pinned registry tables. A null result means there is no
+  /// known default state, even if an instance of that block was captured with some properties.
+  static Map<String, String> authoredDefaults(String block) {
+    if (!block.startsWith("minecraft:")) {
+      return null;
+    }
+    String id = Ground.shortId(block);
+    if (LOG.contains(id)) {
+      return LOG_DEFAULTS;
+    }
+    if (LEAVES.contains(id)) {
+      return LEAF_DEFAULTS;
+    }
+    if (id.equals("vine")) {
+      return VINE_DEFAULTS;
+    }
+    if (Ground.ROCK.contains(id) || Ground.SOIL.contains(id)) {
+      return TERRAIN_DEFAULTS.getOrDefault(block, Map.of());
+    }
+    return SIMPLE_PLANTS.contains(id) ? Map.of() : null;
+  }
+
   /// Data-bearing cells must not be overwritten or reconstructed from a block ID. Selects entries
   /// with `traits.block_entity` set to `true`.
   static final Set<String> BLOCK_ENTITY =
@@ -168,6 +196,14 @@ final class VanillaTraits {
           oak_sapling orange_tulip oxeye_daisy peony pink_petals pink_tulip pitcher_plant poppy
           red_mushroom red_tulip rose_bush short_grass small_dripleaf snow spore_blossom
           spruce_sapling sugar_cane sunflower sweet_berry_bush tall_grass torchflower white_tulip
+          """);
+
+  /// Single-cell planting donors with propertyless states in the pinned capture.
+  static final Set<String> SIMPLE_PLANTS =
+      ids(
+          """
+          grass fern dandelion poppy blue_orchid allium azure_bluet red_tulip orange_tulip
+          white_tulip pink_tulip oxeye_daisy cornflower lily_of_the_valley dead_bush
           """);
 
   private static Set<String> ids(String table) {

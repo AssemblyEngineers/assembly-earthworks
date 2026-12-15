@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Member;
@@ -30,26 +29,6 @@ final class Replant {
   private static final String PLANTING_SAMPLE = "replant_from";
   private static final Member PLANTING_SLOPE =
       Member.optional(name("replant_slope"), Member.Type.NUMBER);
-
-  /// Only single-cell plants that can be placed safely with their default block state.
-  private static final Set<String> SIMPLE =
-      Set.of(
-          "grass",
-          "short_grass",
-          "fern",
-          "dandelion",
-          "poppy",
-          "blue_orchid",
-          "allium",
-          "azure_bluet",
-          "red_tulip",
-          "orange_tulip",
-          "white_tulip",
-          "pink_tulip",
-          "oxeye_daisy",
-          "cornflower",
-          "lily_of_the_valley",
-          "dead_bush");
 
   /// An intact ground surface that may or may not have vegetation above it.
   private record Sample(ForestCell ground, String surface) {}
@@ -255,9 +234,15 @@ final class Replant {
     }
 
     String plant = source.capturedVegetation.get(root);
-    if (plant != null && SIMPLE.contains(shortId(plant)) && space(destination)) {
+    if (plant != null && simplePlant(plant) && space(destination)) {
       landscape.planted.put(destination, plant);
     }
+  }
+
+  /// Also samples the newer alias when the capture uses it for short grass.
+  private static boolean simplePlant(String block) {
+    String id = shortId(block);
+    return VanillaTraits.SIMPLE_PLANTS.contains(id) || id.equals("short_grass");
   }
 
   /// Checks the whole translated tree before recording any of its placements.

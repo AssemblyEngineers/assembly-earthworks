@@ -1,14 +1,12 @@
 package earthworks.authoring;
 
 import static earthworks.authoring.Forest.crown;
-import static earthworks.authoring.Ground.air;
 import static earthworks.authoring.Ground.cell;
 import static earthworks.authoring.Ground.key;
 import static earthworks.authoring.Ground.name;
 
 import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.Forest.Tree;
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SiteDefaults.ClearPolicy;
 import earthworks.authoring.SiteDefaults.ReplantPolicy;
 import earthworks.authoring.SolvedWriter.Cell;
@@ -22,15 +20,11 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
-import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.space.BlockState;
-import org.assemblyengine.extension.api.space.Box;
-import org.assemblyengine.extension.api.space.Position;
 
 /// Plans vegetation clearance and planting against the checked terrain intervention.
 final class Landscape {
@@ -98,7 +92,7 @@ final class Landscape {
   }
 
   /// Plans whole-tree clearance and planting while preserving supported leaves.
-  void plan(Problem problem, Element element, List<Layered> terrain, SolveHistory history) {
+  void plan(Element element, List<Layered> terrain) {
     var replant = name("replant");
     clearAll = ClearPolicy.fromSchemaChoice(element.choiceOrSetting(CLEAR)) == ClearPolicy.ALL;
     // Clear-all suppresses only the site setting, not an explicit request to match vegetation.
@@ -120,7 +114,6 @@ final class Landscape {
 
     displacedVegetation.addAll(exactClears.keySet());
     coalesceRemovals(terrain);
-    checkStranded(problem, terrain, history);
   }
 
   /// Captures intact vegetation before deciding which cells the new terrain will displace.
@@ -276,51 +269,6 @@ final class Landscape {
           exactClears.remove(new ForestCell(row.x(), y, row.z()));
         }
       }
-    }
-  }
-
-  /// The Engine tests removals against the capture. Exclude a cut cell only when a verified
-  /// planting preserves its captured trunk support. Other replacements still need this check
-  /// because the query has no way to evaluate the support their new states would provide.
-  private void checkStranded(Problem problem, List<Layered> terrain, SolveHistory history) {
-    var footprint = new TreeSet<ForestCell>(exactClears.keySet());
-    for (var row : terrain) {
-      for (int y = row.targetY() + 1; y <= row.intactY(); y++) {
-        if (!air(surveyedGround.read(row.x(), y, row.z()))) {
-          var cell = new ForestCell(row.x(), y, row.z());
-          String replacement = planted.get(cell);
-          if (replacement == null
-              || !history.retainsPlantedTrunk(surveyedGround, cell, replacement)) {
-            footprint.add(cell);
-          }
-        }
-      }
-    }
-    if (footprint.isEmpty()) {
-      return;
-    }
-
-    var positions = new ArrayList<Position>(footprint.size());
-    for (ForestCell position : footprint) {
-      positions.add(new Position(position.x(), position.y(), position.z()));
-    }
-    var stranded = problem.stranded(positions);
-    if (!stranded.isEmpty()) {
-      var first = stranded.getFirst();
-      String block =
-          problem
-              .world()
-              .block(
-                  Math.toIntExact(first.x()),
-                  Math.toIntExact(first.y()),
-                  Math.toIntExact(first.z()));
-      throw new Refusal(
-          "The work would leave "
-              + block
-              + " without support. Details: SUPPORT: Engine stranded "
-              + block
-              + ".",
-          new Box(first, first));
     }
   }
 
