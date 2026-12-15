@@ -70,7 +70,7 @@ apply from: 'gradle/java-quality.gradle'
 def enginePin = new groovy.json.JsonSlurper().parse(file('gradle/engine-runtime.json'))
 def defaultRuntime = new File(System.getProperty('user.home'), enginePin.path)
 ext.runtime = file(providers.environmentVariable('AE_RUNTIME').getOrElse(defaultRuntime.path))
-ext.extensionApi = 'org.assemblyengine:extension-api:0.5.22'
+ext.extensionApi = 'org.assemblyengine:extension-api:0.5.23'
 ext.authoringApi = 'org.assemblyengine:authoring-api:0.2.3'
 ext.junitVersion = '6.1.3'
 

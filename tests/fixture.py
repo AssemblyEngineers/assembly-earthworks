@@ -851,11 +851,12 @@ def verify_curved_channel(runtime, target):
 
 def verify(runtime, target, road_jar=None):
     verify_formation_example(runtime, target)
+    ae = runtime / "ae"
+    verify_landform_point_elevations(ae, target)
     with private_site(target) as site:
         verify_curved_channel(runtime, site)
         if road_jar is not None:
             verify_opening_crossing(runtime, site, road_jar)
-        ae = runtime / "ae"
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
@@ -988,6 +989,54 @@ def verify_terrace(ae, site, selectors):
     assert omitted_manifest != explicit_manifest, "the plan did not record the design change"
     print("terrace solve payloads:", sha(omitted), sha(explicit))
     print("terrace plan manifests:", sha(omitted_manifest), sha(explicit_manifest))
+
+
+def verify_landform_point_elevations(ae, source):
+    """A ridge's written Y binds the source while its X/Z line determines the edits."""
+    with private_site(source) as site:
+        shutil.rmtree(site / "data")
+        design = site / "grade.ae"
+        inputs = selectors(site, "stone")
+        level_line = """
+earthwork grade {
+  areas = [{ box = { min = [4, -64, 4] max = [10, -56, 10] } }]
+  cut_slope = 1 fill_slope = 1
+  replant = none
+  fits = [berm]
+}
+landform berm {
+  shape = ridge
+  points = [[6, -61, 5], [6, -61, 8]]
+  height = 1
+  width = 1
+}
+""".lstrip()
+
+        def accept_and_plan(text):
+            result = solve_example(ae, site, inputs)
+            accept_fixture(site, result, "grade", "solved", "earthworks")
+            assert design.read_text() == text
+            event = run(ae, site, "plan", *inputs)[-1]
+            assert event["event"] == "finished" and not event["findings"], event
+            return planned_changes(site / event["path"])
+
+        design.write_text(level_line)
+        original = accept_and_plan(level_line)
+        # Raising the surface shifts its three-block dirt profile up over the backing stone.
+        expected = {
+            (6, y, z): {"block": block, "properties": {}}
+            for z in range(5, 9)
+            for y, block in ((-63, "minecraft:stone"), (-60, "minecraft:dirt"))
+        }
+        assert original == expected, original
+
+        varied_line = level_line.replace("[[6, -61, 5], [6, -61, 8]]", "[[6, -62, 5], [6, -50, 8]]")
+        assert varied_line != level_line
+        design.write_text(varied_line)
+        assert_stale_plan(ae, site, inputs)
+        revised = accept_and_plan(varied_line)
+        assert revised == original, revised
+        print("Landform points: different written elevations produce the same ridge edits")
 
 
 def verify_presentation(ae, site):

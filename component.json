@@ -1,6 +1,6 @@
 {
   "id": "earthworks",
-  "api": "0.5.22",
+  "api": "0.5.23",
   "entry": "earthworks.Engine",
   "exports": [],
   "requires": ["vanilla_1_20_1"],

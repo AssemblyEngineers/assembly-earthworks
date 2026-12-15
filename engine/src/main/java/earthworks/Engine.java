@@ -509,7 +509,8 @@ public final class Engine implements Component {
     registry.elementKind(terraceEdge());
   }
 
-  /// An outline produces a hill or bowl, while a line produces a ridge or valley.
+  /// An outline produces a hill or bowl, while a line produces a ridge or valley. Both use X/Z to
+  /// locate the shape and preserve each written Y in the design.
   private static ElementKind landform() {
     var outline =
         in(
@@ -542,6 +543,7 @@ public final class Engine implements Component {
                         "Landform points",
                         "Draw an outline with at least three points for a hill or bowl, or a line with at least two points for a ridge or valley. Only X and Z are used.")
                     .singular("Point")
+                    .footprint()
                     .closedWhen(SHAPE, "hill", "bowl")),
             present(
                 required("height", INTEGER),

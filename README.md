@@ -18,7 +18,7 @@ Use Java 25 and run the Gradle 9.8.1 wrapper from this checkout. Gradle resolves
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.22`, `authoring-api:0.2.3` |
+| Assembly Engine | `extension-api:0.5.23`, `authoring-api:0.2.3` |
 | Assembly Studio | `studio-api:1.8.0`, `studio-testkit:1.8.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
@@ -90,7 +90,7 @@ The individual checks can run on their own.
 | `./gradlew fixtureTests` | Python tests for runtime selection, fixture publication, acceptance and session framing |
 | `./gradlew :engine:test :authoring:test` | Payloads, forms, grading, formations, openings, water and saved history without an installed runtime |
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
-| `./gradlew planTest` | Compiles and runs the formation example below, checks the legacy road component, compares independent plan outputs and checks Inspector presentation through `ae serve` |
+| `./gradlew planTest` | Runs the formation and legacy road examples, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
 | `./gradlew restorationSchemaTest retainedValleyTest` | Exact restoration across registry schemas and guarded removal of former plantings in a retained valley |
 
@@ -151,7 +151,8 @@ It checks that the fit needs an accepted formation and that the plan raises
 
 The data-only `grade_markers` component publishes one fixed top-solid Y per station
 through a solved data-file member named `formation`. Declare `earthworks` in `requires`
-to use its exported authoring package.
+to use its exported authoring package. The example uses the existing XYZ positions
+contract at extension API 0.5.22, which the pinned Engine still accepts.
 
 ```json
 {
@@ -500,6 +501,11 @@ the solve. A face marks the downhill side for a future wall.
 
 Landforms require `shape`, `points` and `height`. A ridge or valley can set
 `width` and `radius`. A bowl can set a minimum Y with `floor`.
+
+Both outlines and lines use the X/Z footprint of the points. Editors preserve each
+point's written Y in the design. A Y-only edit makes the saved solve out of date
+because the source changed. Solving again on the same captured ground produces the
+same terrain edits.
 
 For a channel, terrace edge, ridge or valley, give `radius` one whole-block value
 per inner corner in point order. For example, use these members on a line.

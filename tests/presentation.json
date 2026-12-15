@@ -561,7 +561,7 @@
       "landform.points",
       "",
       "shape = hill, bowl",
-      ""
+      "true"
     ],
     [
       "water_body.points",
