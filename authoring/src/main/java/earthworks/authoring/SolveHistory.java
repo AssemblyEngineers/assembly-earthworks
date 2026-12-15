@@ -187,8 +187,9 @@ final class SolveHistory {
       if (cutAllows(survey, captured.block())) continue;
       var cell = new Cell(row.x(), row.z(), (int) y);
       if (placementCells.contains(cell)) continue;
-      if (matchesFormerPlanting(cell, captured, previous)
-          && !captured.equals(column.original((int) y))) {
+      if (previous != null
+          && !captured.equals(column.original(cell.y()))
+          && matchesFormerPlanting(cell, captured, previous)) {
         sourceGuards.add(new SourceGuard(cell, captured));
       } else {
         requireGuard(survey, cell, captured, CLEAR);
@@ -196,15 +197,19 @@ final class SolveHistory {
     }
   }
 
-  /// The paired cut must already contain the cell. On the first transition, the paired placement
-  /// and saved target establish its applied state. On replay, the guard and saved witness must
-  /// agree exactly while the saved target is air.
+  /// The paired cut must already contain the cell. A paired planting and its saved target establish
+  /// ownership independently of the applied state. A pending cut instead needs the paired guard and
+  /// an exact saved witness for its air target.
   private boolean matchesFormerPlanting(Cell cell, BlockState captured, Write previous) {
-    if (previous == null || acceptedSolution == null || !acceptedSolution.containsCut(cell)) {
+    if (acceptedSolution == null
+        || !acceptedSolution.containsCut(cell)
+        || captured.properties().isEmpty()) {
       return false;
     }
-    var planted = acceptedPlantings.appliedState(cell.x(), cell.y(), cell.z());
-    if (captured.equals(planted)) return true;
+    if (acceptedSolution.placesPlanting(cell, previous.target().block())
+        && captured.equals(acceptedAppliedState(cell, previous))) {
+      return true;
+    }
     return CLEAR.equals(previous.target())
         && captured.equals(previous.witnessed())
         && captured.equals(acceptedSolution.plantingCutPredecessor(cell));
@@ -371,7 +376,8 @@ final class SolveHistory {
       BlockState captured,
       Write previous) {
     verifyRestorable(x, y, z, original);
-    if (captured.equals(original) || matchesAcceptedWrite(x, y, z, captured, original, previous)) {
+    if (captured.equals(original)
+        || matchesAcceptedWrite(Cell.fromWorldCoordinates(x, y, z), captured, original, previous)) {
       return;
     }
 
@@ -408,25 +414,33 @@ final class SolveHistory {
     }
   }
 
-  /// A witness and a saved prediction match exactly. Only older writes fall back to their paired
-  /// planting or fixed bare-target rules, independent of the current capture and registry.
+  /// A witness and a saved prediction match exactly. Only writes without a prediction fall back to
+  /// their paired planting or fixed bare-target rules.
   private boolean matchesAcceptedWrite(
-      int x, int y, int z, BlockState captured, BlockState original, Write previous) {
+      Cell cell, BlockState captured, BlockState original, Write previous) {
     if (previous == null) return false;
     if (captured.equals(previous.witnessed())) return true;
-    if (previous.applied().isPresent()) return captured.equals(previous.applied().orElseThrow());
+    var applied = acceptedAppliedState(cell, previous);
+    if (previous.applied().isPresent()) return captured.equals(applied);
 
     var target = previous.target();
     if (target.equals(original)) return false;
-    var planted = acceptedPlantings.appliedState(x, y, z);
-    if (planted != null) {
+    if (applied != null) {
       // Legacy history also accepts the bare state it stored.
-      return captured.equals(planted) || (target.properties().isEmpty() && captured.equals(target));
+      return captured.equals(applied) || (target.properties().isEmpty() && captured.equals(target));
     }
     return captured.equals(target)
         || (target.block().equals(captured.block())
             && target.properties().isEmpty()
             && captured.properties().equals(VanillaTraits.TERRAIN_DEFAULTS.get(target.block())));
+  }
+
+  /// A stored prediction supersedes legacy inference from the paired planting layout. Neither
+  /// source depends on the current capture or registry.
+  private BlockState acceptedAppliedState(Cell cell, Write previous) {
+    return previous
+        .applied()
+        .orElseGet(() -> acceptedPlantings.appliedState(cell.x(), cell.y(), cell.z()));
   }
 
   private static String describeAlternatives(BlockState original, Write previous) {

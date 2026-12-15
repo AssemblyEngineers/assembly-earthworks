@@ -4,8 +4,8 @@ import argparse
 import hashlib
 import itertools
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 from fixture import accept_fixture, assert_stale_plan, run, solved_payload
 from fixture_capture import family, planned_changes, save_capture, water_blocks, world

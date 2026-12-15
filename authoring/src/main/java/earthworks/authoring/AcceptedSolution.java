@@ -46,6 +46,11 @@ final class AcceptedSolution {
     return Map.copyOf(evidence().plantings);
   }
 
+  /// Confirms the paired bare planting agrees with the saved intended block at this cell.
+  boolean placesPlanting(Cell cell, String block) {
+    return block.equals(evidence().plantings.get(new ForestCell(cell.x(), cell.y(), cell.z())));
+  }
+
   /// Identifies a cut interval in the paired payload, including cells consumed by its placements.
   boolean containsCut(Cell cell) {
     return evidence().containsCut(new ForestCell(cell.x(), cell.y(), cell.z()));
@@ -126,9 +131,11 @@ final class AcceptedSolution {
     }
 
     /// Only v7 admits exact planting predecessors. Its other guard entries are still water.
-    private void readSourceGuard(Palette palette, int index, ForestCell cell) {
+    private void readSourceGuard(
+        Palette palette, int index, ForestCell cell, boolean allowsPlanting) {
       var predecessor = palette.sourceStates.get(index);
       if (WaterBodies.SOURCE.equals(predecessor)) return;
+      if (!allowsPlanting) throw invalid("a source guard predecessor is not a water source");
       if (predecessor == null) throw invalid("invalid source guard predecessor");
       plantingGuards.put(cell, predecessor);
     }
@@ -242,8 +249,8 @@ final class AcceptedSolution {
       if (section.authored) footprint.claim(Ground.key(x, z), y, y);
       for (int reference = 0; reference < section.paletteReferences; reference++) {
         int index = palette.index(data);
-        if (section == ExactSection.SOURCE_GUARDS) {
-          parsed.readSourceGuard(palette, index, cell);
+        if (section == ExactSection.SOURCE_GUARDS || section == ExactSection.WATER_GUARDS) {
+          parsed.readSourceGuard(palette, index, cell, section == ExactSection.SOURCE_GUARDS);
         } else if (section == ExactSection.PLACEMENTS) {
           String block = palette.bareTrees.get(index);
           if (block != null) parsed.plantings.put(cell, block);
@@ -274,8 +281,8 @@ final class AcceptedSolution {
         bareTrees.put(i, block);
       }
       boolean source =
-          version >= LAYERED_PLANTING_GUARDS_VERSION
-              && (tree || WaterBodies.SOURCE.block().equals(block));
+          (version >= LAYERED_SOURCE_GUARDS_VERSION && WaterBodies.SOURCE.block().equals(block))
+              || (version >= LAYERED_PLANTING_GUARDS_VERSION && tree);
       var properties = readProperties(data, propertyCount, source);
       if (source && !properties.isEmpty()) {
         var state = new BlockState(block, properties);

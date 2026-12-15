@@ -85,6 +85,15 @@ final class PlantingCutGuardTest {
     checksum.update(golden, 0, golden.length - Integer.BYTES);
     ByteBuffer.wrap(golden).putInt(golden.length - Integer.BYTES, (int) checksum.getValue());
     assertLoweringRefusal(golden, "a source guard predecessor is not a water source");
+
+    var accepted = new AcceptedSolution(ByteBuffer.wrap(golden));
+    var ground = storedWrites(Map.of(5, new IntactGround.Write(GRASS, GRASS)));
+    var failure =
+        assertThrows(
+            IllegalArgumentException.class, () -> accepted.releaseCompletedRetirements(ground));
+    assertTrue(
+        failure.getMessage().contains("a source guard predecessor is not a water source"),
+        failure::getMessage);
   }
 
   @Test
@@ -133,6 +142,13 @@ final class PlantingCutGuardTest {
   @Test
   void verifiedWitnessWithoutPlantingOwnershipCannotGrantAnException() throws IOException {
     verifyRetirementRefusal(List.of(CUT), List.of(), new IntactGround.Write(AIR, TRUNK));
+  }
+
+  @Test
+  void savedPredictionWithoutPairedPlantingCannotGrantAnException() throws IOException {
+    var previous = new IntactGround.Write(TRUNK, GRASS).withApplied(TRUNK);
+
+    verifyRetirementRefusal(List.of(CUT), List.of(), previous);
   }
 
   @Test

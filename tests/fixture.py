@@ -567,8 +567,8 @@ def verify_formation_stop(ae, site, inputs, reason):
     assert "marker" in stop["reason"] and reason in stop["reason"], stop
 
 
-def crossing_preview_fill(runtime, site, scratch):
-    """Read the accepted writer output with the same Studio part that ships in the component."""
+def run_studio_preview(runtime, site, scratch, probe, *arguments):
+    """Run a preview probe against the Studio part shipped in the site's locked component."""
     lock = json.loads((site / "ae.lock").read_text())
     digest = lock["components"]["earthworks"].removeprefix("sha256:")
     studio_jar = scratch / "studio.jar"
@@ -576,18 +576,16 @@ def crossing_preview_fill(runtime, site, scratch):
     studio_jar.write_bytes(studio_part(component.read_bytes()))
     jdk = runtime / "jdk/bin"
     subprocess.run(
-        [jdk / "javac", "-cp", studio_jar, "-d", scratch, ROOT / "tests/OpeningPreview.java"],
+        [jdk / "javac", "-cp", studio_jar, "-d", scratch, ROOT / "tests" / f"{probe}.java"],
         check=True,
         timeout=120,
     )
     classpath = os.pathsep.join((str(scratch), str(studio_jar)))
     solved = site / "data/solved/grade.solved"
-    return int(
-        subprocess.check_output(
-            [jdk / "java", "-cp", classpath, "earthworks.studio.OpeningPreview", solved],
-            text=True,
-            timeout=120,
-        )
+    return subprocess.check_output(
+        [jdk / "java", "-cp", classpath, f"earthworks.studio.{probe}", solved, *arguments],
+        text=True,
+        timeout=120,
     )
 
 
@@ -686,7 +684,7 @@ def verify_opening_crossing(runtime, target, road_jar):
         summary = re.search(r"\bfill (\d+),", grade["report"]["summary"])
         assert summary, grade["report"]
         authoring_fill = int(summary[1])
-        studio_fill = crossing_preview_fill(runtime, site, Path(tmp))
+        studio_fill = int(run_studio_preview(runtime, site, Path(tmp), "OpeningPreview"))
         assert authoring_fill == studio_fill == planned_fill, (
             f"opening fill: authoring {authoring_fill}, Studio {studio_fill}, plan {planned_fill}"
         )

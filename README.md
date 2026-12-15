@@ -92,6 +92,7 @@ The individual checks can run on their own.
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
 | `./gradlew planTest` | Compiles and runs the formation example below, checks the legacy road component, compares independent plan outputs and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
+| `./gradlew restorationSchemaTest retainedValleyTest` | Exact restoration across registry schemas and guarded removal of former plantings in a retained valley |
 
 `planTest` also compares a curved channel with the Engine's path band and checks stale
 inputs. Inspect the plan manifest for a blocking refusal even when `ae plan` exits
@@ -135,8 +136,10 @@ a pad, terrace, smoothing area or keep area. **Section** compares intact and sol
 ground in Profile. The Inspector shows whether the selected earthwork needs a solve.
 Choose **Solve** there or in the toolbar, then review the proposal.
 
-Work boxes of different earthworks must be disjoint. The solver reports shared cells
-and the peer's member path. Donor boxes can overlap another earthwork's work area.
+Within one earthwork, a cell covered by several areas is reported against the first
+covering box in declaration order. Work boxes of different earthworks must be
+disjoint. The solver reports shared cells and the peer's member path. Donor boxes
+can overlap another earthwork's work area.
 
 ### Publish a formation from another component
 
@@ -303,14 +306,16 @@ the pinned vanilla traits. Keep unrecognized vegetation in `keep` to protect it.
 Keep `data/solved/<element>.solved` paired with
 `data/stores/earthworks/<element>/ground.aeground`. The ground file binds to the solved
 payload by digest and records the site's vertical range. It retains original column runs
-including vegetation, the survey used for grading, and a write footprint with a target
-and captured witness at each tracked elevation. For the intact survey, Earthworks uses
-saved originals only at tracked elevations and reads current captured ground elsewhere.
+including vegetation, the survey used for grading, and a write footprint with a target,
+captured witness and optional applied-state prediction at each tracked elevation.
+For the intact survey, Earthworks uses saved originals only at tracked elevations
+and reads current captured ground elsewhere.
 When a new write first reaches an elevation, it saves the exact state from the current
 capture, even if the column already has retained runs.
 
 At a previous write the solver checks the capture against the original, the recorded
-witness and the accepted target under its replay rules. This lets you re-solve while
+witness and the expected applied state. Older writes without a prediction use the
+accepted target and legacy replay rules. This lets you re-solve while
 earlier work is still present, and preserves the evidence if you accept a new solution
 before its plan takes effect. An independent change outside those states stops the solve.
 Re-solving the same design with the same inputs is deterministic.
@@ -325,6 +330,12 @@ block ID at that cell alone. The saved ground retains the witness while restorat
 pending. Once a later capture shows the original and the cell is unclaimed, a re-solve
 releases the history. When both recorded states already equal the original, the paired
 solution's authored footprint distinguishes an active no-op from a completed restoration.
+
+To remove former planting while keeping a valley, keep the cut in the design and
+set `replant = none` before re-solving. A guarded cut needs a paired placement with
+a matching saved target and an exact capture of the former planting that differs
+from the original. An accepted guard can carry that same witness across re-solves
+while removal is pending.
 
 ### Move or retire a channel
 
@@ -367,20 +378,24 @@ When a final edit changes a captured non-air block, the solver checks support ag
 the captured world. It calls `Problem.stranded(List<Position>)` for removals alone or
 `Problem.stranded(List<Position>, Map<Position, BlockState>)` with exact non-air
 replacements. The overlay uses one final state per cell, including restorations
-and placements that consume a cut. Exact targets equal to the capture are omitted.
+and placements that consume a cut. A non-air restoration uses the exact overlay query
+even when restoring into air. If the selected registry cannot represent the saved
+state, the solve stops before acceptance. Exact targets equal to the capture are omitted.
 An unresolved target counts only as removal of the captured block. The Engine evaluates
 the replacements together and can report an unsupported replacement itself. A host
 without the needed overlay query stops the solve. The planner also checks new
 construction whose writes start in air.
 
 Replanting from a different donor can replace an accepted trunk with another species
-while keeping the crown supported. For replay, Earthworks uses the paired payload's
-bare vanilla tree placements and their saved targets to reconstruct the expected
-applied state. For leaves with a distance property and `persistent=false`, it derives
-distance along face-connected planted leaves from the nearest accepted planted log
-within the support range. Other properties come from the saved defaults or the fixed
-legacy rules. The Engine's physics pack handles leaf-distance updates for planning and
-rollback. The authoring calculation only identifies a previously applied predecessor.
+while keeping the crown supported. For new leaf writes, including restorations,
+Earthworks predicts the applied state using the captured ground and the final edits.
+Nonpersistent leaves that need a new distance use the shortest face-connected leaf
+path to a supporting log within six steps. Leaves already in place keep their captured
+distance, and persistent leaf placements keep their target properties. On re-solve,
+the saved prediction is checked exactly. For older writes without a prediction,
+Earthworks derives legacy planting evidence from the paired bare tree placements and
+their saved targets. The Engine's physics pack applies its leaf rules during planning
+and rollback.
 
 ### Saved formats and recovery
 
@@ -388,19 +403,29 @@ AEWS is the payload inside the Engine solved file. Its v5 restoration section fo
 the placements. Each record holds `(x, z, y)` and palette references for the exact
 predecessor and original, in that order. AEWS v6 keeps the v5 restoration section and
 inserts a source guard section just after the palette. Each record holds `(x, z, y)`
-and one palette reference to the witnessed level-0 water state. Both sections begin
-with a count and use big-endian integers in strict signed `(x, z, y)` coordinate
-order. A source guard refines exactly one authored operation and leaves other cells'
-guards unchanged. A later solve can use an earlier layout once it no longer needs
-source guards or restorations.
+and one palette reference. AEWS v6 admits level-0 water. AEWS v7 keeps the same layout
+and also admits an exact former planting state for one retained ground cut cell.
+Both sections begin with a count and use big-endian integers in strict signed
+`(x, z, y)` coordinate order. The solver verifies the exact predecessor against
+accepted history. The lowerer uses its block ID to guard that cell's removal and
+keeps the same cut extent and ordinary guards elsewhere.
+Ordinary unguarded writes keep their existing layouts,
+typically AEWS v3, v4 with openings or v5 with restorations. Water-only guards use v6.
 
 AEGS is the companion ground file and has its own version. AEGS v5 keeps the v4
-survey and original runs. Each tracked Y has two big-endian palette references,
-first the target and then the exact captured witness. The palette follows first use
-in column and elevation order, with original runs before writes in each column.
+survey and original runs. Each tracked Y has two big-endian palette references for
+the intended target and exact captured witness. AEGS v6 adds a third reference for
+the predicted applied state, with `-1` for writes without one. The palette follows first
+use in column and elevation order, with original runs before writes in each column.
 The writer uses AEGS v4 when target IDs and original states encode all the needed
-evidence. The ground file pairs with the AEWS payload by digest, regardless of
-either version number. The readers still accept earlier supported layouts.
+evidence, and v5 when exact targets or witnesses suffice. The ground file pairs with
+the AEWS payload by digest, independently of either version number.
+
+Existing supported pairs can be opened directly after upgrading Earthworks. Before
+accepting a solve that writes AEWS v7 or AEGS v6, keep a backup of the matching pair
+and update the Earthworks component used by Engine and Studio. An older component may
+fail to plan an AEWS v7 payload or re-solve and show the saved survey from AEGS v6.
+To return to an older component, restore an accepted pair that it can read.
 
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them
