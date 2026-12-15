@@ -17,7 +17,8 @@ import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
 
-/// Writes the frozen solver payload; the Engine supplies its envelope.
+/// Encodes frozen Earthworks payloads. The public writer emits the legacy uniform format. The
+/// Engine supplies the envelope in every version.
 public final class SolvedWriter {
   static final int AEWS_MAGIC = 0x41455753;
   static final int UNIFORM_VERSION = 1;

@@ -97,8 +97,8 @@ final class Landscape {
         || grade.isFittedFormation[column] && position.y() <= grade.pinnedTopY[column];
   }
 
-  /// Clears whole trees where safe, preserves supported leaves, and checks exact writes.
-  void plan(Problem problem, Element element, List<Layered> terrain) {
+  /// Plans whole-tree clearance and planting while preserving supported leaves.
+  void plan(Problem problem, Element element, List<Layered> terrain, SolveHistory history) {
     var replant = name("replant");
     clearAll = ClearPolicy.fromSchemaChoice(element.choiceOrSetting(CLEAR)) == ClearPolicy.ALL;
     // Clear-all suppresses only the site setting, not an explicit request to match vegetation.
@@ -120,7 +120,7 @@ final class Landscape {
 
     displacedVegetation.addAll(exactClears.keySet());
     coalesceRemovals(terrain);
-    checkStranded(problem, terrain);
+    checkStranded(problem, terrain, history);
   }
 
   /// Captures intact vegetation before deciding which cells the new terrain will displace.
@@ -279,13 +279,20 @@ final class Landscape {
     }
   }
 
-  /// Asks the Engine about unsupported cells after both natural cuts and individual clearances.
-  private void checkStranded(Problem problem, List<Layered> terrain) {
+  /// The Engine tests removals against the capture. Exclude a cut cell only when a verified
+  /// planting preserves its captured trunk support. Other replacements still need this check
+  /// because the query has no way to evaluate the support their new states would provide.
+  private void checkStranded(Problem problem, List<Layered> terrain, SolveHistory history) {
     var footprint = new TreeSet<ForestCell>(exactClears.keySet());
     for (var row : terrain) {
       for (int y = row.targetY() + 1; y <= row.intactY(); y++) {
         if (!air(surveyedGround.read(row.x(), y, row.z()))) {
-          footprint.add(new ForestCell(row.x(), y, row.z()));
+          var cell = new ForestCell(row.x(), y, row.z());
+          String replacement = planted.get(cell);
+          if (replacement == null
+              || !history.retainsPlantedTrunk(surveyedGround, cell, replacement)) {
+            footprint.add(cell);
+          }
         }
       }
     }
@@ -301,8 +308,12 @@ final class Landscape {
     if (!stranded.isEmpty()) {
       var first = stranded.getFirst();
       String block =
-          surveyedGround.read(
-              Math.toIntExact(first.x()), Math.toIntExact(first.y()), Math.toIntExact(first.z()));
+          problem
+              .world()
+              .block(
+                  Math.toIntExact(first.x()),
+                  Math.toIntExact(first.y()),
+                  Math.toIntExact(first.z()));
       throw new Refusal(
           "The work would leave "
               + block

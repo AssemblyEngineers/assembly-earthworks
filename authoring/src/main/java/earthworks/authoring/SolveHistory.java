@@ -7,6 +7,7 @@ import static earthworks.authoring.Ground.key;
 import static earthworks.authoring.Ground.name;
 import static earthworks.authoring.Ground.shortId;
 
+import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.IntactGround.Write;
 import earthworks.authoring.SolvedWriter.Cell;
@@ -50,6 +51,7 @@ final class SolveHistory {
   private static final BlockState CLEAR = new BlockState(AIR, Map.of());
   private final IntactGround acceptedOriginals;
   private final StoreJob job;
+  private final PlantingPredecessors acceptedPlantings;
   // Job-local membership keeps the first captured-state check separate from persisted history.
   private final Map<Long, Set<Integer>> currentWriteYByColumn = new HashMap<>();
   private final List<SourceGuard> sourceGuards = new ArrayList<>();
@@ -57,9 +59,11 @@ final class SolveHistory {
   /// Retired targets and guard changes for writes that remain in the design.
   record HistoryEdits(List<Restoration> restorations, List<SourceGuard> sourceGuards) {}
 
-  private SolveHistory(IntactGround acceptedOriginals, StoreJob job) {
+  private SolveHistory(
+      IntactGround acceptedOriginals, StoreJob job, AcceptedSolution acceptedSolution) {
     this.acceptedOriginals = acceptedOriginals;
     this.job = job;
+    acceptedPlantings = new PlantingPredecessors(acceptedSolution);
   }
 
   /// Admits accepted originals only with their matching payload and captured height range.
@@ -91,12 +95,13 @@ final class SolveHistory {
     int maxY = designInt("Max Y in Site bounds", bounds.max().y(), bounds);
     try {
       if (accepted.isEmpty()) {
-        return new SolveHistory(new IntactGround(minY, maxY), job);
+        return new SolveHistory(new IntactGround(minY, maxY), job, null);
       }
       var payload = element.dataFile(solved);
       var intact = IntactGround.decode(accepted.get(), payload, minY, maxY);
-      AcceptedFootprint.discardCompletedRetirements(intact, payload);
-      return new SolveHistory(intact, job);
+      var acceptedSolution = new AcceptedSolution(payload);
+      acceptedSolution.releaseCompletedRetirements(intact);
+      return new SolveHistory(intact, job, acceptedSolution);
     } catch (IllegalArgumentException invalidHistory) {
       String reason =
           accepted.isEmpty()
@@ -113,6 +118,29 @@ final class SolveHistory {
   /// Reads accepted originals at prior writes and current ground at unowned elevations.
   String originalBlock(int x, int y, int z, WorldView current) {
     return acceptedOriginals.block(x, y, z, current);
+  }
+
+  /// Checks the accepted predecessor before the removal-only support query. Only a verified,
+  /// unchanged trunk may consume its cut for that query. The ordinary write checks still apply.
+  boolean retainsPlantedTrunk(Ground survey, ForestCell cell, String planting) {
+    if (!planting.startsWith("minecraft:") || !Forest.log(planting)) {
+      return false;
+    }
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    if (column == null) return false;
+    var previous = column.writes().get(cell.y());
+    if (previous == null
+        || !previous.target().block().equals(planting)
+        || !previous.target().properties().isEmpty()) {
+      return false;
+    }
+
+    var original = column.original(cell.y());
+    if (previous.target().equals(original)) return false;
+    verifyPermission(survey, cell.x(), cell.y(), cell.z());
+    var captured = state(cell.x(), cell.y(), cell.z());
+    verifyPredecessor(survey, cell.x(), cell.y(), cell.z(), original, captured, previous);
+    return acceptedPlantings.retainsTrunk(cell, planting, captured);
   }
 
   /// Records the survey inputs that produced the proposed grading.
@@ -323,7 +351,9 @@ final class SolveHistory {
       BlockState captured,
       Write previous) {
     verifyRestorable(x, y, z, original);
-    if (captured.equals(original) || matchesAcceptedWrite(captured, original, previous)) {
+    if (captured.equals(original)
+        || matchesAcceptedWrite(captured, original, previous)
+        || acceptedPlantings.matches(x, y, z, captured, original, previous)) {
       return;
     }
 

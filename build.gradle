@@ -153,6 +153,12 @@ tasks.register('basinHistoryTest', Exec) {
     commandLine 'python3', 'tests/basin_history.py', runtime, fixtureDirectory.get().asFile,
         roadJar.get().asFile
 }
+tasks.register('plantingHistoryTest', Exec) {
+    group = 'verification'
+    description = 'Checks planting replay and exact restoration across offline captures.'
+    dependsOn 'fixtureSite'
+    commandLine 'python3', 'tests/planting_history.py', runtime, fixtureDirectory.get().asFile
+}
 tasks.register('wetContactTest', Exec) {
     group = 'verification'
     description = 'Checks dry excavation and stale wet faces in offline captures.'
@@ -167,6 +173,7 @@ tasks.register('overlapTest', Exec) {
 
 tasks.assemble { dependsOn earthworksJar, ':roadEngine:roadJar' }
 tasks.check {
-    dependsOn 'fixtureTests', 'planTest', 'basinHistoryTest', 'wetContactTest', 'overlapTest', ':roadEngine:roadJar'
+    dependsOn 'fixtureTests', 'planTest', 'basinHistoryTest', 'plantingHistoryTest', 'wetContactTest',
+        'overlapTest', ':roadEngine:roadJar'
     dependsOn subprojects.collect { it.tasks.named('check') }
 }

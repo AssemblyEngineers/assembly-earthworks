@@ -182,6 +182,7 @@ def verify_lowering_level(basin):
     basin.design("clay", level=-62, depth=1)
     verify_former_source_refusal(basin, present, min(upper))
     basin.accept(captured)
+    assert solved_payload(basin.site, "grade", "solved").startswith(b"AEWS\6")
     basin.verify_repeated_solve(captured)
     writes = basin.plan(captured)
     uncleared = {cell for cell in upper if writes.get(cell) != AIR}

@@ -1,0 +1,291 @@
+"""Replay and retire an Earthworks planting using actual offline plan states."""
+
+import argparse
+import itertools
+import json
+from pathlib import Path
+import shutil
+
+from fixture import accept_fixture, run, solved_payload
+from fixture_capture import family, planned_changes, save_capture, water_blocks, world
+from fixture_publication import private_site
+
+
+def state(block, **properties):
+    return {"block": block, "properties": properties}
+
+
+def leaf(distance, **properties):
+    return state(
+        OAK_LEAVES,
+        **({"distance": str(distance), "persistent": "false", "waterlogged": "false"} | properties),
+    )
+
+
+AIR = state("minecraft:air")
+STONE = state("minecraft:stone")
+GRASS = state("minecraft:grass_block", snowy="true")
+SOURCE = state("minecraft:water", level="0")
+OAK_LOG = "minecraft:oak_log"
+BIRCH_LOG = "minecraft:birch_log"
+OAK_LEAVES = "minecraft:oak_leaves"
+TRUNK = (5, -57, 5)
+ORIGINAL_SURFACE = (5, -59, 5)
+DONOR_TRUNK = (12, -58, 9)
+CROWN = [(5 - distance, -56, 5) for distance in range(3)]
+PLANTS = {
+    **{(5, -57, z): state(OAK_LOG, axis="y") for z in (5, 6)},
+    **{
+        (x, y, z): leaf(distance)
+        for distance, (x, y, _) in enumerate(CROWN, 1)
+        for z in (5, 6)
+    },
+}
+
+REPLAY = {"bare": (), "log": (TRUNK,), "leaf": (CROWN[0],), "normalized": PLANTS}
+CASES = (*REPLAY, "retirement", "edits", "cut", "changed-donor", "guarded")
+
+
+class Grove:
+    """An untouched donor tree and a one-block landform in a one-chunk site."""
+
+    def __init__(self, ae, site, *, cut, water):
+        self.ae = ae
+        self.site = site
+        self.shape = "valley" if cut else "ridge"
+        self.trunk = ORIGINAL_SURFACE if cut else TRUNK
+        self.plants = {(x, y - (2 if cut else 0), z): block for (x, y, z), block in PLANTS.items()}
+        shutil.rmtree(site / "data")
+        registry_id, seed = world(site, "stone", ground_y=-59)
+        registries = site / ".ae/registry"
+        registry = json.loads((registries / (registry_id + ".json")).read_bytes())
+        for default, sturdy, properties in (
+            (state(OAK_LOG, axis="y"), True, {"axis": ["x", "y", "z"]}),
+            (state(BIRCH_LOG, axis="y"), True, {"axis": ["x", "y", "z"]}),
+            (
+                leaf(7),
+                False,
+                {
+                    "distance": [str(value) for value in range(1, 8)],
+                    "persistent": ["false", "true"],
+                    "waterlogged": ["false", "true"],
+                },
+            ),
+            (state(GRASS["block"], snowy="false"), True, {"snowy": ["false", "true"]}),
+        ):
+            registry["blocks"][default["block"]] = {
+                **family(sturdy),
+                "states": {"default": default["properties"], "properties": properties},
+            }
+        self.snapshots = site / ".ae/snapshots"
+        self.seed = json.loads((self.snapshots / (seed + ".json")).read_bytes())
+        (self.chunk,) = self.seed["chunks"]
+        if water:
+            water_blocks(registry, self.chunk)
+        self.registry = save_capture(registries, registry)
+        runs = self.chunk["runs"]
+        self.originals = [
+            self.chunk["palette"][index]
+            for index, count in zip(runs[::2], runs[1::2], strict=True)
+            for _ in range(count)
+        ]
+        self.originals[self.index(ORIGINAL_SURFACE)] = GRASS
+        self.originals[self.index(DONOR_TRUNK)] = state(OAK_LOG, axis="y")
+        for distance in range(1, 4):
+            x = 13 - distance
+            self.originals[self.index((x, -57, 9))] = leaf(distance)
+            if distance > 1:
+                self.originals[self.index((x, -59, 9))] = STONE
+
+    def design(self, plant, *, channel=None):
+        max_x = 8 if channel is None else 13
+        grade = (
+            f"earthwork grade {{ areas = [{{ box = {{ min = [1,-64,1] max = [{max_x},-52,8] }} }}]"
+            " cut_slope = 1 fill_slope = 1"
+        )
+        if plant:
+            fits = "crest" if channel is None else "crest, basin"
+            grade += (
+                f" fits = [{fits}] replant = match"
+                " replant_from = { min = [10,-59,9] max = [12,-57,9] } }\n"
+                f"landform crest {{ shape = {self.shape} points = [[5,0,5],[5,0,6]] height = 1 width = 1 }}\n"
+            )
+        else:
+            grade += " replant = none }\n"
+        if channel is not None:
+            level, depth = channel
+            grade += (
+                "water_body basin { shape = channel points = [[10,0,4],[10,0,6]] width = 2"
+                f' level = {level} depth = {depth} shore = "minecraft:stone" }}\n'
+            )
+        (self.site / "grade.ae").write_text(grade)
+
+    def index(self, at):
+        x, y, z = at
+        elevation = y - self.seed["min_y"]
+        assert 0 <= x < 16 and 0 <= z < 16 and 0 <= elevation < self.seed["height"]
+        return elevation * 256 + z * 16 + x
+
+    def capture(self, changes):
+        states = self.originals.copy()
+        for cell, replacement in changes.items():
+            states[self.index(cell)] = replacement
+        palette, runs = [], []
+        for block, cells in itertools.groupby(states):
+            if block not in palette:
+                palette.append(block)
+            runs.extend((palette.index(block), sum(1 for _ in cells)))
+        chunk = {**self.chunk, "palette": palette, "runs": runs}
+        snapshot = save_capture(self.snapshots, {**self.seed, "chunks": [chunk]})
+        return "--registry", self.registry, "--snapshot", snapshot
+
+    def solve(self, capture, expect=0):
+        args = ("solve", "grade", "--component", "earthworks", "--solver", "earthwork")
+        return run(self.ae, self.site, *args, *capture, expect=expect)[-1]["result"]
+
+    def accept(self, capture):
+        accept_fixture(self.site, self.solve(capture), "grade", "solved", "earthworks")
+
+    def plan(self, capture):
+        event = run(self.ae, self.site, "plan", *capture)[-1]
+        plan = self.site / event["path"]
+        assert not json.loads((plan / "manifest.json").read_bytes())["blocking"], event
+        return planned_changes(plan)
+
+
+def verify_replay(grove, plan, normalized_cells):
+    bare = {
+        cell: state(plan[cell]["block"])
+        for cell in grove.plants
+        if cell not in normalized_cells
+    }
+    inputs = grove.capture(plan | bare)
+    accepted = solved_payload(grove.site, "grade", "solved")
+    grove.accept(inputs)
+    assert solved_payload(grove.site, "grade", "solved") == accepted
+    if not bare:
+        assert grove.plan(inputs) == {}, "re-solving should leave the planted tree in place"
+
+
+def verify_retirement(grove, plan):
+    grove.design(plant=False)
+    capture = grove.capture(plan)
+    grove.accept(capture)
+    assert solved_payload(grove.site, "grade", "solved")[4] == 5
+    retired = grove.plan(capture)
+    assert retired == {cell: grove.originals[grove.index(cell)] for cell in plan}, retired
+    assert retired[ORIGINAL_SURFACE] == GRASS, retired
+    assert retired[grove.trunk] == (GRASS if grove.trunk == ORIGINAL_SURFACE else AIR), retired
+    restored = grove.capture(plan | retired)
+    grove.accept(restored)
+    assert grove.plan(restored) == {}, "completed restoration should emit no writes"
+
+
+def verify_independent_edits(grove, plan):
+    for plant in (True, False):
+        grove.design(plant)
+        for cell, replacement in (
+            (TRUNK, state(OAK_LOG, axis="x")),
+            (CROWN[0], leaf(1, persistent="true")),
+            (CROWN[0], leaf(1, waterlogged="true")),
+            (CROWN[-1], leaf(2)),
+        ):
+            verify_refusal(grove, plan, cell, replacement)
+
+
+def verify_refusal(grove, plan, cell, replacement):
+    stop = refused_solve(grove, grove.capture(plan | {cell: replacement}))
+    assert "changed since accepted earthwork" in stop["reason"], stop
+    assert stop["box"]["min"] == stop["box"]["max"] == list(cell), stop
+
+
+def refused_solve(grove, inputs):
+    saved = (
+        grove.site / "data/solved/grade.solved",
+        grove.site / "data/stores/earthworks/grade/ground.aeground",
+    )
+    accepted = [path.read_bytes() for path in saved]
+    result = grove.solve(inputs, expect=1)
+    assert result["outcome"] == "stopped", result
+    assert not result["edit"] and not result["files"], result
+    (stop,) = result["report"]["stops"]
+    assert [path.read_bytes() for path in saved] == accepted
+    return stop
+
+
+def verify_changed_donor(grove, plan):
+    """A different trunk cannot be represented by the removal-only support query."""
+    verify_replay(grove, plan, grove.plants)
+    inputs = grove.capture(plan | {DONOR_TRUNK: state(BIRCH_LOG, axis="y")})
+
+    stop = refused_solve(grove, inputs)
+
+    assert "Engine stranded minecraft:oak_leaves" in stop["reason"], stop
+    first_leaf = list(min(grove.plants))
+    assert stop["box"] == {"min": first_leaf, "max": first_leaf}, stop
+
+
+def verify_guarded_replay(grove, plan):
+    """After lowering the channel, re-solve the accepted v6 while its former sources remain."""
+    upper = {(x, -59, z) for x in (9, 10) for z in range(4, 7)}
+    assert {cell: plan.get(cell) for cell in upper} == dict.fromkeys(upper, SOURCE)
+    grove.design(plant=True, channel=(-60, 1))
+    present = grove.capture(plan)
+    grove.accept(present)
+    accepted = solved_payload(grove.site, "grade", "solved")
+    assert accepted.startswith(b"AEWS\6")
+
+    grove.accept(present)
+    assert solved_payload(grove.site, "grade", "solved") == accepted
+    lowered = grove.plan(present)
+    assert lowered == dict.fromkeys(upper, AIR), lowered
+
+    applied = grove.capture(plan | lowered)
+    grove.accept(applied)
+    assert solved_payload(grove.site, "grade", "solved").startswith(b"AEWS\3")
+    assert grove.plan(applied) == {}
+
+
+def verify_case(runtime, target, case):
+    with private_site(target) as site:
+        guarded = case == "guarded"
+        grove = Grove(
+            runtime / "ae",
+            site.resolve(strict=True),
+            cut=case in ("cut", "changed-donor", "guarded"),
+            water=guarded,
+        )
+        grove.design(plant=True, channel=(-59, 2) if guarded else None)
+        initial = grove.capture({})
+        grove.accept(initial)
+        assert solved_payload(grove.site, "grade", "solved")[4] == 3
+        plan = grove.plan(initial)
+        assert {cell: plan.get(cell) for cell in grove.plants} == grove.plants, plan
+
+        if guarded:
+            verify_guarded_replay(grove, plan)
+        elif case == "cut":
+            verify_refusal(grove, plan, grove.trunk, state(OAK_LOG, axis="x"))
+            verify_replay(grove, plan, grove.plants)
+            verify_retirement(grove, plan)
+        elif case == "changed-donor":
+            verify_changed_donor(grove, plan)
+        elif case == "retirement":
+            verify_retirement(grove, plan)
+        elif case == "edits":
+            verify_independent_edits(grove, plan)
+        else:
+            verify_replay(grove, plan, REPLAY[case])
+            if case == "normalized":
+                verify_retirement(grove, plan)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runtime", type=Path)
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("--case", default="all", choices=("all", *CASES))
+    args = parser.parse_args()
+    for case in CASES if args.case == "all" else (args.case,):
+        verify_case(args.runtime, args.fixture, case)
+        print(f"{case}: passed", flush=True)

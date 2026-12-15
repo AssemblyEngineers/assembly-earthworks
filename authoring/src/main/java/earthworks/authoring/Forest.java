@@ -13,8 +13,8 @@ import java.util.TreeMap;
 
 /// Collects captured vegetation, then partitions it once into trunks and their assigned crowns.
 final class Forest {
-  private static final int FACE_NEIGHBOURS = 6;
-  private static final int LEAF_SUPPORT_DISTANCE = 6;
+  static final int FACE_NEIGHBOURS = 6;
+  static final int LEAF_SUPPORT_DISTANCE = 6;
   static final int UP = 5;
 
   /// A vegetation cell ordered by column first and height second.
@@ -88,6 +88,11 @@ final class Forest {
 
   static boolean leaf(String id) {
     return VanillaTraits.LEAVES.contains(shortId(id));
+  }
+
+  /// Only these tree blocks have known normalization in the pinned vanilla registry.
+  static boolean vanillaTreeBlock(String id) {
+    return id.startsWith("minecraft:") && (log(id) || leaf(id));
   }
 
   static boolean crown(String id) {
