@@ -5,7 +5,7 @@ Earthworks is an Assembly Engine extension for planning cut, fill and surface ch
 ## Build and check
 
 Use a Java 25 toolchain and the Gradle 9.8.1 wrapper. Compilation resolves
-`org.assemblyengine:extension-api:0.5.22` and `authoring-api:0.2.2` from the Engine GitHub
+`org.assemblyengine:extension-api:0.5.22` and `authoring-api:0.2.3` from the Engine GitHub
 Packages repository and `org.assemblyengine:studio-api:1.8.0` from the Studio GitHub Packages
 repository. Set the Gradle properties `githubPackagesUsername` and `githubPackagesPassword`
 to a GitHub username and a token with package-read access, for example in your user Gradle
@@ -142,7 +142,7 @@ heights through a solved data-file member named `formation`.
   "entry": "markers.MarkerKind",
   "requires": ["earthworks"],
   "exports": [],
-  "authoring": {"api": "0.2.2", "entry": "markers.authoring.MarkerAuthor", "exports": []}
+  "authoring": {"api": "0.2.3", "entry": "markers.authoring.MarkerAuthor", "exports": []}
 }
 ```
 

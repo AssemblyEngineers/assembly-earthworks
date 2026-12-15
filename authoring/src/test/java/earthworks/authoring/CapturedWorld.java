@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import earthworks.Engine;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -320,7 +321,10 @@ final class CapturedWorld {
         Proxy.newProxyInstance(
             type.getClassLoader(),
             new Class<?>[] {type},
-            (_, method, arguments) -> call.invoke(method.getName(), arguments)));
+            (proxy, method, arguments) ->
+                method.getName().equals("intersectingAreaPaths")
+                    ? InvocationHandler.invokeDefault(proxy, method, arguments)
+                    : call.invoke(method.getName(), arguments)));
   }
 
   private static String key(Object[] arguments) {

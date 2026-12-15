@@ -33,7 +33,7 @@ def word(n):
     return struct.pack(">i", n)
 
 
-def golden():
+def golden(*, record_defaults=True):
     # The deliberately small file is hand specified, not output of a terrain solver or SolvedWriter.
     areas = "  areas = [\n    { box = { min = [4, -64, 4] max = [10, -56, 10] } }\n  ]\n"
 
@@ -76,14 +76,17 @@ def golden():
             ["absent"],
         ]
     ]
-    context = canonical(
-        {
-            "bounds": [[0, -64, 0], [15, 8, 15]],
-            "protections": [],
-            "member": "solved",
-            "groups": [["earthworks", "earthworks", True, sorted(settings)]],
-        }
-    )
+    constraints = {
+        "bounds": [[0, -64, 0], [15, 8, 15]],
+        "protections": [],
+        "member": "solved",
+        "groups": [["earthworks", "earthworks", True, sorted(settings)]],
+    }
+    # These hand-specified cells use no defaults. A missing list would leave the Engine
+    # unable to tell which defaults were used, making the solution stale.
+    if record_defaults:
+        constraints["settingDefaults"] = []
+    context = canonical(constraints)
     return b"AEJOBDAT\1" + word(len(context)) + context + payload
 
 

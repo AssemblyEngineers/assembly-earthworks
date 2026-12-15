@@ -261,7 +261,9 @@ final class Ground {
     minY = designInt("Min Y in Site bounds", bounds.min().y(), bounds);
     maxY = designInt("Max Y in Site bounds", bounds.max().y(), bounds);
     areas = requiredBoxes(element, "areas");
-    refuseSharedWork(problem.otherAreaPaths());
+    // Moving a distant earthwork must not invalidate the accepted survey. The Engine records
+    // this intersection query, including an empty result, and repeats it when checking the solve.
+    refuseSharedWork(problem.intersectingAreaPaths(areas));
     keep = optionalBoxes(element, "keep");
     protectedBoxes = problem.protections();
 
