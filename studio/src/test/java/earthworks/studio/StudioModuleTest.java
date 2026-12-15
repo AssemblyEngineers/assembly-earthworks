@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
@@ -95,6 +96,30 @@ class StudioModuleTest {
       host.deliver();
 
       assertTrue(host.openedReceipts.isEmpty());
+    });
+  }
+
+  @Test
+  void aQueuedAcceptanceAndPreviewCannotReopenAClosedModule() throws Exception {
+    var host = solvedWorkspace();
+    var module = new EarthworksStudio();
+    SwingUtilities.invokeAndWait(() -> {
+      module.start(host);
+      host.drain();
+      host.actions.get("solve").run().run();
+      host.offer(host.binary.get("data/solved/grade.solved"));
+      host.drain();
+      var decision = host.reviewDecision();
+      var preview = host.review();
+
+      module.close();
+      decision.accept("accepted");
+      preview.shown().accept(Jobs.PreviewSide.PROPOSED);
+      host.drain();
+
+      assertFalse(host.jobOpen());
+      assertTrue(host.overlays.isEmpty());
+      assertTrue(host.actions.isEmpty());
     });
   }
 

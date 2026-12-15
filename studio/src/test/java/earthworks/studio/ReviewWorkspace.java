@@ -731,6 +731,11 @@ final class ReviewWorkspace implements StudioContext {
     return review;
   }
 
+  /// Captures a notification Studio may already have taken for delivery before listener removal.
+  Consumer<String> reviewDecision() {
+    return active.offer.decision;
+  }
+
   void showReviewSide(Jobs.PreviewSide side) {
     var overlay = side == Jobs.PreviewSide.PROPOSED ? review.proposed() : review.before();
     overlays.put("proposal-preview", () -> overlay);

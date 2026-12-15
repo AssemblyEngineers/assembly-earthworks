@@ -3,6 +3,7 @@ package earthworks.studio;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -32,6 +33,7 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// Proves the complete keyboard registration and the report to camera path through the module.
@@ -257,6 +259,9 @@ class StudioContributionsTest {
         host.showReviewSide(Jobs.PreviewSide.BEFORE);
         host.binary.put(path, proposed);
         host.decide("accepted");
+        host.drain();
+        assertTerrain(host, "cut-fill", past, "earth-fill-muted", "12", "3");
+
         host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.CURRENT));
         host.drain();
         assertFalse(host.overlays.containsKey("proposal-preview"));
@@ -729,9 +734,12 @@ class StudioContributionsTest {
     var module = new EarthworksStudio();
     var host = new ReviewWorkspace(new TestTokens());
     byte[] newSolution = LayeredFixture.solution(3);
+    byte[] otherSolution = LayeredFixture.solution(3, new FrozenSurface.Column(8, 5, -61, -57));
 
     SwingUtilities.invokeAndWait(() -> {
       host.buffer("grade.ae", "earthwork grade { areas = [] }");
+      host.buffer("plots/other.ae", "earthwork other { areas = [] }");
+      host.binary.put("data/solved/other.solved", otherSolution);
       host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
       module.start(host);
       assertTrue(host.tools.get("grade-area").unavailableReason().get().isPresent());
@@ -744,16 +752,19 @@ class StudioContributionsTest {
         assertFalse(host.overlays.containsKey("proposal-preview"));
         assertTrue(host.actions.get("solve").unavailableReason().get().isPresent());
 
-        host.buffer("plots/other.ae", "earthwork other { areas = [] }");
-        host.select("other", "plots/other.ae");
+        host.select("other", "plots/other.ae", Map.of("solved", Workspace.SolveState.CURRENT));
+        host.work();
+        if (outcome.equals("accepted")) host.binary.put("data/solved/grade.solved", newSolution);
         host.decide(outcome);
-        host.drain();
-        assertTrue(!host.overlays.containsKey("cut-fill"));
+
+        // The obsolete proposal and the selected design completed in that order.
+        host.deliver();
         assertFalse(host.overlays.containsKey("proposal-preview"));
-        // The decision only changes the original element. Acceptance exposes its saved file.
-        if (outcome.equals("accepted")) {
-          host.binary.put("data/solved/grade.solved", newSolution);
-        }
+        host.deliver();
+        host.work();
+        host.deliver();
+        assertSavedColumnAt(host, 8);
+
         host.select(
             "grade",
             "grade.ae",
@@ -771,6 +782,155 @@ class StudioContributionsTest {
         module.close();
       }
     });
+  }
+
+  @ParameterizedTest
+  @CsvSource({"other, grade.ae", "grade, plots/other.ae"})
+  void acceptingAnotherEarthworkKeepsItsDeliveredOverlayAndProfile(String name, String file)
+      throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    var proposed = LayeredFixture.solution(3);
+    var other = LayeredFixture.solution(3, new FrozenSurface.Column(8, 5, -61, -57));
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer("grade.ae", "earthwork grade { areas = [] }\nearthwork other { areas = [] }");
+      host.buffer("plots/other.ae", "earthwork grade { areas = [] }");
+      host.binary.put("data/solved/" + name + ".solved", other);
+      host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
+      module.start(host);
+      try {
+        openSolveReview(host, proposed);
+        host.select(name, file, Map.of("solved", Workspace.SolveState.CURRENT));
+        host.drain();
+        assertSavedColumnAt(host, 8);
+
+        var selection = host.selection().current();
+        var points = List.of(new Workspace.Point(7, 0, 5), new Workspace.Point(10, 0, 5));
+        host.finish(
+            "section", new Viewport.Finished(points, selection, selection, Optional.empty()));
+        host.drain();
+        var profile = host.profiles.get("terrain-section");
+        var trace = profile.lines();
+        assertEquals("Target", trace.getLast().label());
+        var overlay = host.overlays.get("cut-fill");
+
+        host.showReviewSide(Jobs.PreviewSide.BEFORE);
+        assertSame(overlay, host.overlays.get("cut-fill"));
+        assertEquals(trace, profile.lines());
+
+        host.binary.put("data/solved/grade.solved", proposed);
+        host.decide("accepted");
+
+        assertFalse(host.overlays.containsKey("proposal-preview"));
+        assertSame(overlay, host.overlays.get("cut-fill"));
+        assertEquals(trace, profile.lines());
+        host.drain();
+        assertSame(overlay, host.overlays.get("cut-fill"));
+
+        host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.CURRENT));
+        host.drain();
+        assertSavedColumnAt(host, 5);
+        assertEquals("", host.overlays.get("cut-fill").get().caption());
+        assertTrue(profile.lines().isEmpty());
+      } finally {
+        module.close();
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void acceptingAnotherEarthworkLeavesTheSelectedReadInFlight(boolean designDelivered)
+      throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    var proposed = LayeredFixture.solution(3);
+    var other = LayeredFixture.solution(3, new FrozenSurface.Column(8, 5, -61, -57));
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer("plots/other.ae", "earthwork other { areas = [] }");
+      host.binary.put("data/solved/other.solved", other);
+      host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
+      module.start(host);
+      try {
+        openSolveReview(host, proposed);
+        host.select("other", "plots/other.ae", Map.of("solved", Workspace.SolveState.CURRENT));
+        host.work();
+        if (designDelivered) {
+          host.deliver();
+          host.work();
+        }
+        assertFalse(host.overlays.containsKey("cut-fill"));
+
+        host.binary.put("data/solved/grade.solved", proposed);
+        host.decide("accepted");
+        host.deliver();
+        if (!designDelivered) {
+          host.work();
+          host.deliver();
+        }
+
+        // The queued callbacks are enough to show the selected surface.
+        assertSavedColumnAt(host, 8);
+        var overlay = host.overlays.get("cut-fill");
+        host.drain();
+        assertSame(overlay, host.overlays.get("cut-fill"));
+      } finally {
+        module.close();
+      }
+    });
+  }
+
+  @Test
+  void hostDesignInvalidationStillReplacesAnotherEarthworksPendingRead() throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    var proposed = LayeredFixture.solution(3);
+    var other = LayeredFixture.solution(3, new FrozenSurface.Column(8, 5, -61, -57));
+    var updated = LayeredFixture.solution(3, new FrozenSurface.Column(9, 5, -61, -57));
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer("plots/other.ae", "earthwork other { areas = [] }");
+      host.binary.put("data/solved/other.solved", other);
+      host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.ABSENT));
+      module.start(host);
+      try {
+        openSolveReview(host, proposed);
+        host.select("other", "plots/other.ae", Map.of("solved", Workspace.SolveState.CURRENT));
+        host.work();
+        host.deliver();
+        host.work();
+
+        host.binary.put("data/solved/grade.solved", proposed);
+        host.decide("accepted");
+        host.binary.put("data/solved/other.solved", updated);
+        host.siteFilesChanged();
+        host.deliver();
+
+        assertFalse(host.overlays.containsKey("cut-fill"));
+        host.drain();
+        assertSavedColumnAt(host, 9);
+      } finally {
+        module.close();
+      }
+    });
+  }
+
+  /// Drives the normal action and waits for Studio to show the proposal.
+  private static void openSolveReview(ReviewWorkspace host, byte[] proposed) {
+    host.drain();
+    host.actions.get("solve").run().run();
+    host.offer(proposed);
+    host.drain();
+    assertTrue(host.overlays.containsKey("proposal-preview"));
+  }
+
+  private static void assertSavedColumnAt(ReviewWorkspace host, double x) {
+    assertTrue(host.overlays.containsKey("cut-fill"));
+    var overlay = host.overlays.get("cut-fill").get();
+    var column = assertInstanceOf(Viewport.ShadedColumn.class, overlay.primitives().getFirst());
+    assertEquals(x, column.minimum().x());
   }
 
   @Test

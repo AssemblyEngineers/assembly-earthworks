@@ -32,6 +32,8 @@ public final class EarthworksStudio implements StudioModule {
   private Registration reading;
   private Registration sectionReading;
   private Registration detailsSection;
+  // The address belongs to the current read even before it produces a selected earthwork.
+  private ElementAddress readAddress;
   private SelectedEarthwork selected;
   private FittedDrawing fittedDrawing;
   private boolean resolving;
@@ -40,7 +42,6 @@ public final class EarthworksStudio implements StudioModule {
   private Projection saved;
   private Projection displayed;
   private SolvePreview reviewing;
-  private Projection reviewSide;
   private Section line;
   private Workspace.Element sectionElement;
   private String message = "";
@@ -61,6 +62,9 @@ public final class EarthworksStudio implements StudioModule {
 
   /// The two drawn cell centres delimit a view-only section.
   private record Section(Cell first, Cell last) {}
+
+  /// Site and module identity are implicit in the owning Studio lifetime.
+  private record ElementAddress(String file, String element) {}
 
   @Override
   public void start(StudioContext supplied) {
@@ -216,7 +220,9 @@ public final class EarthworksStudio implements StudioModule {
   private void solve() {
     if (solveUnavailable().isEmpty()) {
       stops.start(
-          selected.name(), this::solveChanged, new SolvePreview(selected, context.siteFiles()));
+          selected.name(),
+          this::solveChanged,
+          new SolvePreview(readAddress, selected, context.siteFiles()));
     }
   }
 
@@ -323,6 +329,7 @@ public final class EarthworksStudio implements StudioModule {
   /// Cancelling the old read suppresses late callbacks from the previous selection or design text.
   private void reload() {
     if (!lifetime.isOpen()) return;
+    readAddress = null;
     resolving = false;
     designFailure = "";
     unreadable = false;
@@ -350,6 +357,7 @@ public final class EarthworksStudio implements StudioModule {
       render();
       return;
     }
+    readAddress = new ElementAddress(path, element.id());
     resolving = true;
     render();
     if (!lifetime.isOpen()) return;
@@ -456,11 +464,14 @@ public final class EarthworksStudio implements StudioModule {
 
   /// A guarded comparison uses the original element even if the builder selects another.
   final class SolvePreview {
+    private final ElementAddress address;
     private final SelectedEarthwork earthwork;
     private final SiteFiles files;
+    private Projection side;
     private boolean decided;
 
-    SolvePreview(SelectedEarthwork earthwork, SiteFiles files) {
+    private SolvePreview(ElementAddress address, SelectedEarthwork earthwork, SiteFiles files) {
+      this.address = address;
       this.earthwork = earthwork;
       this.files = files;
     }
@@ -480,23 +491,25 @@ public final class EarthworksStudio implements StudioModule {
           after.overlay(),
           difference.summary(),
           difference.compact(),
-          side -> show(side == Jobs.PreviewSide.BEFORE ? before.orElse(null) : after));
+          chosen -> show(result, chosen == Jobs.PreviewSide.BEFORE ? before.orElse(null) : after));
     }
 
-    private void show(Projection projection) {
-      if (decided || !lifetime.isOpen()) return;
+    private void show(Jobs.ProposedData result, Projection projection) {
+      if (decided || !lifetime.isOpen() || !result.pending()) return;
       reviewing = this;
-      reviewSide = projection;
-      publishTerrain();
+      side = projection;
+      if (address.equals(readAddress)) publishTerrain();
     }
 
-    /// A rejection never rereads the staged bytes. Acceptance waits for the retained solve facts.
+    /// Acceptance invalidates this element only. Studio's design and selection notifications drive
+    /// any refresh of another element affected by the commit.
     void decided(String outcome) {
       decided = true;
       if (!lifetime.isOpen()) return;
-      if (reviewing == this) {
-        reviewing = null;
-        reviewSide = null;
+      if (reviewing == this) reviewing = null;
+      if (!address.equals(readAddress)) {
+        render();
+        return;
       }
       if (outcome.equals("accepted")) reload();
       else publishTerrain();
@@ -506,8 +519,8 @@ public final class EarthworksStudio implements StudioModule {
   /// The Inspector and Profile follow the same selected revision as the world preview.
   private void publishTerrain() {
     boolean comparing =
-        reviewing != null && selected != null && reviewing.earthwork.name().equals(selected.name());
-    var shown = comparing ? reviewSide : saved;
+        reviewing != null && selected != null && reviewing.address.equals(readAddress);
+    var shown = comparing ? reviewing.side : saved;
     shading.show(comparing || saved == null ? EMPTY : saved.overlay());
     if (displayed != shown) {
       displayed = shown;
