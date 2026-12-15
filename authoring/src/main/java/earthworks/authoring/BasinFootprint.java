@@ -250,25 +250,25 @@ final class BasinFootprint {
 
   /// Refuses two consecutive points at one column, which leave a channel leg with no direction.
   private static void requireDistinctCorners(Ground ground, String body, List<Position> points) {
-    for (int i = 1; i < points.size(); i++) {
-      var start = points.get(i - 1);
-      if (sameColumn(start, points.get(i))) {
-        throw new Refusal(
-                "In Water body points for "
-                    + body
-                    + ", Point "
-                    + i
-                    + " and Point "
-                    + (i + 1)
-                    + " share the channel position ("
-                    + start.x()
-                    + ", "
-                    + start.z()
-                    + ").",
-                ground.bounds)
-            .at(pointsSubject(body));
-      }
-    }
+    var repeated = Line.firstRepeatedColumn(points);
+    if (repeated.isEmpty()) return;
+
+    int index = repeated.getAsInt();
+    var point = points.get(index);
+    throw new Refusal(
+            "In Water body points for "
+                + body
+                + ", Point "
+                + index
+                + " and Point "
+                + (index + 1)
+                + " share the channel position ("
+                + point.x()
+                + ", "
+                + point.z()
+                + ").",
+            ground.bounds)
+        .at(pointsSubject(body));
   }
 
   /// Locates a cell of the channel's strip in the survey, refusing one outside Areas.

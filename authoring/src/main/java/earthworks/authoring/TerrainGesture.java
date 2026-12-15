@@ -3,6 +3,7 @@ package earthworks.authoring;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.stream.Collectors;
 import org.assemblyengine.authoring.api.AuthoringRegistry;
 import org.assemblyengine.authoring.api.BoxGesture;
@@ -79,7 +80,7 @@ enum TerrainGesture implements Tool {
 
   @Override
   public Session scratch(Name kind, Name element) {
-    return new Drawing(this, List.of(), Mode.SCRATCH);
+    return new Drawing(this, List.of(), Mode.SCRATCH, OptionalInt.empty());
   }
 
   @Override
@@ -94,7 +95,16 @@ enum TerrainGesture implements Tool {
       }
     }
     var mode = matchesBoundShape(element) ? Mode.REDRAW : Mode.INCOMPATIBLE;
-    return new Drawing(this, existing, mode);
+    var writtenRadiusCount =
+        mode == Mode.REDRAW && drawsFittedLine() && element.has(CornerRadii.MEMBER)
+            ? OptionalInt.of(element.integers(CornerRadii.MEMBER).size())
+            : OptionalInt.empty();
+    return new Drawing(this, existing, mode, writtenRadiusCount);
+  }
+
+  /// The two fitted line tools use a walked path. Sections only draw a guide.
+  private boolean drawsFittedLine() {
+    return this == RIDGE || this == CANAL;
   }
 
   /// A fitted redraw preserves the shape. Match its closure using the kind's choice order.
@@ -159,12 +169,14 @@ enum TerrainGesture implements Tool {
     private final TerrainGesture tool;
     private final List<String> rows;
     private final Mode mode;
+    private final OptionalInt writtenRadiusCount;
     private State preview = empty();
 
-    Drawing(TerrainGesture tool, List<String> rows, Mode mode) {
+    Drawing(TerrainGesture tool, List<String> rows, Mode mode, OptionalInt writtenRadiusCount) {
       this.tool = tool;
       this.rows = rows;
       this.mode = mode;
+      this.writtenRadiusCount = writtenRadiusCount;
     }
 
     private static State empty() {
@@ -213,11 +225,22 @@ enum TerrainGesture implements Tool {
       return preview;
     }
 
-    /// Refuse a shape mismatch as ordinary input so the worker can cancel the session normally.
+    /// Validates before publishing either the overlay or the point edit.
     private void validateSequence(SequenceGesture geometry, List<Position> points) {
       if (mode == Mode.INCOMPATIBLE) throw new ToolInputRefused();
       if (points.size() < geometry.min() || points.size() > geometry.max())
         throw new ToolInputRefused();
+
+      if (tool.drawsFittedLine()) {
+        if (Line.firstRepeatedColumn(points).isPresent()) throw new ToolInputRefused();
+        // Redraw only replaces points, so the existing radius list must fit the new line.
+        if (writtenRadiusCount.isPresent()
+            && !CornerRadii.hasOnePerInnerCorner(points.size(), writtenRadiusCount.getAsInt())) {
+          throw new ToolInputRefused();
+        }
+        return;
+      }
+
       long unique = points.stream().map(p -> List.of(p.x(), p.z())).distinct().count();
       if (unique < geometry.min()) throw new ToolInputRefused();
     }
@@ -237,7 +260,7 @@ enum TerrainGesture implements Tool {
       edits.add(Edit.word(SHAPE, new Name(shape)));
       edits.add(new Edit(new Name(water ? "depth" : "height"), "1"));
       if (water) edits.add(new Edit(new Name("level"), Long.toString(y)));
-      if (tool == CANAL || tool == RIDGE) edits.add(new Edit(new Name("width"), "3"));
+      if (tool.drawsFittedLine()) edits.add(new Edit(new Name("width"), "3"));
     }
 
     @Override

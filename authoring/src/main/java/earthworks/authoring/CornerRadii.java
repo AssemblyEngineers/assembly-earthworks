@@ -46,7 +46,7 @@ final class CornerRadii {
     }
 
     List<Long> entries = element.integers(MEMBER);
-    if (entries.size() != innerCorners) {
+    if (!hasOnePerInnerCorner(points, entries.size())) {
       throw new Refusal(
               "Corner radii for "
                   + elementName
@@ -74,6 +74,11 @@ final class CornerRadii {
     }
     radii.add(0L);
     return List.copyOf(radii);
+  }
+
+  /// A written list has one radius for each point between the two unrounded ends.
+  static boolean hasOnePerInnerCorner(int points, int entries) {
+    return entries == points - 2;
   }
 
   /// Refuses a `radius` on an element whose shape is an outline, which has no line to round.

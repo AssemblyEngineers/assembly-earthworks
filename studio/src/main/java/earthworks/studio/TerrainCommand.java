@@ -54,13 +54,18 @@ enum TerrainCommand {
       "landform_line",
       "Landform line",
       "landform",
-      "Draw the centre line of a ridge or valley. Click at least two points, then press Enter."),
+      "Draw the centre line of a ridge or valley. Click at least two points, then press Enter."
+          + TerrainCommand.ROUNDED_REDRAW),
   WATER_CHANNEL(
       "water-channel",
       "water_line",
       "Water body channel",
       "water",
-      "Draw the centre line of a channel. Click at least two points, then press Enter.");
+      "Draw the centre line of a channel. Click at least two points, then press Enter."
+          + TerrainCommand.ROUNDED_REDRAW);
+
+  private static final String ROUNDED_REDRAW =
+      " If Corner radii is set, draw one inner corner per entry or remove the list before redrawing.";
 
   final String id;
   final String worker;

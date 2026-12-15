@@ -90,6 +90,16 @@ class StudioContributionsTest {
     });
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"LANDFORM_LINE", "WATER_CHANNEL"})
+  void paletteLineToolsExplainHowToRedrawWithCornerRadii(String command) {
+    var tool = TerrainCommand.valueOf(command).tool(Optional::empty);
+
+    assertTrue(
+        tool.description().contains("draw one inner corner per entry or remove the list"),
+        tool::description);
+  }
+
   /// Pins toolbar order and every worker tool's visible and dispatched identity.
   private static void assertWorkerToolbar(ReviewWorkspace host) {
     assertEquals(

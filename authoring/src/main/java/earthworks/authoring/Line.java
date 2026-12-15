@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import org.assemblyengine.extension.api.space.Path;
 import org.assemblyengine.extension.api.space.Path.BandCell;
 import org.assemblyengine.extension.api.space.Position;
@@ -106,6 +107,24 @@ public final class Line {
       }
     }
     return Optional.empty();
+  }
+
+  /// Gives the zero-based index of the first corner that shares its predecessor's X/Z column. Such
+  /// a leg has no direction in plan, even if its two elevations differ. A later return to the same
+  /// column does not by itself collapse a leg.
+  static OptionalInt firstRepeatedColumn(List<Position> corners) {
+    var ordered = corners.iterator();
+    if (!ordered.hasNext()) return OptionalInt.empty();
+
+    var previous = ordered.next();
+    for (int index = 1; ordered.hasNext(); index++) {
+      var corner = ordered.next();
+      if (previous.x() == corner.x() && previous.z() == corner.z()) {
+        return OptionalInt.of(index);
+      }
+      previous = corner;
+    }
+    return OptionalInt.empty();
   }
 
   /// Puts every corner at y 0, since a walked path lies in the plane of one y.

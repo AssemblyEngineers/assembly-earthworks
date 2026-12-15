@@ -131,10 +131,13 @@ an inclusive box. The solver checks the resulting columns and material layers ag
 the pads, fitted formations, landforms, terraces, water and grade constraints.
 
 In Studio, select a tool from the Earthworks tool rail and draw in the view. Press
-Enter to finish in one undo step or Esc to cancel. Select an earthwork before drawing
-a pad, terrace, smoothing area or keep area. **Section** compares intact and solved
-ground in Profile. The Inspector shows whether the selected earthwork needs a solve.
-Choose **Solve** there or in the toolbar, then review the proposal.
+Enter to finish in one undo step or Esc to cancel. In the command palette, choose
+**Landform line** for a ridge or valley and **Water body channel** for a channel.
+When redrawing with **Corner radii**, draw one inner corner per entry or remove the
+list before redrawing and set the new radii afterward. Select an earthwork before
+drawing a pad, terrace, smoothing area or keep area. **Section** compares intact and
+solved ground in Profile. The Inspector shows whether the selected earthwork needs a
+solve. Choose **Solve** there or in the toolbar, then review the proposal.
 
 Within one earthwork, a cell covered by several areas is reported against the first
 covering box in declaration order. Work boxes of different earthworks must be
@@ -475,9 +478,10 @@ supply the site's protections. Run **Solve** to check the exact writes.
 ### Terraces and crest lines
 
 Each terrace requires a `box`, a positive whole-block `step` and a positive
-whole-block `min_width`. The step spaces levels in absolute top-solid Y, and the
-minimum width applies to each connected patch. The default `shape = contour` follows
-the prepared ground. Use `shape = axis` with `axis = x` or `z` for straight edges
+whole-block `min_width`. The step spaces levels in absolute top-solid Y.
+After the ramps are inset, `min_width` sets the minimum side length of the largest
+square contained in each surviving connected flat. The default `shape = contour`
+follows the prepared ground. Use `shape = axis` with `axis = x` or `z` for straight edges
 parallel to that axis. A 4-block rise at `1/3` needs a 12-column run before the lower
 flat. Give the box room for the slope to meet the surrounding ground. Use `keep` for
 steep ground you want left alone. For an earthwork with no accepted history, the current
