@@ -451,11 +451,11 @@ def solved_payload(site, element, member):
 
 
 def build_formation_example(javac, site, scratch, extension_api, authoring_api):
-    """Package the README classes compiled against the declared APIs and locked authoring jar."""
-    section = (ROOT / "README.md").read_text(encoding="utf-8").split(
-        "### Publish a formation from another component\n", 1
-    )[1].split("\n## ", 1)[0]
-    descriptor, kind, author = re.findall(r"```(?:json|java)\n(.*?)```", section, re.DOTALL)
+    """Compile the sample with separate classpaths and package its descriptor verbatim."""
+    sample = ROOT / "fixtures/grade-markers"
+    descriptor = (sample / "component.json").read_bytes()
+    kind_source = sample / "engine/src/main/java/markers/MarkerKind.java"
+    author_source = sample / "authoring/src/main/java/markers/authoring/MarkerAuthor.java"
 
     lock = json.loads((site / "ae.lock").read_text())
     digest = lock["components"]["earthworks"].removeprefix("sha256:")
@@ -463,17 +463,15 @@ def build_formation_example(javac, site, scratch, extension_api, authoring_api):
     with ZipFile(site / ".ae/components" / (digest + ".jar")) as component:
         earthworks.write_bytes(component.read("META-INF/assembly/authoring.jar"))
 
-    for name, source, dependencies in (
-        ("MarkerKind", kind, (extension_api,)),
-        ("MarkerAuthor", author, (extension_api, authoring_api, earthworks)),
+    for source, dependencies in (
+        (kind_source, (extension_api,)),
+        (author_source, (extension_api, authoring_api, earthworks)),
     ):
-        java = scratch / (name + ".java")
-        java.write_text(source, encoding="utf-8")
         classpath = os.pathsep.join(map(str, dependencies))
         subprocess.run(
             [
                 javac, "--release", "25", "-encoding", "UTF-8", "-Xlint:all", "-Werror",
-                "-cp", classpath, "-d", scratch, java,
+                "-cp", classpath, "-d", scratch, source,
             ],
             check=True,
             timeout=120,

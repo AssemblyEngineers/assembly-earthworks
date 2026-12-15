@@ -74,10 +74,10 @@ ext.extensionApi = 'org.assemblyengine:extension-api:0.5.23'
 ext.authoringApi = 'org.assemblyengine:authoring-api:0.2.3'
 ext.junitVersion = '6.1.3'
 
-// The standalone Java probes run against a packaged Engine and are outside the road projects.
+// The standalone Java probes and formation sample sit outside the Gradle Java projects.
 spotless {
     java {
-        target 'tests/*.java'
+        target 'tests/*.java', 'fixtures/grade-markers/**/*.java'
         googleJavaFormat('2.0.0')
         forbidWildcardImports()
         endWithNewline()
@@ -132,9 +132,12 @@ def earthworksJar = engine.tasks.register('earthworksJar', Jar) {
 ext.componentJar = earthworksJar.flatMap { it.archiveFile }
 engine.tasks.named('assemble') { dependsOn earthworksJar }
 
+def formationExample = layout.projectDirectory.dir('fixtures/grade-markers')
+def formationFiles = formationExample.asFileTree.matching { include 'component.json', '**/*.java' }
 tasks.register('fixtureTests', Exec) {
     group = 'verification'
     description = 'Checks offline runtime selection and fixture installation failures.'
+    inputs.files(formationFiles)
     commandLine 'python3', '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_fixture*.py'
 }
 // Installing the assembled component exercises the real loader's bytecode checks.
@@ -144,17 +147,8 @@ tasks.register('fixtureSite', Exec) {
         componentJar.get().asFile, fixtureDirectory.get().asFile
 }
 
-def formationReadme = layout.projectDirectory.file('README.md')
-def formationDescriptor = providers.fileContents(formationReadme).asText.map { readme ->
-    def section = readme.readLines()
-        .dropWhile { it != '### Publish a formation from another component' }
-        .drop(1)
-        .takeWhile { !it.startsWith('#') }
-    def descriptor = section.dropWhile { it != '```json' }.drop(1).takeWhile { it != '```' }
-    if (descriptor.isEmpty()) {
-        throw new GradleException('The README formation example is missing its component descriptor')
-    }
-    new groovy.json.JsonSlurper().parseText(descriptor.join('\n'))
+def formationDescriptor = providers.fileContents(formationExample.file('component.json')).asText.map {
+    new groovy.json.JsonSlurper().parseText(it)
 }
 // Resolve each API independently so the authoring dependency cannot change the declared engine API.
 def formationExtensionApi = configurations.resolvable('formationExtensionApi') { transitive = false }
@@ -172,8 +166,7 @@ dependencies {
 def roadJar = layout.buildDirectory.file('libs/roadfixture.jar')
 tasks.register('planTest', Exec) {
     dependsOn 'fixtureSite', ':roadEngine:roadJar'
-    inputs.file(formationReadme)
-    inputs.files(formationExtensionApi, formationAuthoringApi)
+    inputs.files(formationFiles, formationExtensionApi, formationAuthoringApi)
     commandLine 'python3', 'tests/fixture.py', 'verify', runtime, fixtureDirectory.get().asFile
     argumentProviders.add({
         [formationExtensionApi.get().singleFile.absolutePath,

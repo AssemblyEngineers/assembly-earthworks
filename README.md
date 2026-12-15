@@ -215,109 +215,31 @@ can overlap another earthwork's work area.
 ### Publish a formation from another component
 
 Run `./gradlew planTest` with the pinned runtime to compile, package, install, solve and
-plan this example in a temporary copy of the offline fixture. The descriptor below
-selects the published Maven API versions for compilation. The pinned Engine loads
-the resulting jar and checks that the fit needs an accepted formation and that the
-plan raises `[7, -60, 7]`.
+plan this example in a temporary copy of the offline fixture. The pinned Engine loads
+the resulting jar and checks that the fit needs an accepted formation and that the plan
+raises `[7, -60, 7]`.
 
 The data-only `grade_markers` component publishes one fixed top-solid Y per station
-through a solved data-file member named `formation`. Declare `earthworks` in `requires`
-to use its exported authoring package. The example uses the existing XYZ positions
-contract at extension API 0.5.22, which the pinned Engine still accepts.
+through a solved data-file member named `formation`.
 
-```json
-{
-  "id": "grade_markers",
-  "api": "0.5.22",
-  "entry": "markers.MarkerKind",
-  "requires": ["earthworks"],
-  "exports": [],
-  "authoring": {"api": "0.2.3", "entry": "markers.authoring.MarkerAuthor", "exports": []}
-}
-```
-
-```java
-package markers;
-
-import java.util.List;
-import org.assemblyengine.extension.api.Component;
-import org.assemblyengine.extension.api.ElementKind;
-import org.assemblyengine.extension.api.Member;
-import org.assemblyengine.extension.api.Name;
-import org.assemblyengine.extension.api.Registry;
-
-/// Declares marker geometry and the member that holds its reviewed heights.
-public final class MarkerKind implements Component {
-  @Override
-  public void register(Registry registry) {
-    registry.elementKind(
-        ElementKind.dataOnly(
-            new Name("grade_marker"),
-            List.of(
-                Member.required(new Name("stations"), Member.Type.POSITIONS),
-                Member.solvedDataFile(new Name("formation")))));
-  }
-}
-```
-
-```java
-package markers.authoring;
-
-import earthworks.authoring.Formation;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
-import java.util.List;
-import org.assemblyengine.authoring.api.Authoring;
-import org.assemblyengine.authoring.api.AuthoringRegistry;
-import org.assemblyengine.authoring.api.Solution;
-import org.assemblyengine.authoring.api.SolverDeclaration;
-import org.assemblyengine.extension.api.Element;
-import org.assemblyengine.extension.api.Name;
-
-/// Publishes the stations as fixed top-solid heights for Earthworks.
-public final class MarkerAuthor implements Authoring {
-  @Override
-  public void register(AuthoringRegistry registry) {
-    registry.solver(
-        new SolverDeclaration(
-            new Name("publish"),
-            List.of(new Name("grade_marker")),
-            (problem, job) -> publish(problem.element())));
-  }
-
-  /// Pins each station with no reserved clearance above it.
-  private static Solution publish(Element marker) {
-    var formation = Formation.builder();
-    for (var station : marker.positions(new Name("stations"))) {
-      formation.column(
-          Math.toIntExact(station.x()), Math.toIntExact(station.z()), Math.toIntExact(station.y()), 0);
-    }
-    var bytes = new ByteArrayOutputStream();
-    try {
-      formation.writeTo(bytes);
-    } catch (IOException failure) {
-      throw new UncheckedIOException("Could not encode marker heights", failure);
-    }
-    return new Solution(
-        new Name("formation"),
-        ByteBuffer.wrap(bytes.toByteArray()),
-        "Frozen marker heights",
-        List.of());
-  }
-}
-```
+- [Component descriptor](fixtures/grade-markers/component.json) selects the published API
+  versions and requires `earthworks` for its exported authoring package.
+- [MarkerKind.java](fixtures/grade-markers/engine/src/main/java/markers/MarkerKind.java)
+  declares the XYZ stations and the solved member.
+- [MarkerAuthor.java](fixtures/grade-markers/authoring/src/main/java/markers/authoring/MarkerAuthor.java)
+  proposes the formation with zero clearance above each station.
 
 Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.22`. Compile
 `MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.3`, and
 `META-INF/assembly/authoring.jar` extracted from the assembled Earthworks component.
-Package the descriptor as `component.json` and put `markers/MarkerKind.class` in the
-component jar. Put `markers/authoring/MarkerAuthor.class` in its nested
+In Gradle, use nontransitive `compileOnly` dependencies so the engine and authoring
+parts each compile against the declared API versions. Package the descriptor as
+`component.json` alongside `markers/MarkerKind.class` in the component jar.
+Put `markers/authoring/MarkerAuthor.class` in its nested
 `META-INF/assembly/authoring.jar`. The solver uses
-`Formation.builder().column(x, z, topY, clearAbove)` with zero clearance above the
-station, then writes the bytes with `Formation.Builder.writeTo(OutputStream)`. Return
-those bytes as a `Solution` so the host can review and accept them.
+`Formation.builder().column(x, z, topY, clearAbove)` and writes the bytes with
+`Formation.Builder.writeTo(OutputStream)`. Return those bytes as a `Solution` so the
+host can review and accept them.
 
 To try it with your own component jar, install it in a fresh site backed by the fixture's
 flat stone-backed capture. The site should already have Earthworks and its physics pack
