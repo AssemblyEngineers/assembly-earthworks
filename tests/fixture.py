@@ -450,9 +450,9 @@ def solved_payload(site, element, member):
     return encoded[13 + struct.unpack_from(">I", encoded, 9)[0] :]
 
 
-def build_formation_example(runtime, site, scratch):
-    """Compile the README's engine and authoring parts against their separate classpaths."""
-    section = (ROOT / "README.md").read_text().split(
+def build_formation_example(javac, site, scratch, extension_api, authoring_api):
+    """Package the README classes compiled against the declared APIs and locked authoring jar."""
+    section = (ROOT / "README.md").read_text(encoding="utf-8").split(
         "### Publish a formation from another component\n", 1
     )[1].split("\n## ", 1)[0]
     descriptor, kind, author = re.findall(r"```(?:json|java)\n(.*?)```", section, re.DOTALL)
@@ -463,19 +463,18 @@ def build_formation_example(runtime, site, scratch):
     with ZipFile(site / ".ae/components" / (digest + ".jar")) as component:
         earthworks.write_bytes(component.read("META-INF/assembly/authoring.jar"))
 
-    library = runtime / "lib"
-    extension_api = library / "extension-api.jar"
-    author_classpath = os.pathsep.join(
-        map(str, (extension_api, library / "authoring-api.jar", earthworks))
-    )
-    for name, source, classpath in (
-        ("MarkerKind", kind, extension_api),
-        ("MarkerAuthor", author, author_classpath),
+    for name, source, dependencies in (
+        ("MarkerKind", kind, (extension_api,)),
+        ("MarkerAuthor", author, (extension_api, authoring_api, earthworks)),
     ):
         java = scratch / (name + ".java")
-        java.write_text(source)
+        java.write_text(source, encoding="utf-8")
+        classpath = os.pathsep.join(map(str, dependencies))
         subprocess.run(
-            [runtime / "jdk/bin/javac", "-Xlint:all", "-Werror", "-cp", classpath, "-d", scratch, java],
+            [
+                javac, "--release", "25", "-encoding", "UTF-8", "-Xlint:all", "-Werror",
+                "-cp", classpath, "-d", scratch, java,
+            ],
             check=True,
             timeout=120,
         )
@@ -493,7 +492,7 @@ def build_formation_example(runtime, site, scratch):
     return component
 
 
-def verify_formation_example(runtime, target):
+def verify_formation_example(runtime, target, extension_api, authoring_api):
     """Fit only accepted marker heights and plan the station at the documented elevation."""
     with private_site(target) as site:
         scratch = site.parent
@@ -503,8 +502,15 @@ def verify_formation_example(runtime, target):
             config.read_text().replace('["earthworks"]', '["earthworks", "grade_markers"]')
         )
         ae = runtime / "ae"
-        component = build_formation_example(runtime, site, scratch)
+        component = build_formation_example(
+            runtime / "jdk/bin/javac", site, scratch, extension_api, authoring_api
+        )
+        digest = sha(component.read_bytes())
         run(ae, site, "component", "add", "--file", str(component))
+        lock = json.loads((site / "ae.lock").read_bytes())
+        assert lock["components"]["grade_markers"] == f"sha256:{digest}", lock
+        installed = site / ".ae/components" / f"{digest}.jar"
+        assert sha(installed.read_bytes()) == digest, installed
         marker = site / "marker.ae"
         marker_design = "grade_marker marker { stations = [[7, -60, 7]] }\n"
         marker.write_text(marker_design)
@@ -849,8 +855,8 @@ def verify_curved_channel(runtime, target):
             print("radius", radius, "plans without a finding and stops the solve:", stop["reason"])
 
 
-def verify(runtime, target, road_jar=None):
-    verify_formation_example(runtime, target)
+def verify(runtime, target, extension_api, authoring_api, road_jar=None):
+    verify_formation_example(runtime, target, extension_api, authoring_api)
     ae = runtime / "ae"
     verify_landform_point_elevations(ae, target)
     with private_site(target) as site:

@@ -143,12 +143,43 @@ tasks.register('fixtureSite', Exec) {
     commandLine 'python3', 'tests/fixture.py', 'install', runtime,
         componentJar.get().asFile, fixtureDirectory.get().asFile
 }
+
+def formationReadme = layout.projectDirectory.file('README.md')
+def formationDescriptor = providers.fileContents(formationReadme).asText.map { readme ->
+    def section = readme.readLines()
+        .dropWhile { it != '### Publish a formation from another component' }
+        .drop(1)
+        .takeWhile { !it.startsWith('#') }
+    def descriptor = section.dropWhile { it != '```json' }.drop(1).takeWhile { it != '```' }
+    if (descriptor.isEmpty()) {
+        throw new GradleException('The README formation example is missing its component descriptor')
+    }
+    new groovy.json.JsonSlurper().parseText(descriptor.join('\n'))
+}
+// Resolve each API independently so the authoring dependency cannot change the declared engine API.
+def formationExtensionApi = configurations.resolvable('formationExtensionApi') { transitive = false }
+def formationAuthoringApi = configurations.resolvable('formationAuthoringApi') { transitive = false }
+dependencies {
+    addProvider(formationExtensionApi.name, formationDescriptor.map {
+        "org.assemblyengine:extension-api:${it.api}".toString()
+    })
+    addProvider(formationAuthoringApi.name, formationDescriptor.map {
+        "org.assemblyengine:authoring-api:${it.authoring.api}".toString()
+    })
+}
+
 // The plan fixture fits a channel through an opening contributed by the road component.
 def roadJar = layout.buildDirectory.file('libs/roadfixture.jar')
 tasks.register('planTest', Exec) {
     dependsOn 'fixtureSite', ':roadEngine:roadJar'
-    commandLine 'python3', 'tests/fixture.py', 'verify', runtime, fixtureDirectory.get().asFile,
-        roadJar.get().asFile
+    inputs.file(formationReadme)
+    inputs.files(formationExtensionApi, formationAuthoringApi)
+    commandLine 'python3', 'tests/fixture.py', 'verify', runtime, fixtureDirectory.get().asFile
+    argumentProviders.add({
+        [formationExtensionApi.get().singleFile.absolutePath,
+         formationAuthoringApi.get().singleFile.absolutePath,
+         roadJar.get().asFile.absolutePath]
+    } as CommandLineArgumentProvider)
 }
 tasks.register('basinHistoryTest', Exec) {
     group = 'verification'

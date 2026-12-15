@@ -1,0 +1,2 @@
+# Component archives include their descriptors verbatim.
+component.json text eol=lf

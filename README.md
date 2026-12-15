@@ -147,10 +147,10 @@ can overlap another earthwork's work area.
 ### Publish a formation from another component
 
 Run `./gradlew planTest` with the pinned runtime to compile, package, install, solve and
-plan this example in a temporary copy of the offline fixture. The check compiles the
-Java blocks below against the installed dependencies and packages the descriptor.
-It checks that the fit needs an accepted formation and that the plan raises
-`[7, -60, 7]`.
+plan this example in a temporary copy of the offline fixture. The descriptor below
+selects the published Maven API versions for compilation. The pinned Engine loads
+the resulting jar and checks that the fit needs an accepted formation and that the
+plan raises `[7, -60, 7]`.
 
 The data-only `grade_markers` component publishes one fixed top-solid Y per station
 through a solved data-file member named `formation`. Declare `earthworks` in `requires`
@@ -241,9 +241,9 @@ public final class MarkerAuthor implements Authoring {
 }
 ```
 
-Compile `MarkerKind` against `extension-api.jar`. Compile `MarkerAuthor` against that jar,
-`authoring-api.jar`, and `META-INF/assembly/authoring.jar` extracted from the assembled
-Earthworks component. Both API jars are in the pinned runtime's `lib/` directory.
+Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.22`. Compile
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.3`, and
+`META-INF/assembly/authoring.jar` extracted from the assembled Earthworks component.
 Package the descriptor as `component.json` and put `markers/MarkerKind.class` in the
 component jar. Put `markers/authoring/MarkerAuthor.class` in its nested
 `META-INF/assembly/authoring.jar`. The solver uses
