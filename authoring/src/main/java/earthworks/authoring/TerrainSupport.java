@@ -16,7 +16,8 @@ import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 
-/// Checks the effect of the final terrain writes on support in the Engine's captured world.
+/// Checks support with a simultaneous edit of the captured world, using [Problem#stranded(List,
+/// Map)] for exact replacements and [Problem#stranded(List)] for clears.
 final class TerrainSupport {
   private final List<Position> removed = new ArrayList<>();
   private final Map<Position, BlockState> replacements = new LinkedHashMap<>();

@@ -16,8 +16,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.zip.CRC32;
 
-/// Reads ownership and bare tree placements from the AEWS paired with accepted ground. The store
-/// binds the payload digest separately, so saved design fingerprints can differ from today's.
+/// Reads the authored footprint and bare tree placements from the payload paired with accepted
+/// ground. The ground stores the payload digest, so replay can use this evidence after the design
+/// changes.
 final class AcceptedSolution {
   private static final int WORD = Integer.BYTES;
 

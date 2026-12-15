@@ -44,7 +44,8 @@ public final class SolvedWriter {
   /// Associates an exact cell with its replacement state or its expected state for removal.
   public record Placement(Cell cell, BlockState material) {}
 
-  /// Reinstates the exact original state at a retired write, guarded by its verified predecessor.
+  /// Pairs a retired write's exact original with the captured predecessor verified during solve.
+  /// The lowerer uses the predecessor's ID as the guard at this cell.
   record Restoration(Cell cell, BlockState predecessor, BlockState original) {}
 
   /// Replaces the ordinary guard at an authored cell with the verified former source.

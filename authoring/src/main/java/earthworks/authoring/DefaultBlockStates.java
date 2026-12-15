@@ -21,7 +21,8 @@ final class DefaultBlockStates {
     this.problem = problem;
   }
 
-  /// Keeps exact writes unchanged. An older host can leave a write bare for legacy replay.
+  /// Produces a history target and, when exact, a candidate for the support overlay. The writer
+  /// still receives the authored material. A legacy host can leave the history target bare.
   BlockState forWrite(BlockState authored, Cell at) {
     if (!authored.properties().isEmpty() || Ground.air(authored.block())) {
       return authored;
@@ -47,7 +48,7 @@ final class DefaultBlockStates {
     return resolved.orElse(authored);
   }
 
-  /// Requires positive evidence for a propertyless placement to count as an exact write.
+  /// Treats a propertyless non-air target as exact only when the current lookup confirmed it.
   boolean isExact(BlockState target) {
     return !target.properties().isEmpty()
         || Ground.air(target.block())
@@ -62,7 +63,8 @@ final class DefaultBlockStates {
         && (VanillaTraits.TERRAIN_DEFAULTS.containsKey(block) || Forest.vanillaTreeBlock(block));
   }
 
-  /// Older hosts can still check losses. Their bare writes cannot supply replacement support.
+  /// Caches successful lookups because the registry is fixed for the solve. Only an unsupported
+  /// lookup enables legacy behavior. A missing block in a supported lookup remains a refusal.
   private Optional<BlockState> lookup(String block) {
     if (unsupported) {
       return Optional.empty();

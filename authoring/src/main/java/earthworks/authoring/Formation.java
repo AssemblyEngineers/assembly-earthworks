@@ -265,7 +265,7 @@ public final class Formation {
 
   /// Reads canonical formation rows without moving the caller's buffer position.
   ///
-  /// Use [#decode] for a file that may hold openings: this method would otherwise drop them.
+  /// Use [#decode(ByteBuffer)] for a file that may hold openings. This method accepts rows only.
   ///
   /// @throws IllegalArgumentException if the header, length, column order, clearance or face mask
   ///   is invalid, or if the file holds an opening
