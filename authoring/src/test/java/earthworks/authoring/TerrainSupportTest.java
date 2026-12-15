@@ -81,6 +81,74 @@ final class TerrainSupportTest {
   }
 
   @Test
+  void restoringAPropertylessBlockIntoAirChecksItTogetherWithNewSupport() {
+    var addedSupport = new Position(4, 4, 6);
+    var original = bare("example:natural");
+    var restoration = new Restoration(new Cell(4, 6, 5), AIR, original);
+    var problem =
+        support(
+            (_, _, arguments) -> {
+              assertEquals(List.of(), arguments[0]);
+              var replacements = (Map<?, ?>) arguments[1];
+              assertEquals(List.of(addedSupport, ROOT), new ArrayList<>(replacements.keySet()));
+              assertEquals(Map.of(addedSupport, HORIZONTAL, ROOT, original), replacements);
+              return List.of();
+            },
+            Map.of(LOG.block(), HORIZONTAL));
+    var defaults = new DefaultBlockStates(problem);
+    write(ROOT, original, AIR);
+    write(addedSupport, resolve(defaults, addedSupport, LOG), AIR);
+
+    TerrainSupport.check(problem, history, List.of(restoration), defaults);
+
+    assertEquals(List.of(LOG.block()), lookups);
+  }
+
+  @Test
+  void ordinaryAdditionsAndRestoringAirIntoAirNeedNoOverlay() {
+    var caveAir = bare("minecraft:cave_air");
+    var airCell = new Position(4, 6, 6);
+    var restoration = new Restoration(new Cell(4, 6, 6), caveAir, AIR);
+    var problem =
+        support(
+            (_, _, _) -> {
+              throw new AssertionError("Unexpected support check");
+            },
+            Map.of(LOG.block(), HORIZONTAL));
+    var defaults = new DefaultBlockStates(problem);
+    write(ROOT, resolve(defaults, ROOT, LOG), AIR);
+    write(airCell, AIR, caveAir);
+
+    TerrainSupport.check(problem, history, List.of(restoration), defaults);
+
+    assertEquals(List.of(LOG.block()), lookups);
+  }
+
+  @Test
+  void stopsAtTheRestorationWhenTheExactOverlayHasNoSnapshot() {
+    var ordinaryAddition = new Position(3, 5, 6);
+    var restoration = new Restoration(new Cell(4, 6, 5), AIR, STONE);
+    write(ordinaryAddition, VERTICAL, AIR);
+    write(ROOT, STONE, AIR);
+    var problem =
+        support(
+            (_, _, _) -> {
+              throw new IllegalStateException("No stored snapshot");
+            },
+            Map.of());
+
+    var refused =
+        assertThrows(
+            Refusal.class,
+            () ->
+                TerrainSupport.check(
+                    problem, history, List.of(restoration), new DefaultBlockStates(problem)));
+
+    assertEquals(new Box(ROOT, ROOT), refused.box);
+    assertTrue(refused.getMessage().contains("No stored snapshot"));
+  }
+
+  @Test
   void anAbsentDefaultCannotBeUsedInAWrite() {
     var problem = support((_, _, _) -> List.of(), Map.of());
     var defaults = new DefaultBlockStates(problem);
@@ -163,8 +231,11 @@ final class TerrainSupportTest {
   }
 
   @Test
-  void stopsWhenEngineCannotReadTheEditFootprint() {
-    write(ROOT, VERTICAL, STONE);
+  void keepsTheFirstDisturbedCellForAnOverlayFailureWithCutsAndRestorations() {
+    var retired = new Position(3, 5, 6);
+    var restoration = new Restoration(new Cell(3, 6, 5), AIR, STONE);
+    write(retired, STONE, AIR);
+    write(ROOT, AIR, STONE);
     var problem =
         support(
             (_, _, _) -> {
@@ -176,7 +247,8 @@ final class TerrainSupportTest {
         assertThrows(
             Refusal.class,
             () ->
-                TerrainSupport.check(problem, history, List.of(), new DefaultBlockStates(problem)));
+                TerrainSupport.check(
+                    problem, history, List.of(restoration), new DefaultBlockStates(problem)));
 
     assertEquals(new Box(ROOT, ROOT), refused.box);
     assertTrue(refused.getMessage().contains("Unknown cell at 4,5,6"));

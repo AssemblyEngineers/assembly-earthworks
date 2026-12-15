@@ -22,6 +22,7 @@ final class TerrainSupport {
   private final List<Position> removed = new ArrayList<>();
   private final Map<Position, BlockState> replacements = new LinkedHashMap<>();
   private Position firstDisturbed;
+  private Position firstRestoration;
 
   /// History contains one final write per cell in column order, including verified restorations. In
   /// particular, a placement that consumes a cut contributes only its final replacement.
@@ -30,36 +31,40 @@ final class TerrainSupport {
       IntactGround history,
       List<Restoration> restorations,
       DefaultBlockStates defaults) {
-    var exact = new HashSet<Position>();
+    var restored = new HashSet<Position>();
     for (var restoration : restorations) {
       var cell = restoration.cell();
-      exact.add(new Position(cell.x(), cell.y(), cell.z()));
+      restored.add(new Position(cell.x(), cell.y(), cell.z()));
     }
     var overlay = new TerrainSupport();
     for (var column : history.columns.entrySet()) {
       long key = column.getKey();
       int x = (int) (key >> 32);
       int z = (int) key ^ Integer.MIN_VALUE;
-      overlay.addColumn(x, z, column.getValue(), exact, defaults);
+      overlay.addColumn(x, z, column.getValue(), restored, defaults);
     }
     overlay.check(problem);
   }
 
   private void addColumn(
-      int x, int z, IntactGround.Column column, Set<Position> exact, DefaultBlockStates defaults) {
+      int x,
+      int z,
+      IntactGround.Column column,
+      Set<Position> restored,
+      DefaultBlockStates defaults) {
     for (var entry : column.writes().entrySet()) {
       var at = new Position(x, entry.getKey(), z);
       var write = entry.getValue();
-      var replacement =
-          exact.contains(at) || defaults.isExact(write.target()) ? write.target() : null;
-      add(at, write.witnessed(), replacement);
+      boolean restoring = restored.contains(at);
+      var replacement = restoring || defaults.isExact(write.target()) ? write.target() : null;
+      add(at, write.witnessed(), replacement, restoring);
     }
   }
 
   /// Uses only exact states as support. An unresolved default can still be checked conservatively
   /// as the loss of the captured block. Complete equality is evidence that the capture can stand in
   /// for an unchanged write in this query.
-  private void add(Position at, BlockState captured, BlockState replacement) {
+  private void add(Position at, BlockState captured, BlockState replacement, boolean restoring) {
     if (captured.equals(replacement)) {
       return;
     }
@@ -70,15 +75,20 @@ final class TerrainSupport {
     }
     if (replacement != null && !air(replacement.block())) {
       replacements.put(at, replacement);
+      if (restoring && firstRestoration == null) {
+        firstRestoration = at;
+      }
     } else if (removesCapturedBlock) {
       removed.add(at);
     }
   }
 
-  /// Checks support lost or changed by this intervention. The planner checks new construction even
-  /// when all of its writes start in air.
+  /// The planner checks ordinary additions. Restorations into air also need the exact overlay
+  /// query, because the planner can supply defaults missing from a saved state. Keep the first
+  /// disturbed cell as the diagnostic location for edits that already required a support check.
   private void check(Problem problem) {
-    if (firstDisturbed == null) {
+    var at = firstDisturbed != null ? firstDisturbed : firstRestoration;
+    if (at == null) {
       return;
     }
 
@@ -91,13 +101,12 @@ final class TerrainSupport {
               : problem.stranded(clears, Collections.unmodifiableMap(replacements));
     } catch (UnsupportedOperationException unsupported) {
       throw new Refusal(
-          "This Engine cannot check support for the planned replacements.",
-          new Box(firstDisturbed, firstDisturbed));
+          "This Engine cannot check support for the planned replacements.", new Box(at, at));
     } catch (IllegalArgumentException | IllegalStateException failed) {
       throw new Refusal(
           "The Engine could not check support for the planned terrain. Details: "
               + failed.getMessage(),
-          new Box(firstDisturbed, firstDisturbed));
+          new Box(at, at));
     }
     if (!stranded.isEmpty()) {
       throw stranded(problem, stranded.getFirst());
