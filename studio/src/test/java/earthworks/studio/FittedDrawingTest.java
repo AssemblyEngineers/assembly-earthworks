@@ -91,13 +91,15 @@ class FittedDrawingTest {
         module.start(host);
         host.drain();
         var before = host.selection().current();
+        var finish = host.finishListener("landform").orElseThrow();
         host.siteFilesChanged();
         host.work();
 
         module.close();
         host.deliver();
-        host.finish("landform", finished(before, EARTHWORK + APPEND));
+        finish.accept(finished(before, EARTHWORK + APPEND));
 
+        assertTrue(host.finishListener("landform").isEmpty());
         assertTrue(host.drawingEdits.isEmpty());
       } finally {
         module.close();

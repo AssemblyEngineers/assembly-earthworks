@@ -25,6 +25,7 @@ allprojects {
                     includeModule('org.assemblyengine', 'extension-api')
                     includeModule('org.assemblyengine', 'authoring-api')
                     includeModule('org.assemblyengine', 'studio-api')
+                    includeModule('org.assemblyengine', 'studio-testkit')
                 }
             }
         } else {
@@ -55,7 +56,10 @@ allprojects {
                         }
                     }
                 }
-                filter { includeModule('org.assemblyengine', 'studio-api') }
+                filter {
+                    includeModule('org.assemblyengine', 'studio-api')
+                    includeModule('org.assemblyengine', 'studio-testkit')
+                }
             }
         }
         mavenCentral()

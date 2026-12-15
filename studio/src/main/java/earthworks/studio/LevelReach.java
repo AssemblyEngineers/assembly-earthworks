@@ -15,6 +15,7 @@ import org.assemblyengine.studio.api.Registration;
 final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private final Background background;
   private final Runnable refresh;
+  private final StudioLifetime lifetime;
   private final LinkedHashMap<Query, SurveyBox> waiting = new LinkedHashMap<>();
   private final Map<Query, Contributions.ReachableLevels> answers = new HashMap<>();
   private Map<String, String> binding = Map.of();
@@ -24,9 +25,10 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private Flight active;
   private boolean loadingGround;
 
-  LevelReach(Background background, Runnable refresh) {
+  LevelReach(Background background, Runnable refresh, StudioLifetime lifetime) {
     this.background = background;
     this.refresh = refresh;
+    this.lifetime = lifetime;
   }
 
   private record Selection(String element, Optional<PadDesign> design, boolean current) {}
@@ -74,24 +76,24 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   void clear() {
-    forgetCalculation();
     binding = Map.of();
     selection = null;
     survey = null;
     loadingGround = false;
+    forgetCalculation();
   }
 
   private void forgetCalculation() {
     waiting.clear();
-    cancelActive();
     answers.clear();
     grade = null;
+    cancelActive();
   }
 
   private void cancelActive() {
     var cancelled = active;
     active = null;
-    if (cancelled != null) cancelled.work.close();
+    if (cancelled != null && cancelled.work != null) cancelled.work.close();
   }
 
   @Override
@@ -174,7 +176,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   private void startNext() {
-    if (active != null || waiting.isEmpty()) return;
+    if (active != null || waiting.isEmpty() || !lifetime.isOpen()) return;
     var next = waiting.pollFirstEntry();
     calculate(next.getKey(), next.getValue(), selection.design().orElseThrow());
   }
@@ -187,7 +189,8 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   private boolean applies(Jobs.Subject address) {
-    return selection != null
+    return lifetime.isOpen()
+        && selection != null
         && address.element().equals(selection.element())
         && address.member().equals("pads")
         && address.field().filter("level"::equals).isPresent();
@@ -211,26 +214,32 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
     var prepared = grade;
     var effective = binding;
     boolean current = selection.current();
-    flight.work =
-        background.submit(
-            () -> {
-              var model = prepared;
-              if (model == null) {
-                var settings = PadDesign.Settings.read(effective, design.changeShore());
-                model = new PadGrade(design, settings, ground, current);
-              }
-              return new Result(model, model.range(footprint, query.row()));
-            },
-            result -> {
-              if (active != flight) return;
-              grade = result.grade();
-              finish(flight, result.levels());
-            },
-            failure ->
-                finish(
-                    flight,
-                    new Contributions.UncheckedLevel(
-                        "Studio could not check this pad level. Solve to check it.")));
+    try {
+      flight.work =
+          lifetime.submit(
+              background,
+              () -> {
+                var model = prepared;
+                if (model == null) {
+                  var settings = PadDesign.Settings.read(effective, design.changeShore());
+                  model = new PadGrade(design, settings, ground, current);
+                }
+                return new Result(model, model.range(footprint, query.row()));
+              },
+              result -> {
+                if (active != flight) return;
+                grade = result.grade();
+                finish(flight, result.levels());
+              },
+              failure ->
+                  finish(
+                      flight,
+                      new Contributions.UncheckedLevel(
+                          "Studio could not check this pad level. Solve to check it.")));
+    } finally {
+      if (active == flight && flight.work == null) active = null;
+    }
+    if (active != flight) flight.work.close();
   }
 
   private void finish(Flight flight, Contributions.ReachableLevels result) {

@@ -11,17 +11,33 @@ import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioContext;
 
 /// Coordinates solve preview and local admission failures; Studio owns report stops.
-final class SolveStops implements AutoCloseable {
+final class SolveStops implements Registration {
   private final StudioContext context;
+  private final StudioLifetime lifetime = new StudioLifetime();
   private static final Set<String> ACTIVE = Set.of("pending", "running", "cancelling");
   private static final Attempt NONE = new Attempt(Status.NONE, "");
   private final Map<String, Attempt> attempts = new LinkedHashMap<>();
   private String selected = "";
-  private Jobs.OwnedJob job;
-  private String runningElement;
-  private SolvePreview preview;
-  private Jobs.ProposedData proposal;
-  private Registration decision;
+  private Run running;
+
+  /// The job may outlive its listeners until Studio finishes processing its last notification.
+  private final class Run {
+    final StudioLifetime listeners = new StudioLifetime();
+    final Jobs.OwnedJob job;
+    final Registration releaseJob;
+    final Registration releaseListeners;
+    final String element;
+    final SolvePreview preview;
+    boolean reviewing;
+
+    Run(String element, SolvePreview preview) {
+      this.element = element;
+      this.preview = preview;
+      job = context.jobs().start(Jobs.Request.forElement("earthwork", element, true));
+      releaseJob = lifetime.own(job);
+      releaseListeners = lifetime.own(listeners);
+    }
+  }
 
   enum Status {
     NONE(null),
@@ -57,7 +73,7 @@ final class SolveStops implements AutoCloseable {
 
   Attempt current(boolean legacyStore) {
     if (legacyStore) return new Attempt(Status.UNAVAILABLE, "");
-    if (job != null && proposal == null && selected.equals(runningElement))
+    if (running != null && !running.reviewing && selected.equals(running.element))
       return new Attempt(Status.SOLVING, "");
     var stop = selected.isEmpty() ? null : context.jobs().latestStop(selected).orElse(null);
     return switch (stop) {
@@ -68,37 +84,38 @@ final class SolveStops implements AutoCloseable {
   }
 
   boolean running() {
-    return job != null;
+    return running != null;
   }
 
   String busyReason() {
-    return proposal == null
-        ? "Wait for the current solve to finish."
-        : "Review the proposed solution first.";
+    return running != null && running.reviewing
+        ? "Review the proposed solution first."
+        : "Wait for the current solve to finish.";
   }
 
   /// Studio owns Run, cancellation and review. An update never accepts the edit or raises a
   /// finding.
   void start(String element, Runnable changed, SolvePreview preview) {
     if (running()) throw new IllegalStateException(busyReason());
-    job = context.jobs().start(Jobs.Request.forElement("earthwork", element, true));
-    runningElement = element;
-    this.preview = preview;
+    var run = new Run(element, preview);
+    running = run;
     attempts.remove(element);
-    job.follow(update -> updated(element, update, changed));
-    if (job != null && proposal == null) updated(element, job.current(), changed);
+    run.listeners.own(run.job.follow(update -> updated(run, update, changed)));
+    if (running == run && !run.reviewing) updated(run, run.job.current(), changed);
   }
 
   /// A proposed file is readable only while this exact handle and its undecided review are alive.
-  private void updated(String element, Jobs.Update update, Runnable changed) {
+  private void updated(Run run, Jobs.Update update, Runnable changed) {
+    if (running != run) return;
     if (ACTIVE.contains(update.state())) {
       changed.run();
       return;
     }
+    if (run.reviewing) return;
     switch (update.state()) {
       case "failed" ->
           attempts.put(
-              element,
+              run.element,
               new Attempt(
                   Status.FAILED,
                   update
@@ -106,36 +123,38 @@ final class SolveStops implements AutoCloseable {
                       .map(Jobs.Report::summary)
                       .filter(text -> !text.isBlank())
                       .orElse(update.message())));
-      case "legacy-store" -> attempts.put(element, new Attempt(Status.UNAVAILABLE, ""));
+      case "legacy-store" -> attempts.put(run.element, new Attempt(Status.UNAVAILABLE, ""));
       default -> {}
     }
-    var data = job.proposedData();
+    var data = run.job.proposedData();
     if (data.isEmpty()) {
-      releaseJob();
+      releaseJob(run);
       changed.run();
       return;
     }
-    proposal = data.orElseThrow();
-    var presentation = preview;
-    var result = proposal;
-    result.preparePreview(() -> presentation.prepare(result));
-    decision =
-        proposal.onDecision(outcome -> {
-          releaseJob();
-          presentation.decided(outcome);
-        });
+    run.reviewing = true;
+    var result = data.orElseThrow();
+    result.preparePreview(() -> run.preview.prepare(result));
+    run.listeners.own(result.onDecision(outcome -> decided(run, outcome)));
     changed.run();
   }
 
-  private void releaseJob() {
-    if (decision != null) decision.close();
-    decision = null;
-    proposal = null;
-    preview = null;
-    // The host may finish offering the review after its terminal-update listeners return.
-    SwingUtilities.invokeLater(job::close);
-    job = null;
-    runningElement = null;
+  /// A decision ends this run even if unregistering one listener fails during delivery.
+  private void decided(Run run, String outcome) {
+    if (running != run) return;
+    try {
+      releaseJob(run);
+    } finally {
+      run.preview.decided(outcome);
+    }
+  }
+
+  /// Studio finishes processing the terminal notification before the job handle is released. Keep
+  /// that release owned until it runs so shutdown can still close it immediately.
+  private void releaseJob(Run run) {
+    running = null;
+    SwingUtilities.invokeLater(run.releaseJob::close);
+    run.releaseListeners.close();
   }
 
   void select(String element) {
@@ -149,7 +168,7 @@ final class SolveStops implements AutoCloseable {
 
   @Override
   public void close() {
-    if (decision != null) decision.close();
-    if (job != null) job.close();
+    running = null;
+    lifetime.close();
   }
 }

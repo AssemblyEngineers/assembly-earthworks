@@ -69,6 +69,8 @@ final class ReviewWorkspace implements StudioContext {
   private String finishingTool;
   final List<ProposedEdits.Proposal> drawingEdits = new ArrayList<>();
   Runnable availability = () -> {};
+  Runnable toolbarRemoved = () -> {};
+  Runnable decisionRemoved = () -> {};
   final Map<String, byte[]> binary = new LinkedHashMap<>();
   IOException directoryReadFailure;
   boolean legacyStore;
@@ -143,7 +145,10 @@ final class ReviewWorkspace implements StudioContext {
   @Override
   public Registration toolbar(Contributions.ToolbarGroup group) {
     groups.add(group);
-    return () -> groups.remove(group);
+    return () -> {
+      groups.remove(group);
+      toolbarRemoved.run();
+    };
   }
 
   @Override
@@ -299,8 +304,9 @@ final class ReviewWorkspace implements StudioContext {
 
       @Override
       public void close() {
+        if (completed.containsKey(tool.id()))
+          throw new AssertionError("Module must remove the finish listener first");
         tools.remove(tool.actionId(), tool);
-        completed.remove(tool.id());
       }
     };
   }
@@ -313,6 +319,11 @@ final class ReviewWorkspace implements StudioContext {
     } finally {
       finishingTool = null;
     }
+  }
+
+  /// Lets a test retain the callback from a drawing that was already in flight at unload.
+  Optional<Consumer<Viewport.Finished>> finishListener(String toolId) {
+    return Optional.ofNullable(completed.get(toolId));
   }
 
   @Override
@@ -599,9 +610,10 @@ final class ReviewWorkspace implements StudioContext {
   }
 
   /// The host closes only the handle whose job or result has ended.
-  private static final class Job implements Jobs.OwnedJob {
+  private final class Job implements Jobs.OwnedJob {
     Consumer<Jobs.Update> observer;
     Offer offer;
+    boolean closed;
 
     @Override
     public Jobs.Update current() {
@@ -626,8 +638,22 @@ final class ReviewWorkspace implements StudioContext {
 
     @Override
     public void close() {
-      observer = null;
+      if (closed) return;
+      if (observer != null || offer != null && offer.decision != null)
+        throw new AssertionError("Module must remove job and decision listeners first");
+      closed = true;
+      if (offer != null) {
+        offer.pending = false;
+        if (active == this) {
+          overlays.remove("proposal-preview");
+          review = null;
+        }
+      }
     }
+  }
+
+  boolean jobOpen() {
+    return active != null && !active.closed;
   }
 
   void failed(String message, Optional<Jobs.Report> report) {
@@ -673,7 +699,10 @@ final class ReviewWorkspace implements StudioContext {
     @Override
     public Registration onDecision(Consumer<String> listener) {
       decision = listener;
-      return () -> decision = null;
+      return () -> {
+        decision = null;
+        decisionRemoved.run();
+      };
     }
 
     @Override

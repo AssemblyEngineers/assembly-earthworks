@@ -9,6 +9,10 @@ if (overrideApi.isPresent() && !rootProject.file(overrideApi.get()).isFile()) {
 dependencies {
     compileOnly studioApi
     testImplementation studioApi
+    testImplementation('org.assemblyengine:studio-testkit:1.8.0') {
+        // The override supplies the entire Studio API, including for the testkit.
+        if (overrideApi.isPresent()) exclude group: 'org.assemblyengine', module: 'studio-api'
+    }
     testImplementation platform("org.junit:junit-bom:${rootProject.junitVersion}")
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -46,7 +50,7 @@ def hostApplication = files("$hostLib/assembly-studio.jar", "$hostLib/app.jar")
 def hostRuntime = hostApplication + fileTree(hostLib) {
     include '*.jar'
     // Both harnesses already use the Studio API resolved for Earthworks.
-    exclude 'assembly-studio.jar', 'app.jar', 'studio-api-*.jar'
+    exclude 'assembly-studio.jar', 'app.jar', 'studio-api.jar', 'studio-api-*.jar'
 }
 def discoveryTestSource = 'earthworks/studio/FixtureDiscoveryTest.java'
 sourceSets {
@@ -68,6 +72,7 @@ sourceSets {
 }
 configurations {
     hostTestImplementation.extendsFrom(testImplementation)
+    hostTestImplementation.exclude group: 'org.assemblyengine', module: 'studio-testkit'
     hostTestRuntimeOnly.extendsFrom(testRuntimeOnly)
 }
 ['compileHostTestJava', 'compileScreenshotsJava'].each { taskName ->
