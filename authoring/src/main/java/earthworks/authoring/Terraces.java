@@ -89,8 +89,13 @@ final class Terraces {
       applyEdge(regions, edge, ground, i);
     }
 
+    // A failed width check must leave every terrace's candidate heights and pins unpublished.
+    var ramps = new ArrayList<int[]>(count);
     for (var region : regions) {
-      region.pinFlats(surface);
+      ramps.add(region.prepareRamps());
+    }
+    for (int i = 0; i < count; i++) {
+      regions.get(i).pinFlats(surface, ramps.get(i));
     }
   }
 
@@ -532,16 +537,18 @@ final class Terraces {
     int[] squares = new int[bandTopY.length];
     var seen = new BitSet(bandTopY.length);
     do {
-      measureSquares(squares);
+      measureSquares(bandTopY, squares);
       seen.clear();
     } while (mergeFirstNarrowBand(squares, seen));
   }
 
-  /// Measures the largest same-height square ending at each column by dynamic programming.
-  private void measureSquares(int[] squares) {
+  /// Measures the largest square ending at each column that stays at one band height. A ramp column
+  /// or a kept column contributes zero, so a square cannot cross either.
+  private void measureSquares(int[] candidateTopY, int[] squares) {
     for (int i = 0; i < bandTopY.length; i++) {
       int y = bandTopY[i];
-      if (y == HELD_OUT) {
+      if (y == HELD_OUT || candidateTopY[i] != y) {
+        squares[i] = 0;
         continue;
       }
       int x = i / zColumnCount;
@@ -564,18 +571,22 @@ final class Terraces {
 
   /// Finds the first patch too narrow for a flat and merges it into a neighbouring band.
   private boolean mergeFirstNarrowBand(int[] squares, BitSet seen) {
-    var patch = new BandPatch(squares, seen);
     for (int start = 0; start < bandTopY.length; start++) {
       if (bandTopY[start] == HELD_OUT || seen.get(start)) {
         continue;
       }
-      patch.collect(start);
-      if (patch.widestSquare >= minPatchWidth || patch.sharedEdges.isEmpty()) {
+      int count = collectPatch(seen, start);
+      if (patchWidth(squares, count) >= minPatchWidth) {
+        continue;
+      }
+      int y = bandTopY[start];
+      var sharedEdges = sharedBandEdges(y, count);
+      if (sharedEdges.isEmpty()) {
         continue;
       }
 
-      int replacement = mergeLevel(bandTopY[start], patch.sharedEdges);
-      for (int i = 0; i < patch.columnCount; i++) {
+      int replacement = mergeLevel(y, sharedEdges);
+      for (int i = 0; i < count; i++) {
         bandTopY[localColumnQueue[i]] = replacement;
       }
       return true;
@@ -583,46 +594,49 @@ final class Terraces {
     return false;
   }
 
-  /// Reuses one flood's measurements across patches in the same pass. Width is the largest
-  /// contained square, not the patch's bounding box or its longest run.
-  private final class BandPatch {
-    private final int[] squares;
-    private final BitSet seen;
-    private final TreeMap<Integer, Integer> sharedEdges = new TreeMap<>();
-    private int widestSquare;
-    private int columnCount;
+  /// Collects an equal-height cardinal patch in the reusable queue. Pre-marking ramp columns lets
+  /// the same flood resolve the flats left inside a band.
+  private int collectPatch(BitSet seen, int start) {
+    int y = bandTopY[start];
+    int count = 1;
+    localColumnQueue[0] = start;
+    seen.set(start);
 
-    BandPatch(int[] squares, BitSet seen) {
-      this.squares = squares;
-      this.seen = seen;
-    }
-
-    /// Collects one connected band and counts edges shared with each neighbouring height.
-    void collect(int start) {
-      int bandY = bandTopY[start];
-      sharedEdges.clear();
-      widestSquare = 0;
-      columnCount = 1;
-      localColumnQueue[0] = start;
-      seen.set(start);
-
-      for (int head = 0; head < columnCount; head++) {
-        int localColumn = localColumnQueue[head];
-        widestSquare = Math.max(widestSquare, squares[localColumn]);
-        for (int direction = 0; direction < 4; direction++) {
-          int adjacent = neighbour(localColumn, direction);
-          if (adjacent < 0 || bandTopY[adjacent] == HELD_OUT) {
-            continue;
-          }
-          if (bandTopY[adjacent] != bandY) {
-            sharedEdges.merge(bandTopY[adjacent], 1, Integer::sum);
-          } else if (!seen.get(adjacent)) {
-            seen.set(adjacent);
-            localColumnQueue[columnCount++] = adjacent;
-          }
+    for (int head = 0; head < count; head++) {
+      int column = localColumnQueue[head];
+      for (int direction = 0; direction < 4; direction++) {
+        int adjacent = neighbour(column, direction);
+        if (adjacent >= 0 && bandTopY[adjacent] == y && !seen.get(adjacent)) {
+          seen.set(adjacent);
+          localColumnQueue[count++] = adjacent;
         }
       }
     }
+    return count;
+  }
+
+  /// Width is the side of the largest square wholly contained in this patch.
+  private int patchWidth(int[] squares, int count) {
+    int width = 0;
+    for (int i = 0; i < count; i++) {
+      width = Math.max(width, squares[localColumnQueue[i]]);
+    }
+    return width;
+  }
+
+  /// Counts edges shared with each neighbouring height so a narrow band can choose where to merge.
+  private TreeMap<Integer, Integer> sharedBandEdges(int y, int count) {
+    var sharedEdges = new TreeMap<Integer, Integer>();
+    for (int i = 0; i < count; i++) {
+      int column = localColumnQueue[i];
+      for (int direction = 0; direction < 4; direction++) {
+        int adjacent = neighbour(column, direction);
+        if (adjacent >= 0 && bandTopY[adjacent] != HELD_OUT && bandTopY[adjacent] != y) {
+          sharedEdges.merge(bandTopY[adjacent], 1, Integer::sum);
+        }
+      }
+    }
+    return sharedEdges;
   }
 
   /// Prefers the nearest level, then the longest shared edge, then the lower level.
@@ -693,8 +707,8 @@ final class Terraces {
         .at(subject("edge_slope"));
   }
 
-  /// Insets the lower flats, except where a face severs the join.
-  private void pinFlats(int[] surface) {
+  /// Insets the lower flats, except where a face severs the join, and checks their surviving width.
+  private int[] prepareRamps() {
     var crests = collectCrests();
     checkAverage(1);
     checkAverage(3);
@@ -705,12 +719,10 @@ final class Terraces {
       insetRamp(crest.getKey(), crest.getValue(), distance, ramp);
     }
 
-    var seen = new BitSet(bandTopY.length);
-    for (int i = 0; i < bandTopY.length; i++) {
-      if (bandTopY[i] != HELD_OUT && !seen.get(i)) {
-        pinPatch(surface, ramp, seen, i);
-      }
-    }
+    requireRemainingFlats(ramp);
+    // Crest distances are no longer needed, so the same grid can hold the square sizes.
+    requireFlatWidths(ramp, distance);
+    return ramp;
   }
 
   /// Groups crests by elevation for multi-source fronts and records wall faces in place.
@@ -775,42 +787,97 @@ final class Terraces {
     }
   }
 
-  /// Applies the ramps and pins, then refuses any lower band without room for even one flat.
-  private void pinPatch(int[] surface, int[] ramp, BitSet seen, int start) {
-    int tail = 1;
-    int flats = 0;
-    int higher = Integer.MIN_VALUE;
-    int y = bandTopY[start];
-    localColumnQueue[0] = start;
-    seen.set(start);
-    for (int head = 0; head < tail; head++) {
-      int localColumn = localColumnQueue[head];
-      if (applyRampOrPin(surface, ramp, localColumn)) {
-        flats++;
+  /// A ramp that consumes an entire band still stops at the slope that caused it.
+  private void requireRemainingFlats(int[] ramp) {
+    var seen = new BitSet(bandTopY.length);
+    for (int start = 0; start < bandTopY.length; start++) {
+      if (bandTopY[start] == HELD_OUT || seen.get(start) || ramp[start] == bandTopY[start]) {
+        continue;
       }
+      int count = collectPatch(seen, start);
+      requireFlatInBand(ramp, bandTopY[start], count);
+    }
+  }
 
+  /// If every column became ramp, use the highest adjoining band to explain the required rise.
+  private void requireFlatInBand(int[] ramp, int y, int count) {
+    int higher = y;
+    for (int i = 0; i < count; i++) {
+      int localColumn = localColumnQueue[i];
+      if (ramp[localColumn] == y) {
+        return;
+      }
       for (int direction = 0; direction < 4; direction++) {
         int adjacent = neighbour(localColumn, direction);
-        if (adjacent < 0 || bandTopY[adjacent] == HELD_OUT) {
-          continue;
-        }
-        if (bandTopY[adjacent] > y) {
+        if (adjacent >= 0) {
           higher = Math.max(higher, bandTopY[adjacent]);
-        }
-        if (bandTopY[adjacent] == y && !seen.get(adjacent)) {
-          localColumnQueue[tail++] = adjacent;
-          seen.set(adjacent);
         }
       }
     }
-    if (flats == 0 && higher != Integer.MIN_VALUE) {
+    if (higher > y) {
       throw tooSteep((long) higher - y);
+    }
+  }
+
+  /// Measures each surviving flat independently, since an inset ramp can divide a single band. A
+  /// crest pin on a ramp is still a pin, but contributes no flat area there.
+  private void requireFlatWidths(int[] ramp, int[] squares) {
+    measureSquares(ramp, squares);
+    var seen = new BitSet(bandTopY.length);
+    for (int i = 0; i < squares.length; i++) {
+      if (squares[i] == 0) {
+        seen.set(i);
+      }
+    }
+    for (int start = seen.nextClearBit(0);
+        start < squares.length;
+        start = seen.nextClearBit(start + 1)) {
+      int count = collectPatch(seen, start);
+      int width = patchWidth(squares, count);
+      if (width < minPatchWidth) {
+        throw narrowFlat(start, width);
+      }
+    }
+  }
+
+  /// Locates the first column of the undersized flat and reports its largest contained square.
+  private Refusal narrowFlat(int start, int width) {
+    int y = bandTopY[start];
+    return surveyedGround
+        .stop(
+            "The flat at Y "
+                + y
+                + " in "
+                + terraceName
+                + " fits a square of at most "
+                + width
+                + " by "
+                + width
+                + " blocks. Minimum flat width is "
+                + minPatchWidth
+                + " blocks.",
+            surveyColumnByLocalIndex[start],
+            y)
+        .at(subject("min_width"));
+  }
+
+  /// Publishes the validated ramps and pins in band order.
+  private void pinFlats(int[] surface, int[] ramp) {
+    var seen = new BitSet(bandTopY.length);
+    for (int start = 0; start < bandTopY.length; start++) {
+      if (bandTopY[start] == HELD_OUT || seen.get(start)) {
+        continue;
+      }
+      int count = collectPatch(seen, start);
+      for (int i = 0; i < count; i++) {
+        applyRampOrPin(surface, ramp, localColumnQueue[i]);
+      }
     }
   }
 
   /// Applies the ramp unless intact ground is held. Drawn crests and movable flats must remain at
   /// band height through grading; unpinned ramp heights are only candidates.
-  private boolean applyRampOrPin(int[] surface, int[] ramp, int localColumn) {
+  private void applyRampOrPin(int[] surface, int[] ramp, int localColumn) {
     int surveyColumn = surveyColumnByLocalIndex[localColumn];
     boolean flat = ramp[localColumn] == bandTopY[localColumn];
     if (!grade.holdIntactHeight[surveyColumn]) {
@@ -828,7 +895,6 @@ final class Terraces {
             .at(surveyedGround.subject("terraces", terraceRow));
       }
     }
-    return flat;
   }
 
   /// Computes the exact whole-block drop without overflowing the numerator product.
