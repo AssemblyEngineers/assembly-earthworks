@@ -10,15 +10,15 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 
-/// Owns the picker callback on the EDT. Every calculation captures one selection and survey;
-/// replacing either invalidates both its answers and any work in flight.
+/// Owns the picker callback on the EDT. A selection, survey or binding change invalidates both the
+/// cached answers and any work in flight.
 final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private final Background background;
   private final Runnable refresh;
   private final StudioLifetime lifetime;
   private final LinkedHashMap<Query, SurveyBox> waiting = new LinkedHashMap<>();
   private final Map<Query, Contributions.ReachableLevels> answers = new HashMap<>();
-  private Map<String, String> binding = Map.of();
+  private Binding binding = Binding.UNKNOWN;
   private Selection selection;
   private SurveyedGround survey;
   private PadGrade grade;
@@ -32,6 +32,10 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   private record Selection(String element, Optional<PadDesign> design, boolean current) {}
+
+  private record Binding(Map<String, String> grades, Optional<List<Jobs.Box>> protections) {
+    private static final Binding UNKNOWN = new Binding(Map.of(), Optional.empty());
+  }
 
   private record Query(Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
     int row() {
@@ -76,7 +80,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   void clear() {
-    binding = Map.of();
+    binding = Binding.UNKNOWN;
     selection = null;
     survey = null;
     loadingGround = false;
@@ -99,7 +103,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   @Override
   public Optional<Contributions.ReachableLevels> levelRange(
       Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
-    return query(address, footprint, Map.of());
+    return query(address, footprint, Binding.UNKNOWN);
   }
 
   @Override
@@ -107,7 +111,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
       Jobs.Subject address,
       Optional<Contributions.Footprint> footprint,
       Contributions.LevelSettings settings) {
-    return query(address, footprint, gradeSettings(settings));
+    return query(address, footprint, new Binding(gradeSettings(settings), settings.protections()));
   }
 
   /// Only the first four settings admit an element override. Shore policy belongs to the site.
@@ -128,19 +132,19 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   private Optional<Contributions.ReachableLevels> query(
-      Jobs.Subject address,
-      Optional<Contributions.Footprint> footprint,
-      Map<String, String> effectiveSettings) {
+      Jobs.Subject address, Optional<Contributions.Footprint> footprint, Binding effectiveBinding) {
     if (!applies(address) || address.row().isEmpty() && footprint.isEmpty())
       return Optional.empty();
     var query = new Query(address, footprint);
-    useBinding(effectiveSettings);
-    if (binding.isEmpty())
-      return unchecked("Studio needs the effective grade settings to check this pad level.");
+    useBinding(effectiveBinding);
     var design = selection.design();
+    var box = design.flatMap(query::box);
+    if (design.isPresent() && box.isEmpty()) return Optional.empty();
+    if (binding.protections().isEmpty())
+      return unchecked("Site protections are unavailable. Solve to check this pad level.");
+    if (binding.grades().isEmpty())
+      return unchecked("Studio needs the effective grade settings to check this pad level.");
     if (design.isEmpty()) return unchecked("Studio could not read the design for this pad level.");
-    var box = query.box(design.orElseThrow());
-    if (box.isEmpty()) return Optional.empty();
     if (survey == null) return waitingForSurvey(query.row());
 
     var answer = answers.get(query);
@@ -181,10 +185,10 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
     calculate(next.getKey(), next.getValue(), selection.design().orElseThrow());
   }
 
-  private void useBinding(Map<String, String> effectiveSettings) {
-    if (!binding.equals(effectiveSettings)) {
+  private void useBinding(Binding effectiveBinding) {
+    if (!binding.equals(effectiveBinding)) {
       forgetCalculation();
-      binding = effectiveSettings;
+      binding = effectiveBinding;
     }
   }
 
@@ -221,8 +225,10 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
               () -> {
                 var model = prepared;
                 if (model == null) {
-                  var settings = PadDesign.Settings.read(effective, design.changeShore());
-                  model = new PadGrade(design, settings, ground, current);
+                  var settings = PadDesign.Settings.read(effective.grades(), design.changeShore());
+                  model =
+                      new PadGrade(
+                          design, settings, ground, current, effective.protections().orElseThrow());
                 }
                 return new Result(model, model.range(footprint, query.row()));
               },

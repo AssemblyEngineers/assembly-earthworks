@@ -19,6 +19,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Jobs;
 import org.junit.jupiter.api.Test;
 
 /// The reach must agree with the solver: the same plain and pad as the authoring `SolverTest`,
@@ -55,10 +56,16 @@ class LevelReachTest {
 
   private static Check reach(String text, SurveyedGround ground, boolean current)
       throws InterruptedException {
+    return reach(text, ground, current, List.of());
+  }
+
+  private static Check reach(
+      String text, SurveyedGround ground, boolean current, List<Jobs.Box> protections)
+      throws InterruptedException {
     var design = design(text).orElseThrow();
     var block = DesignFile.read(text).earthwork("grade").orElseThrow();
     var settings = PadDesign.Settings.read(boundSettings(block), design.changeShore());
-    return new Check(design, new PadGrade(design, settings, ground, current));
+    return new Check(design, new PadGrade(design, settings, ground, current, protections));
   }
 
   private static Check reach(String text, SurveyedGround ground) throws InterruptedException {
@@ -132,6 +139,120 @@ class LevelReachTest {
         reach(HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 8 }]\n}\n");
 
     assertEquals(new Contributions.LevelRange(4, 6), reach.existing(0));
+  }
+
+  @Test
+  void cuttingAndFillingAcrossProtectionStillAllowsTheIntactLevel() throws InterruptedException {
+    var site = new Jobs.Box(new Jobs.Cell(5, 5, 5), new Jobs.Cell(5, 6, 5));
+    var center = new Contributions.Footprint(5, 5, 5, 5);
+    var pad = " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]\n";
+    var existing = reach(HEAD + pad + "}\n", plain(), true, List.of(site));
+    var drawn = reach(HEAD + "}\n", plain(), true, List.of(site));
+
+    assertEquals(new Contributions.LevelRange(5, 5), existing.existing(0));
+    assertEquals(new Contributions.LevelRange(5, 5), drawn.drawn(0, center));
+  }
+
+  @Test
+  void aProtectionOnUnmovedGroundDoesNotHoldTheWholeCorridor() throws InterruptedException {
+    var unchanged = new Jobs.Cell(1, 5, 5);
+    var pad = HEAD + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]\n}\n";
+    var protectedSite = reach(pad, plain(), true, List.of(new Jobs.Box(unchanged, unchanged)));
+
+    assertEquals(new Contributions.LevelRange(4, 6), protectedSite.existing(0));
+  }
+
+  @Test
+  void aRoundedTieCanReachProtectionAboveItsUnroundedTarget() throws InterruptedException {
+    var columns =
+        plain().columns().stream()
+            .map(column -> {
+              int height = 6;
+              if (column.x() == 5 && column.z() == 5) height = 5;
+              if (column.x() == 5 && Math.abs(column.z() - 5) == 1) height = 7;
+              return new SurveyedGround.Column(
+                  column.x(), column.z(), height, height, false, false);
+            })
+            .toList();
+    var ground = new SurveyedGround(0, 12, true, columns);
+    var design =
+        HEAD.replace("1/4", "1")
+            + " pads = [{ box = { min = [4, 0, 5] max = [4, 12, 5] } level = 6 },"
+            + " { box = { min = [5, 0, 4] max = [5, 12, 4] } level = 7 }]\n}\n";
+    var tie = new Jobs.Cell(5, 7, 5);
+    var ordinary = reach(design, ground, true);
+    var protectedSite = reach(design, ground, true, List.of(new Jobs.Box(tie, tie)));
+
+    var unprotected = assertInstanceOf(Contributions.LevelRange.class, ordinary.existing(0));
+    var protectedRange =
+        assertInstanceOf(Contributions.LevelRange.class, protectedSite.existing(0));
+    assertTrue(unprotected.highest() >= 7);
+    assertEquals(6, protectedRange.highest());
+  }
+
+  @Test
+  void anchorLimitsBoundTheProtectedSearchInATallSite() throws InterruptedException {
+    var ground = new SurveyedGround(-2048, 2048, true, plain().columns());
+    var box = "{ min = [0, -2048, 0] max = [10, 2048, 10] }";
+    var design =
+        "earthwork grade { areas = [{ box = "
+            + box
+            + " }] cut_slope = 1/4 fill_slope = 1/4"
+            + " pads = [{ box = { min = [5, -2048, 5] max = [5, 2048, 5] } level = 5 }] }";
+    var cell = new Jobs.Cell(5, 6, 5);
+    var protectedSite = reach(design, ground, true, List.of(new Jobs.Box(cell, cell)));
+
+    assertEquals(new Contributions.LevelRange(4, 5), protectedSite.existing(0));
+  }
+
+  @Test
+  void aKeepThatAlreadyHoldsTheProtectedColumnAddsNoGradeWrites() throws InterruptedException {
+    var pad =
+        HEAD
+            + " keep = [{ box = { min = [4, 5, 5] max = [4, 5, 5] } }]\n"
+            + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]\n}\n";
+    var site = new Jobs.Box(new Jobs.Cell(4, 0, 5), new Jobs.Cell(4, 12, 5));
+    var ordinary = reach(pad, plain(), true);
+    var protectedSite = reach(pad, plain(), true, List.of(site));
+
+    assertInstanceOf(Contributions.LevelRange.class, ordinary.existing(0));
+    assertEquals(ordinary.existing(0), protectedSite.existing(0));
+  }
+
+  @Test
+  void protectionInADisjointWorkAreaDoesNotAffectThePickedPad() throws InterruptedException {
+    var columns = new ArrayList<>(plain().columns());
+    survey(columns, 20, 22, 0, 2);
+    var ground = new SurveyedGround(0, 12, true, List.copyOf(columns));
+    var design =
+        """
+        earthwork grade {
+          areas = [{ box = { min = [0, 0, 0] max = [10, 12, 10] } },
+                   { box = { min = [20, 0, 0] max = [22, 12, 2] } }]
+          cut_slope = 1/4
+          fill_slope = 1/4
+          pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 5 }]
+        }
+        """;
+    var site = new Jobs.Box(new Jobs.Cell(20, 0, 0), new Jobs.Cell(22, 12, 2));
+
+    assertEquals(
+        new Contributions.LevelRange(4, 6), reach(design, ground, true, List.of(site)).existing(0));
+  }
+
+  @Test
+  void anAcceptedPinCannotWitnessAWriteBlockedByNewProtection() throws InterruptedException {
+    var pad =
+        HEAD
+            + " pads = [{ box = { min = [5, 0, 5] max = [5, 12, 5] } level = 6 },"
+            + " { box = { min = [5, 0, 5] max = [5, 12, 5] } level = 6 }]\n}\n";
+    var cell = new Jobs.Cell(5, 6, 5);
+    var accepted = reach(pad, plain(), true);
+    var protectedSite = reach(pad, plain(), true, List.of(new Jobs.Box(cell, cell)));
+
+    assertEquals(new Contributions.LevelRange(6, 6), accepted.existing(1));
+    var stopped = assertInstanceOf(Contributions.NoLevel.class, protectedSite.existing(1));
+    assertTrue(stopped.reason().contains("site protection"), stopped::reason);
   }
 
   @Test

@@ -1,5 +1,6 @@
 package earthworks.studio;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -9,6 +10,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -35,7 +37,11 @@ class PadPickerTest {
   private static final String KEEP_ABOVE = "keep = [{ box = { min = [5, 6, 5] max = [5, 6, 5] } }]";
   private static final Jobs.Subject DRAFT =
       new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level"));
+  private static final Contributions.Footprint CENTER = new Contributions.Footprint(5, 5, 5, 5);
   private static final Contributions.Footprint EDGE = new Contributions.Footprint(0, 5, 0, 5);
+  private static final Contributions.UncheckedLevel UNKNOWN_PROTECTIONS =
+      new Contributions.UncheckedLevel(
+          "Site protections are unavailable. Solve to check this pad level.");
 
   @TempDir(factory = BuildDirectory.class)
   Path site;
@@ -93,6 +99,58 @@ class PadPickerTest {
   }
 
   @Test
+  void aProtectedCenterRequiresCheckingMaterialWritesForBothPadPickers() throws Exception {
+    var cell = new Jobs.Cell(5, 5, 5);
+    var bound = protect(cell, cell);
+    saveFlatSurvey(GENTLE);
+    assertTrue(expectStop(design(4, GENTLE)).contains("Site protection"));
+    expectSolution(design(5, GENTLE));
+    expectSolution(design(6, GENTLE));
+
+    withPicker(
+        design(5, GENTLE),
+        Optional.of(bound),
+        host -> {
+          host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.CURRENT));
+          host.drain();
+          var existing = answer(host, LEVEL, Optional.empty());
+          host.buffer("grade.ae", design(5, GENTLE).replaceFirst("(?m)^  pads = .*\\R", ""));
+          host.drain();
+          var drawn = answer(host, LEVEL, Optional.of(CENTER));
+
+          assertAll(
+              () -> assertProtectionNeedsSolve(existing), () -> assertProtectionNeedsSolve(drawn));
+        });
+  }
+
+  @Test
+  void aProtectedCellInTheSlopeCorridorBlocksADefiniteFill() throws Exception {
+    var cell = new Jobs.Cell(4, 6, 5);
+    var bound = protect(cell, cell);
+    saveFlatSurvey(GENTLE);
+
+    expectSolution(design(4, GENTLE));
+    expectSolution(design(5, GENTLE));
+    assertTrue(expectStop(design(6, GENTLE)).contains("Site protection"));
+    checkPicker(
+        design(5, GENTLE),
+        bound,
+        result -> assertEquals(new Contributions.LevelRange(4, 5), result));
+  }
+
+  @Test
+  void aProtectedCellBelowTheTopMayBeReplacedByAFill() throws Exception {
+    var cell = new Jobs.Cell(5, 4, 5);
+    var bound = protect(cell, cell);
+    saveFlatSurvey(GENTLE);
+
+    expectSolution(design(4, GENTLE));
+    expectSolution(design(5, GENTLE));
+    assertTrue(expectStop(design(6, GENTLE)).contains("Site protection"));
+    checkPicker(design(5, GENTLE), bound, PadPickerTest::assertProtectionNeedsSolve);
+  }
+
+  @Test
   void theEarthworkOverridesTheSiteSlopeWithoutTakingOverItsShorePolicy() throws Exception {
     saveFlatSurvey(GENTLE);
     var settings =
@@ -100,7 +158,8 @@ class PadPickerTest {
             Map.of("cut_slope", "1/4", "fill_slope", "1/4", "shore_hold", "invalid"),
             Map.of(
                 "earthworks", slopes("1").groups().get("earthworks"),
-                "unrelated", Map.of("shore_blend", "invalid")));
+                "unrelated", Map.of("shore_blend", "invalid")),
+            Optional.of(List.of()));
 
     checkPicker(
         design(5, GENTLE),
@@ -114,11 +173,16 @@ class PadPickerTest {
     var settings =
         new Contributions.LevelSettings(
             Map.of("cut_slope", "1/4", "fill_slope", "1/4"),
-            Map.of("other", slopes("1").groups().get("earthworks")));
+            Map.of("other", slopes("1").groups().get("earthworks")),
+            Optional.of(List.of()));
     checkPicker(
         design(5, GENTLE),
         settings,
-        result -> assertInstanceOf(Contributions.UncheckedLevel.class, result));
+        result ->
+            assertEquals(
+                new Contributions.UncheckedLevel(
+                    "Studio needs the effective grade settings to check this pad level."),
+                result));
   }
 
   @Test
@@ -129,9 +193,24 @@ class PadPickerTest {
         design(5, GENTLE),
         Optional.empty(),
         host -> {
-          assertInstanceOf(Contributions.UncheckedLevel.class, level(host).orElseThrow());
+          assertEquals(Optional.of(UNKNOWN_PROTECTIONS), level(host));
           var otherField = new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("box"));
           assertEquals(Optional.empty(), host.levelRanges.levelRange(otherField, Optional.empty()));
+        });
+  }
+
+  @Test
+  void theTwoArgumentSettingsConstructorLeavesBothPickerPathsUnchecked() throws Exception {
+    saveFlatSurvey(GENTLE);
+    var grades = slopes("1/4");
+    var unknown = new Contributions.LevelSettings(grades.members(), grades.groups());
+
+    withPicker(
+        design(5, GENTLE),
+        Optional.of(unknown),
+        host -> {
+          assertEquals(Optional.of(UNKNOWN_PROTECTIONS), level(host));
+          assertEquals(Optional.of(UNKNOWN_PROTECTIONS), draft(host));
         });
   }
 
@@ -260,6 +339,37 @@ class PadPickerTest {
   }
 
   @Test
+  void protectionChangesDiscardBothCachedAnswersAndAnUndeliveredResult() throws Exception {
+    saveFlatSurvey(GENTLE);
+    var empty = slopes("1/4");
+    var above = new Jobs.Cell(5, 6, 5);
+    var protectedSite = withProtections(new Jobs.Box(above, above));
+
+    withPicker(
+        design(5, GENTLE),
+        Optional.of(empty),
+        host -> {
+          assertEquals(new Contributions.LevelRange(4, 6), answer(host, LEVEL, Optional.empty()));
+          assertEquals(Optional.empty(), draft(host));
+          host.work();
+
+          host.boundSettings = Optional.of(protectedSite);
+          assertEquals(Optional.empty(), level(host));
+          host.deliver();
+          assertEquals(Optional.empty(), level(host));
+          assertEquals(Optional.empty(), draft(host));
+          host.drain();
+          assertEquals(new Contributions.LevelRange(4, 5), answer(host, LEVEL, Optional.empty()));
+
+          host.boundSettings = Optional.empty();
+          assertEquals(Optional.of(UNKNOWN_PROTECTIONS), level(host));
+          host.boundSettings = Optional.of(empty);
+          assertEquals(Optional.empty(), level(host));
+          assertEquals(new Contributions.LevelRange(4, 6), answer(host, LEVEL, Optional.empty()));
+        });
+  }
+
+  @Test
   void unloadingTheModuleReleasesTheCallbackAndDiscardsPendingDelivery() throws Exception {
     saveFlatSurvey(GENTLE);
     var host = pickerHost(design(5, GENTLE), Optional.of(slopes("1/4")));
@@ -286,13 +396,14 @@ class PadPickerTest {
       Consumer<Contributions.ReachableLevels> check)
       throws Exception {
     withPicker(
-        design,
-        Optional.of(bound),
-        host -> {
-          var immediate = level(host);
-          host.drain();
-          check.accept(immediate.or(() -> level(host)).orElseThrow());
-        });
+        design, Optional.of(bound), host -> check.accept(answer(host, LEVEL, Optional.empty())));
+  }
+
+  private static Contributions.ReachableLevels answer(
+      ReviewWorkspace host, Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
+    var immediate = query(host, address, footprint);
+    host.drain();
+    return immediate.or(() -> query(host, address, footprint)).orElseThrow();
   }
 
   private void withPicker(
@@ -355,7 +466,29 @@ class PadPickerTest {
   }
 
   private static Contributions.LevelSettings siteGrades(Map<String, String> grades) {
-    return new Contributions.LevelSettings(Map.of(), Map.of("earthworks", grades));
+    return new Contributions.LevelSettings(
+        Map.of(), Map.of("earthworks", grades), Optional.of(List.of()));
+  }
+
+  private static Contributions.LevelSettings withProtections(Jobs.Box box) {
+    var grades = slopes("1/4");
+    return new Contributions.LevelSettings(
+        grades.members(), grades.groups(), Optional.of(List.of(box)));
+  }
+
+  /// Give the Engine and the picker the same inclusive protection in the disposable site.
+  private Contributions.LevelSettings protect(Jobs.Cell min, Jobs.Cell max) throws IOException {
+    write(
+        "protections.ae",
+        "protection test_box { box = { min = [%d, %d, %d] max = [%d, %d, %d] } }\n"
+            .formatted(min.x(), min.y(), min.z(), max.x(), max.y(), max.z()));
+    return withProtections(new Jobs.Box(min, max));
+  }
+
+  private static void assertProtectionNeedsSolve(Contributions.ReachableLevels result) {
+    var unchecked = assertInstanceOf(Contributions.UncheckedLevel.class, result, result::toString);
+    assertTrue(unchecked.reason().contains("site protection"), unchecked::reason);
+    assertTrue(unchecked.reason().contains("Solve"), unchecked::reason);
   }
 
   private static boolean offers(Contributions.ReachableLevels result, int level) {

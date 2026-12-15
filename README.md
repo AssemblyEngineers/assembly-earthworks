@@ -458,6 +458,17 @@ to `changed` and replanting to `match`. Use `extra_natural` to add
 empty. Set `max_change`, `replant_slope` and `replant_from` on an earthwork.
 `shoreline = change` allows grading at the water's edge.
 
+### Pad level picker
+
+Studio checks the pad and its connected slopes against the site's inclusive protection boxes.
+A cut removes cells above the new top through the intact top. A fill writes cells above
+the intact top through the new top. An unchanged column has no grade writes.
+
+Moving a column can also replace soil at or below the lower of the two tops. The saved
+survey records heights, so Studio leaves the level unchecked when those material changes
+could reach a protection. Studio also leaves the level unchecked when the host cannot
+supply the site's protections. Run **Solve** to check the exact writes.
+
 ### Terraces and crest lines
 
 Each terrace requires a `box`, a positive whole-block `step` and a positive

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.TreeMap;
 import java.util.function.IntFunction;
 import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Jobs;
 
 /// Evaluates pad levels against the geometry and height evidence from an accepted survey.
 final class PadGrade {
@@ -43,6 +44,13 @@ final class PadGrade {
     ASSUME_INTERVENTION
   }
 
+  private enum ProtectedWrite {
+    NONE,
+    CUT,
+    FILL,
+    POSSIBLE_REPLACEMENT
+  }
+
   private final PadDesign design;
   private final PadDesign.Settings settings;
   private final GradeSurvey survey;
@@ -53,11 +61,16 @@ final class PadGrade {
   private final Limits anchors;
 
   /// Prepares the immutable grade model for a selected design and accepted survey.
-  PadGrade(PadDesign design, PadDesign.Settings settings, SurveyedGround surface, boolean current)
+  PadGrade(
+      PadDesign design,
+      PadDesign.Settings settings,
+      SurveyedGround surface,
+      boolean current,
+      List<Jobs.Box> protections)
       throws InterruptedException {
     this.design = design;
     this.settings = settings;
-    survey = new GradeSurvey(surface, design, settings, current);
+    survey = new GradeSurvey(surface, design, settings, current, protections);
     cut = allowances(settings.cut());
     fill = allowances(settings.fill());
     anchors = anchorLimits();
@@ -177,11 +190,14 @@ final class PadGrade {
 
     var others = new Others(row);
     var direct = fixedLevel(own, others, row);
-    if (direct != null) return direct;
+    var protections = survey.connectedProtections(distance);
+    // A saved witness predates the supplied protection binding. Recheck any connected writes.
+    if (direct instanceof Contributions.NoLevel || (direct != null && protections.isEmpty()))
+      return direct;
     String reason = unmodelled(pad, distance, own, others);
     if (reason != null) return unchecked(reason);
 
-    var search = new Search(own, distance, others, brokenWithout(others), areas, pad);
+    var search = new Search(own, distance, others, brokenWithout(others), protections, areas, pad);
     if (design.shaped() && (!survey.current || !survey.surface.complete())) {
       return rangeWithoutCandidate(search);
     }
@@ -193,6 +209,7 @@ final class PadGrade {
       int[] distance,
       Others others,
       boolean[] broken,
+      List<GradeSurvey.ProtectedColumn> protections,
       String areas,
       String pad) {}
 
@@ -207,6 +224,7 @@ final class PadGrade {
                 + " needs an updated ground survey shaped by "
                 + shaping
                 + ". Solve to check its level.");
+    if (!query.protections().isEmpty()) return unknown;
     int height = survey.intact(query.own().getFirst());
     for (int i = 0; i < query.distance().length; i++) {
       checkpoint(i);
@@ -262,10 +280,14 @@ final class PadGrade {
         Math.min(survey.surface.maxY(), (long) top + SEARCH));
   }
 
-  /// Finds one contiguous range under the given assumption about background interventions.
+  /// Visits trial heights in order. The intervention filter and tie rounding can each switch state
+  /// more than once as the level moves through the surrounding candidate heights.
   private Contributions.ReachableLevels search(Search query, CandidateEffect effect)
       throws InterruptedException {
     var heights = trialHeights(query.distance());
+    if (!query.protections().isEmpty() && !coversProtectedTrials(query, heights))
+      return beyondTrialBand(query);
+
     int lowest = Integer.MAX_VALUE;
     int highest = Integer.MIN_VALUE;
     Blocked rise = null;
@@ -274,6 +296,15 @@ final class PadGrade {
       checkpoint(0);
       int level = (int) height;
       var blocked = blocked(level, query, effect);
+      if (blocked == null) {
+        var write = protectedWrite(level, query);
+        if (write == ProtectedWrite.POSSIBLE_REPLACEMENT)
+          return unchecked(
+              query.pad()
+                  + " may replace ground inside a site protection. Solve to check its level.");
+        if (write != ProtectedWrite.NONE)
+          blocked = new Blocked("the site protection", write == ProtectedWrite.CUT);
+      }
       if (blocked == null) {
         if (lowest <= highest && height != (long) highest + 1)
           return unchecked(
@@ -289,20 +320,51 @@ final class PadGrade {
         sink = blocked;
       }
     }
-    if (lowest > highest
-        && heights.from() == survey.surface.minY()
-        && heights.to() == survey.surface.maxY()) {
+    return checkedRange(query, heights, lowest, highest, rise, sink);
+  }
+
+  /// A blocked trial at the edge cannot exclude another band beyond it. The pad's exact pins must
+  /// fit their areas and meet the anchor bands, including the solver's one-block tolerance.
+  private boolean coversProtectedTrials(Search query, Heights heights) throws InterruptedException {
+    long low = survey.surface.minY();
+    long high = survey.surface.maxY();
+    if (heights.from() == low && heights.to() == high) return true;
+    for (int i = 0; i < query.own().size(); i++) {
+      checkpoint(i);
+      int column = query.own().get(i);
+      low = Math.max(low, survey.minimum[column]);
+      high = Math.min(high, survey.maximum[column]);
+      if (!query.broken()[column]) {
+        low = Math.max(low, (long) anchors.low[column] - 1);
+        high = Math.min(high, (long) anchors.high[column] + 1);
+      }
+    }
+    return low > high || (low >= heights.from() && high <= heights.to());
+  }
+
+  private Contributions.ReachableLevels checkedRange(
+      Search query, Heights heights, int lowest, int highest, Blocked rise, Blocked sink) {
+    // Protected searches already proved that the trial band covers every possible pad level.
+    boolean complete =
+        !query.protections().isEmpty()
+            || (heights.from() == survey.surface.minY() && heights.to() == survey.surface.maxY());
+    if (lowest > highest && complete) {
       return new Contributions.NoLevel(holds(query.pad(), rise, sink));
     }
     if (lowest > highest
-        || (lowest == heights.from() && heights.from() > survey.surface.minY())
-        || (highest == heights.to() && heights.to() < survey.surface.maxY()))
-      return unchecked(
-          query.pad()
-              + "'s slopes in "
-              + query.areas()
-              + " reach beyond the levels Studio can check. Solve to check its level.");
+        || (!complete
+            && ((lowest == heights.from() && heights.from() > survey.surface.minY())
+                || (highest == heights.to() && heights.to() < survey.surface.maxY()))))
+      return beyondTrialBand(query);
     return new Contributions.LevelRange(lowest, highest);
+  }
+
+  private static Contributions.UncheckedLevel beyondTrialBand(Search query) {
+    return unchecked(
+        query.pad()
+            + "'s slopes in "
+            + query.areas()
+            + " reach beyond the levels Studio can check. Solve to check its level.");
   }
 
   /// An accepted level supplies a witness when a direct pin leaves only that one candidate.
@@ -509,36 +571,100 @@ final class PadGrade {
   /// Held ground constrains only pins and interventions. Opposing grades can round past each other
   /// by one block before the solver considers their envelopes unable to meet.
   private Blocked blockedJoin(int level, Others others, CandidateEffect effect, int i, int run) {
-    int ownLow = saturate((long) level - fill[run]);
-    int ownHigh = saturate((long) level + cut[run]);
-    var limits = others.limits;
-    int low = Math.max(ownLow, limits.low[i]);
-    int high = Math.min(ownHigh, limits.high[i]);
-    String lowBy = limits.lowBy[i];
-    String highBy = limits.highBy[i];
-    boolean lowIsOwn = ownLow > limits.low[i];
-    boolean highIsOwn = ownHigh < limits.high[i];
-    boolean changed =
+    var pins = pinBand(level, others, i, run);
+    var band = gradeBand(pins, others, effect, i, run);
+    if ((long) band.low() - band.high() <= 1) return null;
+
+    String lowBy = band.low() > pins.low() ? anchors.lowBy[i] : others.limits.lowBy[i];
+    String highBy = band.high() < pins.high() ? anchors.highBy[i] : others.limits.highBy[i];
+    if (band.high() == pins.high() && (long) level + cut[run] < others.limits.high[i])
+      return new Blocked(lowBy, true);
+    if (band.low() == pins.low() && (long) level - fill[run] > others.limits.low[i])
+      return new Blocked(highBy, false);
+    return new Blocked(lowBy != null ? lowBy : highBy, level < survey.intact(i));
+  }
+
+  private record HeightBand(int low, int high) {
+    int clamp(int y) {
+      return PadGrade.clamp(y, low, high);
+    }
+  }
+
+  private HeightBand pinBand(int level, Others others, int column, int run) {
+    return new HeightBand(
+        Math.max(saturate((long) level - fill[run]), others.limits.low[column]),
+        Math.min(saturate((long) level + cut[run]), others.limits.high[column]));
+  }
+
+  /// The solver freezes intervention from the pin limits before tightening them with anchors.
+  private HeightBand gradeBand(
+      HeightBand pins, Others others, CandidateEffect effect, int i, int run) {
+    boolean intervention =
         effect == CandidateEffect.ASSUME_INTERVENTION
             || run == 0
             || others.pins[i] != null
-            || survey.intact(i) != clamp(survey.candidate(i), low, high);
-    if (changed) {
-      if (anchors.low[i] > low) {
-        low = anchors.low[i];
-        lowBy = anchors.lowBy[i];
-        lowIsOwn = false;
-      }
-      if (anchors.high[i] < high) {
-        high = anchors.high[i];
-        highBy = anchors.highBy[i];
-        highIsOwn = false;
-      }
+            || survey.intact(i) != pins.clamp(survey.candidate(i));
+    return intervention
+        ? new HeightBand(
+            Math.max(pins.low(), anchors.low[i]), Math.min(pins.high(), anchors.high[i]))
+        : pins;
+  }
+
+  /// A definite write rules out this level even if another column needs the soil replay.
+  private ProtectedWrite protectedWrite(int level, Search query) throws InterruptedException {
+    var result = ProtectedWrite.NONE;
+    for (int i = 0; i < query.protections().size(); i++) {
+      checkpoint(i);
+      var protection = query.protections().get(i);
+      int target = roundedTarget(level, query, protection.column());
+      var write = writeAt(protection, target);
+      if (write == ProtectedWrite.CUT || write == ProtectedWrite.FILL) return write;
+      if (write == ProtectedWrite.POSSIBLE_REPLACEMENT) result = write;
     }
-    if ((long) low - high <= 1) return null;
-    if (highIsOwn) return new Blocked(lowBy, true);
-    if (lowIsOwn) return new Blocked(highBy, false);
-    return new Blocked(lowBy != null ? lowBy : highBy, level < survey.intact(i));
+    return result;
+  }
+
+  /// Removal includes the intact top and excludes the retained target. Fill includes the target and
+  /// excludes the intact top. A changed column can also get new soil at or below the lower of the
+  /// two tops, but the survey cannot tell which material runs differ from the captured blocks.
+  private ProtectedWrite writeAt(GradeSurvey.ProtectedColumn protection, int target) {
+    int intact = survey.intact(protection.column());
+    if (target == intact) return ProtectedWrite.NONE;
+    long below = protection.highestAtOrBelowTop();
+    if (target < below) return ProtectedWrite.CUT;
+    if (target >= protection.lowestAboveTop()) return ProtectedWrite.FILL;
+    return below == Long.MIN_VALUE ? ProtectedWrite.NONE : ProtectedWrite.POSSIBLE_REPLACEMENT;
+  }
+
+  /// Off-pad writes follow the rounded target, not either bound of the grade envelope.
+  private int roundedTarget(int level, Search query, int column) {
+    var pin = exactTarget(level, query, column);
+    if (pin != null) return pin;
+    var band = targetBand(level, query, column);
+    int bounded = band.clamp(survey.candidate(column));
+    return band.clamp(
+        survey.roundTie(column, bounded, adjacent -> boundedTarget(level, query, adjacent)));
+  }
+
+  private int boundedTarget(int level, Search query, int column) {
+    var pin = exactTarget(level, query, column);
+    return pin != null ? pin : targetBand(level, query, column).clamp(survey.candidate(column));
+  }
+
+  private Integer exactTarget(int level, Search query, int column) {
+    if (survey.held(column)) return survey.intact(column);
+    if (query.distance()[column] == 0) return level;
+    var pin = query.others().pins[column];
+    return pin == null ? null : pin.level();
+  }
+
+  private HeightBand targetBand(int level, Search query, int column) {
+    int run = query.distance()[column];
+    var others = query.others();
+    var band =
+        gradeBand(pinBand(level, others, column, run), others, CandidateEffect.KNOWN, column, run);
+    return new HeightBand(
+        Math.max(survey.surface.minY(), band.low()), Math.min(survey.surface.maxY(), band.high()));
   }
 
   /// Checks direct height constraints before considering slopes around the pad.

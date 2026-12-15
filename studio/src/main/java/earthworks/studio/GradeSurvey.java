@@ -5,6 +5,8 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntUnaryOperator;
+import org.assemblyengine.studio.api.Jobs;
 
 /// The cardinal graph of surveyed columns in the current area union. Missing interior neighbours
 /// mark gaps in the evidence, even when they were edges of the saved survey.
@@ -24,10 +26,19 @@ final class GradeSurvey {
   final int[] maximum;
   final int[] upperKeep;
   final boolean[] lowerKeep;
+  private final List<ProtectedColumn> protections;
+
+  /// A cut can only cross protection up to the intact top. A fill can only cross protection above
+  /// it. Either move may also replace surveyed ground where the soil profile changes.
+  record ProtectedColumn(int column, long highestAtOrBelowTop, long lowestAboveTop) {}
 
   /// Builds the graph in survey order, the same order used to choose a held column's name.
   GradeSurvey(
-      SurveyedGround surface, PadDesign design, PadDesign.Settings settings, boolean current)
+      SurveyedGround surface,
+      PadDesign design,
+      PadDesign.Settings settings,
+      boolean current,
+      List<Jobs.Box> siteProtections)
       throws InterruptedException {
     this.surface = surface;
     this.current = current;
@@ -59,6 +70,7 @@ final class GradeSurvey {
       applyKeeps(design.keeps(), i);
     }
     if (surface.complete() && settings.shoreHold() >= 0) holdShore(settings);
+    protections = locateProtections(design.areas(), siteProtections);
   }
 
   int count() {
@@ -92,6 +104,24 @@ final class GradeSurvey {
 
   private int neighbour(int column, int direction) {
     return neighbours[column * DIRECTIONS + direction];
+  }
+
+  /// The solver rounds a moved tie only beside an unchanged candidate. Read unrounded neighbours
+  /// and keep the center's double weight so the result is independent of visitation order.
+  int roundTie(int column, int target, IntUnaryOperator targetAt) {
+    if (target == candidate(column)) return target;
+    long sum = 2L * target;
+    int weight = 2;
+    boolean meetsCandidate = false;
+    for (int direction = 0; direction < DIRECTIONS; direction++) {
+      int adjacent = neighbour(column, direction);
+      if (adjacent < 0) continue;
+      int neighbourTarget = targetAt.applyAsInt(adjacent);
+      sum += neighbourTarget;
+      weight++;
+      meetsCandidate |= neighbourTarget == candidate(adjacent);
+    }
+    return meetsCandidate ? (int) Math.floorDiv(sum + weight / 2, weight) : target;
   }
 
   /// Cardinal distance and optional nearest seed, with -1 for columns a front cannot reach.
@@ -195,6 +225,54 @@ final class GradeSurvey {
         upperKeep[column] = row;
       }
     }
+  }
+
+  /// Only columns in the pad's connected component can have their grade changed by the pick.
+  List<ProtectedColumn> connectedProtections(int[] distance) throws InterruptedException {
+    if (protections.isEmpty()) return List.of();
+    var connected = new ArrayList<ProtectedColumn>();
+    for (int i = 0; i < protections.size(); i++) {
+      checkpoint(i);
+      var protection = protections.get(i);
+      if (distance[protection.column()] >= 0) connected.add(protection);
+    }
+    return connected;
+  }
+
+  /// Projects the two nearest protected elevations once per surveyed column. The first write
+  /// crossing either one proves a refusal. A held column has no grade writes at any level.
+  private List<ProtectedColumn> locateProtections(List<SurveyBox> areas, List<Jobs.Box> boxes)
+      throws InterruptedException {
+    var index = new GradeProtectionIndex(boxes, surface.minY(), surface.maxY());
+    if (index.isEmpty()) return List.of();
+    var found = new ArrayList<ProtectedColumn>();
+    for (int column = 0; column < count(); column++) {
+      checkpoint(column);
+      if (held(column)) continue;
+      var protection = protectionAt(areas, index, column);
+      if (protection != null) found.add(protection);
+    }
+    return List.copyOf(found);
+  }
+
+  /// The solver checks area coverage before protection. Project over the union of area intervals in
+  /// the column, including separated intervals, without crossing any vertical gaps.
+  private ProtectedColumn protectionAt(
+      List<SurveyBox> areas, GradeProtectionIndex index, int column) {
+    int x = x(column);
+    int z = z(column);
+    long top = intact(column);
+    long below = Long.MIN_VALUE;
+    long above = Long.MAX_VALUE;
+    for (var area : areas) {
+      if (!covers(area, x, z)) continue;
+      long low = area.minimum().y();
+      long high = area.maximum().y();
+      below = Math.max(below, index.last(x, z, Math.max(low, below + 1), Math.min(high, top)));
+      above = Math.min(above, index.first(x, z, Math.max(low, top + 1), Math.min(high, above - 1)));
+    }
+    if (below == Long.MIN_VALUE && above == Long.MAX_VALUE) return null;
+    return new ProtectedColumn(column, below, above);
   }
 
   /// The ungraded wet survey supplies the shore flood seeds, before any pad can move a column.
