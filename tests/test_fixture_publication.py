@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import fcntl
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -10,6 +11,7 @@ import tempfile
 from threading import Event
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import fixture
 import fixture_publication
@@ -23,6 +25,7 @@ LEGACY_TEMPLATE = b'''site earthworks_gate {
   bounds = { min = [0, -64, 0] max = [15, 8, 15] }
 }
 '''
+STUDIO_ENTRY = "fixture.StudioModule"
 
 
 class FixturePublicationTest(unittest.TestCase):
@@ -31,7 +34,7 @@ class FixturePublicationTest(unittest.TestCase):
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.jar = self.root / "earthworks.jar"
-        self.jar.write_bytes(b"component")
+        self.write_component(STUDIO_ENTRY)
         self.target = self.root / "build/fixture"
         self.target.parent.mkdir()
         self.backup = self.target.with_name(".fixture.previous")
@@ -55,6 +58,16 @@ class FixturePublicationTest(unittest.TestCase):
         self.seed = stack.enter_context(
             patch.object(fixture, "seed_example", side_effect=self.solve)
         )
+
+    def write_component(self, entry):
+        """The controlled loader needs only the archive structure checked during publication."""
+        nested = BytesIO()
+        with ZipFile(nested, "w") as studio:
+            studio.writestr("fixture/StudioModule.class", b"test entry")
+        descriptor = {"studio": {} if entry is None else {"entry": entry}}
+        with ZipFile(self.jar, "w") as component:
+            component.writestr("component.json", json.dumps(descriptor))
+            component.writestr("META-INF/assembly/studio.jar", nested.getvalue())
 
     def load(self, ae, site, *args):
         (site / "ae.lock").write_text(json.dumps({"components": self.components}))
@@ -306,6 +319,22 @@ class FixturePublicationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lock"):
             self.install()
         self.assertEqual((self.target / "solution").read_text(), "previous")
+
+    def test_bad_studio_entry_keeps_the_previous_site(self):
+        self.previous()
+        self.seed.reset_mock()
+
+        for entry, reason in (
+            (None, "missing studio.entry"),
+            ("fixture.MisspelledEntry", "absent from the nested Studio jar"),
+        ):
+            with self.subTest(entry=entry):
+                self.write_component(entry)
+                self.components["earthworks"] = "sha256:" + fixture.sha(self.jar.read_bytes())
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.install()
+                self.seed.assert_not_called()
+                self.assertEqual((self.target / "solution").read_text(), "previous")
 
     def test_both_installed_jars_must_match_before_running_the_solver(self):
         self.previous()

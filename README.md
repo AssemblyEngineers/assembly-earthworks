@@ -61,7 +61,8 @@ Gradle compiles with the Java 25 toolchain. `build/libs/earthworks.jar` contains
 the engine classes and the nested `META-INF/assembly/authoring.jar` and
 `META-INF/assembly/studio.jar`, all as deterministic stored entries. The API jars are not bundled. Both `./gradlew build` and `./gradlew check` run `ae component add --file` in a fresh
 offline site. This exercises the real engine-part allow-list, verifies the lock and installed
-bytes, solves the example and checks a plan before publishing `build/fixture/`.
+bytes, solves the example and checks a plan before publishing `build/fixture/`. The fixture also
+checks that `studio.entry` names a class in the packaged Studio jar.
 Installations are serialized and preserve the previous fixture if publication fails. After
 an interruption, the next install recovers a displaced fixture before it starts the solver.
 Copy this generated site elsewhere before making edits you want to keep.
@@ -73,6 +74,12 @@ plans without findings.
 
 Run the runtime and publication checks alone with `./gradlew fixtureTests`.
 Run the engine and authoring JUnit suites alone with `./gradlew :engine:test :authoring:test`.
+With a compatible Studio distribution built by `./gradlew :installDist`, run
+`./gradlew :studio:studioDiscoveryTest -PstudioCheckout=/absolute/path/to/assembly-studio`.
+This optional test opens the offline fixture through Studio, checks its Solve action and saved
+terrain overlay, and verifies unload and malformed entry handling. `:studio:captureStudio` runs
+the test before capturing images.
+
 The Studio test suite includes CLI integration tests that need `AE_RUNTIME`. `LowererTest`
 checks emitted forms, payload versions, grade boundaries and corrupt or stale inputs.
 `SolverTest` uses a fresh captured world per case. Its `SurveyAndGrade` suite checks

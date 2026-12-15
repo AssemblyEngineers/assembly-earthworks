@@ -38,27 +38,66 @@ tasks.test {
     }).withPropertyName('engineRuntime').withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
-// Optional host-side capture. Neither Studio nor the screenshot harness enters the component.
+// Optional host checks use an installed Studio build without adding it to the component or check.
 def studioCheckout = rootProject.file(providers.gradleProperty('studioCheckout').getOrElse('../assembly-studio'))
-def host = new File(studioCheckout, 'app/build')
+def hostLib = new File(studioCheckout, 'build/install/assembly-studio/lib')
+// Keep the launcher order so app.jar's docking overrides precede the upstream classes.
+def hostApplication = files("$hostLib/assembly-studio.jar", "$hostLib/app.jar")
+def hostRuntime = hostApplication + fileTree(hostLib) {
+    include '*.jar'
+    // Both harnesses already use the Studio API resolved for Earthworks.
+    exclude 'assembly-studio.jar', 'app.jar', 'studio-api-*.jar'
+}
+def discoveryTestSource = 'earthworks/studio/FixtureDiscoveryTest.java'
 sourceSets {
+    test {
+        java.exclude discoveryTestSource
+    }
+    hostTest {
+        java.setSrcDirs(sourceSets.test.java.srcDirs)
+        java.include discoveryTestSource
+        compileClasspath = sourceSets.test.output.classesDirs + configurations.hostTestCompileClasspath + hostApplication
+        // Discovery must load Earthworks from the locked nested jar, so omit main output.
+        runtimeClasspath = output + sourceSets.test.output.classesDirs + configurations.hostTestRuntimeClasspath + hostRuntime
+    }
     screenshots {
         compileClasspath = sourceSets.main.output.classesDirs + sourceSets.test.output.classesDirs +
-            configurations.compileClasspath + files("$host/classes/java/main")
-        runtimeClasspath = output.classesDirs + compileClasspath + files("$host/resources/main") +
-            fileTree("$host/install/assembly-studio/lib") { include '*.jar'; exclude 'studio-api-*.jar', 'app.jar' }
+            configurations.compileClasspath + hostApplication
+        runtimeClasspath = output.classesDirs + compileClasspath + hostRuntime
     }
 }
-tasks.named('compileScreenshotsJava') {
-    doFirst {
-        for (def path : ["$host/classes/java/main", "$host/resources/main", "$host/install/assembly-studio/lib"]) {
-            if (!file(path).isDirectory()) throw new GradleException("Missing ${path}; run ./gradlew :app:installDist in assembly-studio.")
+configurations {
+    hostTestImplementation.extendsFrom(testImplementation)
+    hostTestRuntimeOnly.extendsFrom(testRuntimeOnly)
+}
+['compileHostTestJava', 'compileScreenshotsJava'].each { taskName ->
+    tasks.named(taskName) {
+        doFirst {
+            for (def jar : hostApplication.files) {
+                if (!jar.isFile()) throw new GradleException("Missing ${jar}. Run ./gradlew :installDist in assembly-studio.")
+            }
         }
     }
 }
-tasks.register('captureStudio', JavaExec) {
-    dependsOn 'screenshotsClasses'
+tasks.register('studioDiscoveryTest', Test) {
+    group = 'verification'
+    description = 'Checks the locked Earthworks Studio extension with the Studio host offline.'
+    dependsOn ':fixtureSite'
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.hostTest.output.classesDirs
+    classpath = sourceSets.hostTest.runtimeClasspath
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    inputs.dir(rootProject.fixtureDirectory).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty 'earthworks.fixture', rootProject.fixtureDirectory.get().asFile.absolutePath
     systemProperty 'java.awt.headless', 'true'
+    systemProperty 'java.io.tmpdir', temporaryDir.absolutePath
+}
+tasks.register('captureStudio', JavaExec) {
+    dependsOn 'screenshotsClasses', 'studioDiscoveryTest'
+    systemProperty 'java.awt.headless', 'true'
+    if (System.getProperty('os.name').startsWith('Mac')) {
+        jvmArgs '--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED'
+    }
     workingDir rootProject.projectDir
     classpath = sourceSets.screenshots.runtimeClasspath
     mainClass = 'earthworks.studio.CaptureStudio'

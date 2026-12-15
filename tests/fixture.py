@@ -388,6 +388,19 @@ def restore_golden_design(site):
     shutil.rmtree(site / "data/stores")
 
 
+def studio_part(component):
+    """Check that the published Studio entry names a class in the jar Studio will load."""
+    with ZipFile(BytesIO(component)) as archive:
+        entry = json.loads(archive.read("component.json")).get("studio", {}).get("entry")
+        if not isinstance(entry, str) or not entry:
+            raise ValueError("The Earthworks component is missing studio.entry")
+        nested = archive.read("META-INF/assembly/studio.jar")
+    with ZipFile(BytesIO(nested)) as module:
+        if entry.replace(".", "/") + ".class" not in module.namelist():
+            raise ValueError(f"Studio entry {entry} is absent from the nested Studio jar")
+    return nested
+
+
 def install(runtime, jar, target):
     """Validate the local component and its solve before publishing the offline site."""
     validate_runtime(runtime)
@@ -412,6 +425,7 @@ def install(runtime, jar, target):
             installed = staging / ".ae/components" / (expected_hash + ".jar")
             if sha(installed.read_bytes()) != expected_hash:
                 raise ValueError(f"The installed {name} component differs from the requested jar")
+        studio_part(component)
         seed_example(runtime / "ae", staging)
     print("component", digest, "fixture", target)
 
@@ -558,8 +572,8 @@ def crossing_preview_fill(runtime, site, scratch):
     lock = json.loads((site / "ae.lock").read_text())
     digest = lock["components"]["earthworks"].removeprefix("sha256:")
     studio_jar = scratch / "studio.jar"
-    with ZipFile(site / ".ae/components" / (digest + ".jar")) as component:
-        studio_jar.write_bytes(component.read("META-INF/assembly/studio.jar"))
+    component = site / ".ae/components" / (digest + ".jar")
+    studio_jar.write_bytes(studio_part(component.read_bytes()))
     jdk = runtime / "jdk/bin"
     subprocess.run(
         [jdk / "javac", "-cp", studio_jar, "-d", scratch, ROOT / "tests/OpeningPreview.java"],

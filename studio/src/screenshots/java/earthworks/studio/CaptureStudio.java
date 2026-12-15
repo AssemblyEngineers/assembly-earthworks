@@ -44,8 +44,6 @@ final class CaptureStudio {
   /// Runs the host's vector renderer on the event thread without starting OpenGL.
   public static void main(String[] args) throws Exception {
     Files.createDirectories(OUTPUT);
-    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
-    FixtureDiscovery.verify(new ReviewWorkspace(new StudioTokens()));
     for (Theme theme : Theme.values()) {
       var capture =
           new FutureTask<Void>(() -> {
