@@ -309,7 +309,9 @@ class StudioContributionsTest {
         host.actions.get("solve").run().run();
         host.offer(opened);
         host.drain();
-        assertEquals("Same result as before: cut 2, fill 3", host.review().summary());
+        assertEquals(
+            "Same as the saved solve · Cut 2 · Fill 3 · Clear 1 · Place 1",
+            host.review().summary());
         assertEquals(saved, host.overlays.get("proposal-preview").get().primitives());
 
         host.showReviewSide(Jobs.PreviewSide.BEFORE);
@@ -321,9 +323,9 @@ class StudioContributionsTest {
     });
   }
 
-  /// Equal cut and fill counts say what still differs, and only the same cells read as the same.
+  /// An unchanged grading total can conceal a change to the cells the solve targets.
   @Test
-  void equalCountsWithMovedCellsSayHowManyMoved() throws Exception {
+  void equalGradingTotalsReportNewlyTargetedCells() throws Exception {
     String path = "data/solved/grade.solved";
     var before = LayeredFixture.solution(2, new FrozenSurface.Column(5, 5, -61, -58));
     var moved =
@@ -333,10 +335,10 @@ class StudioContributionsTest {
     var review = reviewAgainst(path, before, moved);
     var same = reviewAgainst(path, before, before);
 
-    assertEquals("Same counts, different cells: 1 cell moved · Cut 0 · Fill 3", review.summary());
-    assertEquals("Same counts, different cells: 1 cell moved", review.compactSummary());
-    assertEquals("Same result as before: cut 0, fill 3", same.summary());
-    assertEquals("Same result as before", same.compactSummary());
+    assertEquals("Cut or fill at 1 new cell · Cut 0 · Fill 3", review.summary());
+    assertEquals("Cut or fill at 1 new cell", review.compactSummary());
+    assertEquals("Same as the saved solve · Cut 0 · Fill 3", same.summary());
+    assertEquals("Same as the saved solve", same.compactSummary());
   }
 
   @Test
@@ -345,8 +347,19 @@ class StudioContributionsTest {
     var moved = LayeredFixture.restored(1, 4, 7, -59, 0, 1);
     var review = reviewAgainst("data/solved/grade.solved", before, moved);
 
-    assertEquals("1 restoration moved", review.compactSummary());
-    assertEquals("1 restoration moved · Cut 0 · Fill 3", review.summary());
+    assertEquals("Restore at 1 new cell", review.compactSummary());
+    assertEquals("Restore at 1 new cell · Cut 0 · Fill 3", review.summary());
+  }
+
+  @Test
+  void changingRestorationMaterialsAtTheSameCellStillChangesTheSolve() throws Exception {
+    var before = LayeredFixture.restored(1, 3, 7, -59, 0, 1);
+    var changed = LayeredFixture.restored(1, 3, 7, -59, 1, 0);
+
+    var review = reviewAgainst("data/solved/grade.solved", before, changed);
+
+    assertEquals("Solution details changed", review.compactSummary());
+    assertEquals("Solution details changed · Cut 0 · Fill 3", review.summary());
   }
 
   private static Jobs.Preview reviewAgainst(String path, byte[] saved, byte[] proposed)

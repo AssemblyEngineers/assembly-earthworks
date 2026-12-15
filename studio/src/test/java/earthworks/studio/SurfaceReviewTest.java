@@ -188,8 +188,7 @@ class SurfaceReviewTest {
     assertEquals(5, FrozenSurface.cellsMoved(before, after));
     assertEquals(5, FrozenSurface.cellsMoved(after, before));
     assertEquals(
-        "Same counts, different cells: 5 cells moved",
-        TerrainComparison.of(after, Optional.of(before)).compact());
+        "Cut or fill at 5 new cells", TerrainComparison.of(after, Optional.of(before)).compact());
   }
 
   @Test

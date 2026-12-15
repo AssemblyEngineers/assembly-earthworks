@@ -745,6 +745,12 @@ final class ReviewWorkspace implements StudioContext {
     review.shown().accept(side);
   }
 
+  /// The host saves the offered file before notifying the module of acceptance.
+  void accept(String solvedPath) {
+    binary.put(solvedPath, active.offer.bytes.clone());
+    decide("accepted");
+  }
+
   void decide(String outcome) {
     var offer = active.offer;
     active.offer = null;

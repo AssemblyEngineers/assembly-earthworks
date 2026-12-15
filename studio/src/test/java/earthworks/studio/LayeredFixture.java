@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.zip.CRC32;
 
 /// Hand-specifies a three-cell fill and independent vegetation edits for the layered wire formats.
@@ -73,6 +74,23 @@ final class LayeredFixture {
     return payload(version, sourceGuards, new int[] {0}, new int[] {5, 5, -59, -61, 0, 0, 0});
   }
 
+  /// One cell in the two-cell opening is already air. Clearing the other leaves the top intact.
+  static byte[] exactOnly(boolean opening, boolean placement, boolean restoration)
+      throws IOException {
+    int[][] rows = opening ? new int[][] {{5, 5, -57, -57, 0, 1, -60, -59, 0}} : new int[0][];
+    var writes =
+        new ExactWrites(
+            opening ? new int[] {1, 5, 5, -60, 0} : new int[] {0},
+            placement ? new int[] {1, 6, 6, -60, 0} : new int[] {0},
+            restoration ? new int[] {1, 7, 7, -60, 0, 1} : new int[] {0});
+    // Studio uses the envelope framing and leaves the context to the Engine.
+    byte[] envelope = {'A', 'E', 'J', 'O', 'B', 'D', 'A', 'T', 1, 0, 0, 0, 2, '{', '}'};
+    return payload(envelope, 5, new int[0], writes, rows);
+  }
+
+  /// The count precedes each independently sorted set of exact cell records.
+  private record ExactWrites(int[] clears, int[] placements, int[] restorations) {}
+
   private static byte[] encode(int version, int[]... rows) throws IOException {
     return payload(version, new int[0], new int[0], rows);
   }
@@ -80,10 +98,18 @@ final class LayeredFixture {
   private static byte[] payload(int version, int[] guards, int[] restorations, int[]... rows)
       throws IOException {
     byte[] uniform = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
-    var envelope = ByteBuffer.wrap(uniform);
-    int contextBytes = envelope.getInt(CONTEXT_LENGTH_OFFSET);
+    int contextBytes = ByteBuffer.wrap(uniform).getInt(CONTEXT_LENGTH_OFFSET);
+    byte[] envelope = Arrays.copyOf(uniform, CONTEXT_OFFSET + contextBytes);
+    var writes =
+        new ExactWrites(new int[] {1, 4, 4, -59, 0}, new int[] {1, 6, 6, -60, 0}, restorations);
+    return payload(envelope, version, guards, writes, rows);
+  }
+
+  private static byte[] payload(
+      byte[] envelope, int version, int[] guards, ExactWrites exact, int[]... rows)
+      throws IOException {
     var bytes = new ByteArrayOutputStream();
-    bytes.write(uniform, 0, CONTEXT_OFFSET + contextBytes);
+    bytes.write(envelope);
     int payload = bytes.size();
     var data = new DataOutputStream(bytes);
     data.writeBytes("AEWS");
@@ -108,10 +134,10 @@ final class LayeredFixture {
     words(data, rows.length);
     for (int[] row : rows) words(data, row);
     if (version >= WITH_VEGETATION) {
-      words(data, 1, 4, 4, -59, 0);
-      words(data, 1, 6, 6, -60, 0);
+      words(data, exact.clears());
+      words(data, exact.placements());
     }
-    if (version >= 5) words(data, restorations);
+    if (version >= 5) words(data, exact.restorations());
     var checksum = new CRC32();
     checksum.update(bytes.toByteArray(), payload, bytes.size() - payload);
     data.writeInt((int) checksum.getValue());
