@@ -14,8 +14,7 @@ import java.util.Set;
 final class VanillaTraits {
   private VanillaTraits() {}
 
-  /// Nonempty defaults of vanilla terrain targets in the captured registry. Bare material runs use
-  /// these defaults when applied, and a live snapshot records their full properties.
+  /// Nonempty defaults of vanilla terrain targets, used to replay legacy bare material runs.
   static final Map<String, Map<String, String>> TERRAIN_DEFAULTS =
       Map.of(
           "minecraft:deepslate", Map.of("axis", "y"),
@@ -25,15 +24,15 @@ final class VanillaTraits {
           "minecraft:podzol", Map.of("snowy", "false"),
           "minecraft:redstone_ore", Map.of("lit", "false"));
 
-  static final Map<String, String> LOG_DEFAULTS = Map.of("axis", "y");
+  private static final Map<String, String> LOG_DEFAULTS = Map.of("axis", "y");
   private static final Map<String, String> LEAF_DEFAULTS =
       Map.of("distance", "7", "persistent", "false", "waterlogged", "false");
   private static final Map<String, String> VINE_DEFAULTS =
       Map.of("east", "false", "north", "false", "south", "false", "up", "false", "west", "false");
 
-  /// Expands bare targets covered by the pinned registry tables. A null result means there is no
-  /// known default state, even if an instance of that block was captured with some properties.
-  static Map<String, String> authoredDefaults(String block) {
+  /// Expands bare historical targets from the pinned registry. This table is evidence for legacy
+  /// history only. A new write needs a default from the registry selected for its solve.
+  static Map<String, String> legacyDefaults(String block) {
     if (!block.startsWith("minecraft:")) {
       return null;
     }

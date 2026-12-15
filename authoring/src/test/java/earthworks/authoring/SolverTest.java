@@ -788,7 +788,7 @@ final class SolverTest {
       @Override
       public BlockState state(int x, int y, int z) {
         var exact = properties.get(new Position(x, y, z));
-        return exact != null ? exact : new BlockState(world.block(x, y, z), Map.of());
+        return exact != null ? exact : CapturedWorld.originalState(world.block(x, y, z));
       }
 
       @Override
@@ -842,7 +842,7 @@ final class SolverTest {
           List<String> removable;
           if (form instanceof Form.GuardedSolid solid) {
             column = solid.box();
-            target = solid.part().content();
+            target = world.plannedState(solid.part().content());
             removable = solid.over();
           } else if (form instanceof Form.Removal removal) {
             column = removal.box();
@@ -1092,6 +1092,32 @@ final class SolverTest {
       assertEquals(active, retired);
       assertTrue(retired.reason().contains("snowy=true"), retired::reason);
       assertEquals(snowy, host.state(3, 7, 5));
+    }
+
+    @Test
+    void replayUsesTheSavedTerrainDefaultAfterTheRegistryDefaultChanges() throws Exception {
+      var host = new HistoryJob();
+      var cell = new Position(3, 7, 5);
+      var grass = "minecraft:grass_block";
+      var snowy = new BlockState(grass, Map.of("snowy", "true"));
+      var bareOfSnow = new BlockState(grass, Map.of("snowy", "false"));
+      world.fitRaisedRoadAt(3);
+      world.setDefaultState(snowy);
+      var solution = host.propose();
+      var intact = IntactGround.decode(host.pending, solution.data(), 0, 12);
+      var column = intact.columns.get(Ground.key(3, 5));
+      assertEquals(snowy, column.writes().get(7).target());
+      host.accept(solution);
+      host.apply();
+
+      world.setDefaultState(bareOfSnow);
+      assertEquals(snowy, host.state(3, 7, 5));
+      host.propose();
+      host.properties.put(cell, bareOfSnow);
+      var refused = historyStop(host);
+
+      assertEquals(Ground.cell(3, 7, 5), refused.box());
+      assertTrue(refused.reason().contains("changed since accepted earthwork"), refused::reason);
     }
 
     @Test

@@ -74,6 +74,7 @@ final class CapturedWorld {
   private static final int PAD_TOP = GRASS_TOP + 2;
   private long padLevel;
   private final Map<Position, String> blocks = new HashMap<>();
+  private final Map<String, BlockState> registryDefaults = new HashMap<>();
   private final Set<Position> exactStateReads = new HashSet<>();
   private final Map<Name, Element> named = new HashMap<>();
   private StoreFile acceptedGround;
@@ -255,7 +256,7 @@ final class CapturedWorld {
       case "block" -> id;
       case "blockState" -> {
         exactStateReads.add(new Position((int) at[0], (int) at[1], (int) at[2]));
-        yield new BlockState(id, Map.of());
+        yield originalState(id);
       }
       case "hasBlockEntity" -> VanillaTraits.BLOCK_ENTITY.contains(Ground.shortId(id));
       case "biome" -> throw new IllegalStateException("missing biome");
@@ -265,6 +266,26 @@ final class CapturedWorld {
 
   Set<Position> exactStateReads() {
     return Set.copyOf(exactStateReads);
+  }
+
+  /// Capture states remain fixed when a solve selects different defaults for new writes.
+  static BlockState originalState(String block) {
+    var properties = VanillaTraits.legacyDefaults(block);
+    return new BlockState(block, properties == null ? Map.of() : properties);
+  }
+
+  void setDefaultState(BlockState state) {
+    registryDefaults.put(state.block(), state);
+  }
+
+  /// The fixture's plan fills in omitted properties of a bare placement from its current registry.
+  BlockState plannedState(BlockState authored) {
+    return authored.properties().isEmpty() ? defaultState(authored.block()) : authored;
+  }
+
+  private BlockState defaultState(String block) {
+    var state = registryDefaults.get(block);
+    return state == null ? originalState(block) : state;
   }
 
   /// The unmodified control world has one grass layer over dirt and a solid rock foundation.
@@ -287,6 +308,7 @@ final class CapturedWorld {
         assertNotNull(found, () -> "Unknown named element " + arguments[0]);
         yield found;
       }
+      case "defaultBlockState" -> Optional.of(defaultState((String) arguments[0]));
       case "stranded" -> List.of();
       case "storeFile" -> {
         if (acceptedGround == null) {

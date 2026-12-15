@@ -51,6 +51,7 @@ final class SolveHistory {
   private final IntactGround acceptedOriginals;
   private final StoreJob job;
   private final PlantingPredecessors acceptedPlantings;
+  private final DefaultBlockStates defaults;
   // Job-local membership keeps the first captured-state check separate from persisted history.
   private final Map<Long, Set<Integer>> currentWriteYByColumn = new HashMap<>();
   private final List<SourceGuard> sourceGuards = new ArrayList<>();
@@ -59,10 +60,14 @@ final class SolveHistory {
   record HistoryEdits(List<Restoration> restorations, List<SourceGuard> sourceGuards) {}
 
   private SolveHistory(
-      IntactGround acceptedOriginals, StoreJob job, AcceptedSolution acceptedSolution) {
+      IntactGround acceptedOriginals,
+      StoreJob job,
+      AcceptedSolution acceptedSolution,
+      Problem problem) {
     this.acceptedOriginals = acceptedOriginals;
     this.job = job;
-    acceptedPlantings = new PlantingPredecessors(acceptedSolution);
+    acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
+    defaults = new DefaultBlockStates(problem);
   }
 
   /// Admits accepted originals only with their matching payload and captured height range.
@@ -94,13 +99,13 @@ final class SolveHistory {
     int maxY = designInt("Max Y in Site bounds", bounds.max().y(), bounds);
     try {
       if (accepted.isEmpty()) {
-        return new SolveHistory(new IntactGround(minY, maxY), job, null);
+        return new SolveHistory(new IntactGround(minY, maxY), job, null, problem);
       }
       var payload = element.dataFile(solved);
       var intact = IntactGround.decode(accepted.get(), payload, minY, maxY);
       var acceptedSolution = new AcceptedSolution(payload);
       acceptedSolution.releaseCompletedRetirements(intact);
-      return new SolveHistory(intact, job, acceptedSolution);
+      return new SolveHistory(intact, job, acceptedSolution, problem);
     } catch (IllegalArgumentException invalidHistory) {
       String reason =
           accepted.isEmpty()
@@ -121,7 +126,7 @@ final class SolveHistory {
 
   /// Uses the final targets and verified capture witnesses after restorations have been selected.
   void checkSupport(Problem problem, List<Restoration> restorations) {
-    TerrainSupport.check(problem, acceptedOriginals, restorations);
+    TerrainSupport.check(problem, acceptedOriginals, restorations, defaults);
   }
 
   /// Records the survey inputs that produced the proposed grading.
@@ -162,10 +167,11 @@ final class SolveHistory {
         }
       }
       for (var run : row.runs()) {
+        var target = defaults.forWrite(run.material(), new Cell(row.x(), row.z(), run.low()));
         for (long y = run.low(); y <= run.high(); y++) {
-          var captured = touch(survey, row.x(), (int) y, row.z(), run.material());
+          var captured = touch(survey, row.x(), (int) y, row.z(), target);
           if (!fillAllows(survey, captured.block())) {
-            requireGuard(survey, new Cell(row.x(), row.z(), (int) y), captured, run.material());
+            requireGuard(survey, new Cell(row.x(), row.z(), (int) y), captured, target);
           }
         }
       }
@@ -187,9 +193,10 @@ final class SolveHistory {
   private void recordPlacements(Ground survey, List<Placement> placements) {
     for (var placement : placements) {
       var cell = placement.cell();
-      var captured = touch(survey, cell.x(), cell.y(), cell.z(), placement.material());
+      var target = defaults.forWrite(placement.material(), cell);
+      var captured = touch(survey, cell.x(), cell.y(), cell.z(), target);
       if (!fillAllows(survey, captured.block())) {
-        requireGuard(survey, cell, captured, placement.material());
+        requireGuard(survey, cell, captured, target);
       }
     }
   }
@@ -206,7 +213,7 @@ final class SolveHistory {
   /// A guard miss is harmless when the cell is already at its target. A source that differs from
   /// the saved original can only reach here through accepted predecessor evidence.
   private void requireGuard(Ground survey, Cell cell, BlockState captured, BlockState target) {
-    if (captured.equals(target)) {
+    if (captured.equals(target) && defaults.isExact(target)) {
       return;
     }
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
@@ -332,9 +339,7 @@ final class SolveHistory {
       BlockState captured,
       Write previous) {
     verifyRestorable(x, y, z, original);
-    if (captured.equals(original)
-        || matchesAcceptedWrite(captured, original, previous)
-        || acceptedPlantings.matches(x, y, z, captured, original, previous)) {
+    if (captured.equals(original) || matchesAcceptedWrite(x, y, z, captured, original, previous)) {
       return;
     }
 
@@ -371,15 +376,20 @@ final class SolveHistory {
     }
   }
 
-  /// A preceding capture matches exactly. A bare authored material may match the known vanilla
-  /// defaults it acquires when applied. A restoration target already matches as exact original.
-  private static boolean matchesAcceptedWrite(
-      BlockState captured, BlockState original, Write previous) {
+  /// A witness matches exactly. The paired planting can establish a normalized applied state. Other
+  /// bare targets have only their fixed legacy rules, independent of the current registry.
+  private boolean matchesAcceptedWrite(
+      int x, int y, int z, BlockState captured, BlockState original, Write previous) {
     if (previous == null) return false;
     if (captured.equals(previous.witnessed())) return true;
 
     var target = previous.target();
     if (target.equals(original)) return false;
+    var planted = acceptedPlantings.appliedState(x, y, z);
+    if (planted != null) {
+      // Legacy history also accepts the bare state it stored.
+      return captured.equals(planted) || (target.properties().isEmpty() && captured.equals(target));
+    }
     return captured.equals(target)
         || (target.block().equals(captured.block())
             && target.properties().isEmpty()

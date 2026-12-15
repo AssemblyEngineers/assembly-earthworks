@@ -1,6 +1,7 @@
 """Replay and retire an Earthworks planting using actual offline plan states."""
 
 import argparse
+import hashlib
 import itertools
 import json
 from pathlib import Path
@@ -32,6 +33,8 @@ OAK_LEAVES = "minecraft:oak_leaves"
 TRUNK = (5, -57, 5)
 ORIGINAL_SURFACE = (5, -59, 5)
 DONOR_TRUNK = (12, -58, 9)
+GROUND = Path("data/stores/earthworks/grade/ground.aeground")
+LEGACY_GROUND = Path(__file__).with_name("store") / "planting-v4.hex"
 CROWN = [(5 - distance, -56, 5) for distance in range(3)]
 PLANTS = {
     **{(5, -57, z): state(OAK_LOG, axis="y") for z in (5, 6)},
@@ -43,7 +46,10 @@ PLANTS = {
 }
 
 REPLAY = {"bare": (), "log": (TRUNK,), "leaf": (CROWN[0],), "normalized": PLANTS}
-CASES = (*REPLAY, "retirement", "edits", "cut", "changed-donor", "lost-support", "guarded")
+CASES = (
+    *REPLAY, "retirement", "edits", "cut", "changed-donor", "registry-default",
+    "lost-support", "guarded",
+)
 
 
 class Grove:
@@ -139,6 +145,12 @@ class Grove:
         snapshot = save_capture(self.snapshots, {**self.seed, "chunks": [chunk]})
         return "--registry", self.registry, "--snapshot", snapshot
 
+    def log_default(self, block, axis):
+        directory = self.site / ".ae/registry"
+        registry = json.loads((directory / (self.registry + ".json")).read_bytes())
+        registry["blocks"][block]["states"]["default"]["axis"] = axis
+        self.registry = save_capture(directory, registry)
+
     def solve(self, capture, expect=0):
         args = ("solve", "grade", "--component", "earthworks", "--solver", "earthwork")
         return run(self.ae, self.site, *args, *capture, expect=expect)[-1]["result"]
@@ -167,6 +179,18 @@ def verify_replay(grove, plan, normalized_cells):
         assert grove.plan(inputs) == {}, "re-solving should leave the planted tree in place"
 
 
+def verify_legacy_replay(grove, plan, normalized_cells):
+    """The ridge's bare v4 targets come from a solve that predates registry lookups."""
+    legacy = bytes.fromhex(LEGACY_GROUND.read_text())
+    payload = solved_payload(grove.site, "grade", "solved")
+    assert legacy.startswith(b"AEGS\4") and legacy[5:37] == hashlib.sha256(payload).digest()
+    (grove.site / GROUND).write_bytes(legacy)
+    grove.log_default(OAK_LOG, "x")
+    verify_refusal(grove, plan, TRUNK, state(OAK_LOG, axis="x"))
+    grove.log_default(OAK_LOG, "y")
+    verify_replay(grove, plan, normalized_cells)
+
+
 def verify_retirement(grove, plan):
     grove.design(plant=False)
     capture = grove.capture(plan)
@@ -189,6 +213,7 @@ def verify_independent_edits(grove, plan):
             (CROWN[0], leaf(1, persistent="true")),
             (CROWN[0], leaf(1, waterlogged="true")),
             (CROWN[-1], leaf(2)),
+            (CROWN[0], leaf(7)),
         ):
             verify_refusal(grove, plan, cell, replacement)
 
@@ -202,7 +227,7 @@ def verify_refusal(grove, plan, cell, replacement):
 def refused_solve(grove, inputs):
     saved = (
         grove.site / "data/solved/grade.solved",
-        grove.site / "data/stores/earthworks/grade/ground.aeground",
+        grove.site / GROUND,
     )
     accepted = [path.read_bytes() for path in saved]
     result = grove.solve(inputs, expect=1)
@@ -213,25 +238,30 @@ def refused_solve(grove, inputs):
     return stop
 
 
-def verify_changed_donor(grove, plan):
+def verify_changed_donor(grove, plan, *, default_axis="y"):
     """Both replacement trunks support the existing crowns throughout the transition."""
     verify_replay(grove, plan, grove.plants)
-    birch = state(BIRCH_LOG, axis="y")
-    donor = {DONOR_TRUNK: birch}
+    grove.log_default(BIRCH_LOG, default_axis)
+    donor = {DONOR_TRUNK: state(BIRCH_LOG, axis="y")}
     inputs = grove.capture(plan | donor)
 
     grove.accept(inputs)
     accepted = solved_payload(grove.site, "grade", "solved")
-    replacements = dict.fromkeys(((5, -59, 5), (5, -59, 6)), birch)
-    assert grove.plan(inputs) == replacements
+    expected = dict.fromkeys(((5, -59, 5), (5, -59, 6)), state(BIRCH_LOG, axis=default_axis))
+    replacements = grove.plan(inputs)
+    assert replacements == expected, replacements
     grove.accept(inputs)
     assert solved_payload(grove.site, "grade", "solved") == accepted
     assert grove.plan(inputs) == replacements
 
-    applied = grove.capture(plan | donor | replacements)
+    applied_states = plan | donor | replacements
+    applied = grove.capture(applied_states)
     grove.accept(applied)
     assert solved_payload(grove.site, "grade", "solved") == accepted
     assert grove.plan(applied) == {}
+    assert (grove.site / GROUND).read_bytes().startswith(b"AEGS\5")
+    grove.log_default(BIRCH_LOG, "z")
+    verify_refusal(grove, applied_states, grove.trunk, state(BIRCH_LOG, axis="z"))
 
 
 def verify_lost_support(grove, plan):
@@ -273,7 +303,7 @@ def verify_case(runtime, target, case):
         grove = Grove(
             runtime / "ae",
             site.resolve(strict=True),
-            cut=case in ("cut", "changed-donor", "lost-support", "guarded"),
+            cut=case in ("cut", "changed-donor", "registry-default", "lost-support", "guarded"),
             water=guarded,
         )
         grove.design(plant=True, channel=(-59, 2) if guarded else None)
@@ -291,16 +321,19 @@ def verify_case(runtime, target, case):
             verify_retirement(grove, plan)
         elif case == "changed-donor":
             verify_changed_donor(grove, plan)
+        elif case == "registry-default":
+            verify_changed_donor(grove, plan, default_axis="x")
         elif case == "lost-support":
             verify_lost_support(grove, plan)
         elif case == "retirement":
             verify_retirement(grove, plan)
         elif case == "edits":
             verify_independent_edits(grove, plan)
-        else:
+        elif case == "normalized":
             verify_replay(grove, plan, REPLAY[case])
-            if case == "normalized":
-                verify_retirement(grove, plan)
+            verify_retirement(grove, plan)
+        else:
+            verify_legacy_replay(grove, plan, REPLAY[case])
 
 
 if __name__ == "__main__":

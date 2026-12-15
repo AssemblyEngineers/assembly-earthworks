@@ -14,10 +14,10 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
-/// Verifies the default-state evidence that can enter an exact support query.
+/// Verifies the fixed default-state evidence used by legacy history.
 final class VanillaTraitsTest {
   @Test
-  void authoredDefaultsMatchThePinnedVanillaRegistry() throws NoSuchAlgorithmException {
+  void legacyDefaultsMatchThePinnedVanillaRegistry() throws NoSuchAlgorithmException {
     var ids =
         Stream.of(
                 Ground.ROCK,
@@ -34,10 +34,10 @@ final class VanillaTraitsTest {
     var actual = new StringBuilder();
     for (String id : ids) {
       String block = "minecraft:" + id;
-      var defaults = VanillaTraits.authoredDefaults(block);
+      var defaults = VanillaTraits.legacyDefaults(block);
       assertNotNull(defaults, block);
-      assertNull(VanillaTraits.authoredDefaults("example:" + id), id);
-      assertNull(VanillaTraits.authoredDefaults(id), id);
+      assertNull(VanillaTraits.legacyDefaults("example:" + id), id);
+      assertNull(VanillaTraits.legacyDefaults(id), id);
       actual.append(block).append('=').append(properties(defaults)).append('\n');
     }
 

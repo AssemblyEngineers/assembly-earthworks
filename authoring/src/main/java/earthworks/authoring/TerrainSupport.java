@@ -3,11 +3,9 @@ package earthworks.authoring;
 import static earthworks.authoring.Ground.air;
 
 import earthworks.authoring.Ground.Refusal;
-import earthworks.authoring.IntactGround.Write;
 import earthworks.authoring.SolvedWriter.Restoration;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,12 +20,15 @@ import org.assemblyengine.extension.api.space.Position;
 final class TerrainSupport {
   private final List<Position> removed = new ArrayList<>();
   private final Map<Position, BlockState> replacements = new LinkedHashMap<>();
-  private final Map<BlockState, BlockState> authoredStates = new HashMap<>();
   private Position firstDisturbed;
 
   /// History contains one final write per cell in column order, including verified restorations. In
   /// particular, a placement that consumes a cut contributes only its final replacement.
-  static void check(Problem problem, IntactGround history, List<Restoration> restorations) {
+  static void check(
+      Problem problem,
+      IntactGround history,
+      List<Restoration> restorations,
+      DefaultBlockStates defaults) {
     var exact = new HashSet<Position>();
     for (var restoration : restorations) {
       var cell = restoration.cell();
@@ -38,26 +39,26 @@ final class TerrainSupport {
       long key = column.getKey();
       int x = (int) (key >> 32);
       int z = (int) key ^ Integer.MIN_VALUE;
-      overlay.addColumn(x, z, column.getValue(), exact);
+      overlay.addColumn(x, z, column.getValue(), exact, defaults);
     }
     overlay.check(problem);
   }
 
-  private void addColumn(int x, int z, IntactGround.Column column, Set<Position> exact) {
+  private void addColumn(
+      int x, int z, IntactGround.Column column, Set<Position> exact, DefaultBlockStates defaults) {
     for (var entry : column.writes().entrySet()) {
       var at = new Position(x, entry.getKey(), z);
-      add(at, entry.getValue(), exact.contains(at));
+      var write = entry.getValue();
+      var replacement =
+          exact.contains(at) || defaults.isExact(write.target()) ? write.target() : null;
+      add(at, write.witnessed(), replacement);
     }
   }
 
   /// Uses only exact states as support. An unresolved default can still be checked conservatively
   /// as the loss of the captured block. Complete equality is evidence that the capture can stand in
   /// for an unchanged write in this query.
-  private void add(Position at, Write write, boolean restoration) {
-    var captured = write.witnessed();
-    var target = write.target();
-    var replacement =
-        restoration ? target : authoredStates.computeIfAbsent(target, TerrainSupport::exact);
+  private void add(Position at, BlockState captured, BlockState replacement) {
     if (captured.equals(replacement)) {
       return;
     }
@@ -71,14 +72,6 @@ final class TerrainSupport {
     } else if (removesCapturedBlock) {
       removed.add(at);
     }
-  }
-
-  private static BlockState exact(BlockState authored) {
-    if (!authored.properties().isEmpty()) {
-      return authored;
-    }
-    var defaults = VanillaTraits.authoredDefaults(authored.block());
-    return defaults == null ? null : new BlockState(authored.block(), defaults);
   }
 
   /// Checks support lost or changed by this intervention. The planner checks new construction even

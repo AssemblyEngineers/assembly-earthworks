@@ -1,53 +1,56 @@
 package earthworks.authoring;
 
 import earthworks.authoring.Forest.ForestCell;
-import earthworks.authoring.IntactGround.Write;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 import org.assemblyengine.extension.api.space.BlockState;
 
-/// Recognizes the normalized states of bare vanilla trees planted by the accepted solve.
+/// Reconstructs the states of bare vanilla tree placements from accepted evidence alone.
 ///
-/// The pinned vanilla 1.20.1 registry gives planted logs axis y and leaves with persistence and
-/// waterlogging disabled. The physics pack derives leaf distance along faces from the nearest
-/// supporting log. Infer only distances one through six within the accepted planting footprint.
-/// Nearby captured vegetation cannot expand that footprint or supply support for recognition.
+/// The physics pack derives leaf distance along faces from the nearest supporting log. Only
+/// accepted placements can supply that evidence. A different registry or live tree cannot change
+/// the predecessor we recognize.
 final class PlantingPredecessors {
-  private final AcceptedSolution solved;
-  private Map<ForestCell, BlockState> normalized;
+  private final Map<ForestCell, BlockState> applied;
 
-  /// The store verifies the payload digest before construction. A first solve has no payload.
-  PlantingPredecessors(AcceptedSolution solved) {
-    this.solved = solved;
+  /// Freeze the planting evidence before the next solve can overwrite any of its history entries.
+  PlantingPredecessors(AcceptedSolution solved, IntactGround accepted) {
+    applied = solved == null ? Map.of() : normalize(defaults(solved, accepted));
   }
 
-  /// Requires the same bare target in history and at the exact placement, then a full state match.
-  boolean matches(int x, int y, int z, BlockState captured, BlockState original, Write previous) {
-    if (solved == null || previous == null) {
-      return false;
+  /// Requires both a bare placement in the paired payload and the corresponding saved target.
+  private static Map<ForestCell, BlockState> defaults(
+      AcceptedSolution solved, IntactGround accepted) {
+    var states = new HashMap<ForestCell, BlockState>();
+    for (var placement : solved.plantingPlacements().entrySet()) {
+      var cell = placement.getKey();
+      var column = accepted.columns.get(Ground.key(cell.x(), cell.z()));
+      var write = column == null ? null : column.writes().get(cell.y());
+      if (write != null && write.target().block().equals(placement.getValue())) {
+        var target = write.target();
+        var state =
+            target.properties().isEmpty()
+                ? new BlockState(target.block(), VanillaTraits.legacyDefaults(target.block()))
+                : target;
+        states.put(cell, state);
+      }
     }
-    var target = previous.target();
-    if (target.equals(original)
-        || !target.properties().isEmpty()
-        || !target.block().equals(captured.block())
-        || captured.properties().isEmpty()
-        || !Forest.vanillaTreeBlock(target.block())) {
-      return false;
-    }
-    if (normalized == null) {
-      normalized = normalize(solved.plantingPlacements());
-    }
-    return captured.equals(normalized.get(new ForestCell(x, y, z)));
+    return states;
   }
 
-  /// A shared frontier assigns each planted leaf its shortest face-connected distance.
-  private static Map<ForestCell, BlockState> normalize(Map<ForestCell, String> plantings) {
+  BlockState appliedState(int x, int y, int z) {
+    return applied.isEmpty() ? null : applied.get(new ForestCell(x, y, z));
+  }
+
+  /// A shared frontier assigns each planted leaf its shortest face-connected distance. Kept leaves
+  /// still carry the path onward, but the Engine keeps their own properties.
+  private static Map<ForestCell, BlockState> normalize(Map<ForestCell, BlockState> plantings) {
     var states = new HashMap<ForestCell, BlockState>();
     var frontier = new ArrayDeque<ForestCell>();
     for (var entry : plantings.entrySet()) {
-      if (Forest.log(entry.getValue())) {
-        states.put(entry.getKey(), new BlockState(entry.getValue(), VanillaTraits.LOG_DEFAULTS));
+      if (Forest.log(entry.getValue().block())) {
+        states.put(entry.getKey(), entry.getValue());
         frontier.add(entry.getKey());
       }
     }
@@ -55,42 +58,44 @@ final class PlantingPredecessors {
     for (int distance = 1;
         distance <= Forest.LEAF_SUPPORT_DISTANCE && !frontier.isEmpty();
         distance++) {
-      var properties =
-          Map.of(
-              "distance",
-              Integer.toString(distance),
-              "persistent",
-              "false",
-              "waterlogged",
-              "false");
       for (int remaining = frontier.size(); remaining > 0; remaining--) {
-        var cell = frontier.remove();
-        addAdjacentLeaves(cell, plantings, states, frontier, properties);
+        addAdjacentLeaves(frontier.remove(), plantings, states, frontier, distance);
       }
     }
-    return states;
+    return Map.copyOf(states);
   }
 
   /// Only planted leaves can carry support onward. Integer coordinate wrap is not adjacency.
   private static void addAdjacentLeaves(
       ForestCell cell,
-      Map<ForestCell, String> plantings,
+      Map<ForestCell, BlockState> plantings,
       Map<ForestCell, BlockState> states,
       ArrayDeque<ForestCell> frontier,
-      Map<String, String> properties) {
+      int distance) {
     for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
       var adjacent = cell.step(direction);
-      String leaf = plantings.get(adjacent);
+      var leaf = plantings.get(adjacent);
       if (leaf != null
-          && Forest.leaf(leaf)
+          && Forest.leaf(leaf.block())
           && !states.containsKey(adjacent)
           && Math.abs((long) adjacent.x() - cell.x())
                   + Math.abs((long) adjacent.y() - cell.y())
                   + Math.abs((long) adjacent.z() - cell.z())
               == 1) {
-        states.put(adjacent, new BlockState(leaf, properties));
+        states.put(adjacent, atDistance(leaf, distance));
         frontier.add(adjacent);
       }
     }
+  }
+
+  /// Distance is the only derived property. Preservation and waterlogging use the saved default.
+  private static BlockState atDistance(BlockState leaf, int distance) {
+    if (!"false".equals(leaf.properties().get("persistent"))
+        || !leaf.properties().containsKey("distance")) {
+      return leaf;
+    }
+    var properties = new HashMap<>(leaf.properties());
+    properties.put("distance", Integer.toString(distance));
+    return new BlockState(leaf.block(), properties);
   }
 }

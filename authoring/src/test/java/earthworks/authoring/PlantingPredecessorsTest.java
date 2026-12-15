@@ -1,9 +1,9 @@
 package earthworks.authoring;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
+import earthworks.authoring.IntactGround.Column;
 import earthworks.authoring.IntactGround.Write;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
@@ -15,8 +15,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,7 +31,6 @@ final class PlantingPredecessorsTest {
   private static final BlockState LEAF = new BlockState("minecraft:oak_leaves", Map.of());
   private static final BlockState VERTICAL_LOG = new BlockState(LOG.block(), Map.of("axis", "y"));
   private static final Write LOG_WRITE = new Write(LOG, AIR);
-  private static final Write LEAF_WRITE = new Write(LEAF, AIR);
 
   @ParameterizedTest
   @ValueSource(ints = {3, 4, 5, 6})
@@ -51,14 +52,18 @@ final class PlantingPredecessorsTest {
             version >= 5 ? List.of(retired) : List.of(),
             version == 6 ? List.of(guard) : List.of());
     assertEquals(version, payload.get(4));
-    var accepted = new PlantingPredecessors(new AcceptedSolution(payload));
+    var writes = new HashMap<Cell, Write>();
+    for (int x = 2; x <= 6; x++) {
+      writes.put(at(x, 7, 2), LOG_WRITE);
+    }
+    var accepted = predecessors(payload, writes);
 
-    assertTrue(accepted.matches(4, 7, 2, VERTICAL_LOG, AIR, LOG_WRITE));
-    assertFalse(accepted.matches(2, 7, 2, VERTICAL_LOG, AIR, LOG_WRITE));
-    assertFalse(accepted.matches(3, 7, 2, VERTICAL_LOG, AIR, LOG_WRITE));
-    assertFalse(accepted.matches(5, 7, 2, VERTICAL_LOG, AIR, LOG_WRITE));
-    assertFalse(accepted.matches(6, 7, 2, VERTICAL_LOG, AIR, LOG_WRITE));
-    assertFalse(accepted.matches(4, 7, 3, VERTICAL_LOG, AIR, LOG_WRITE));
+    assertEquals(VERTICAL_LOG, accepted.appliedState(4, 7, 2));
+    assertNull(accepted.appliedState(2, 7, 2));
+    assertNull(accepted.appliedState(3, 7, 2));
+    assertNull(accepted.appliedState(5, 7, 2));
+    assertNull(accepted.appliedState(6, 7, 2));
+    assertNull(accepted.appliedState(4, 7, 3));
   }
 
   @Test
@@ -71,25 +76,63 @@ final class PlantingPredecessorsTest {
       planting.add(new Placement(at(x, 7, 3), LEAF));
     }
     planting.add(new Placement(at(2, 6, 4), LEAF));
-    var accepted = history(List.of(), List.of(), planting, List.of());
+    var writes = new HashMap<Cell, Write>();
+    for (var placement : planting) {
+      writes.put(placement.cell(), new Write(placement.material(), AIR));
+    }
+    var accepted = predecessors(plantingPayload(planting), writes);
 
-    assertTrue(accepted.matches(1, 7, 3, leafAtDistance(1), AIR, LEAF_WRITE));
-    assertTrue(accepted.matches(2, 7, 3, leafAtDistance(2), AIR, LEAF_WRITE));
-    assertTrue(accepted.matches(6, 7, 3, leafAtDistance(6), AIR, LEAF_WRITE));
-    assertFalse(accepted.matches(7, 7, 3, leafAtDistance(7), AIR, LEAF_WRITE));
-    assertFalse(accepted.matches(2, 6, 4, leafAtDistance(2), AIR, LEAF_WRITE));
+    assertEquals(leafAtDistance(1), accepted.appliedState(1, 7, 3));
+    assertEquals(leafAtDistance(2), accepted.appliedState(2, 7, 3));
+    assertEquals(leafAtDistance(6), accepted.appliedState(6, 7, 3));
+    assertNull(accepted.appliedState(7, 7, 3));
+    assertNull(accepted.appliedState(2, 6, 4));
   }
 
   @Test
-  void requiresAnActiveBareHistoryTargetAndAnExactPropertyMap() throws IOException {
+  void keepsTheSavedLogAxisAndChangesOnlyTheDistanceOfLeavesThatAreNotKept() throws IOException {
+    var root = at(4, 7, 2);
+    var middle = at(5, 7, 2);
+    var outer = at(6, 7, 2);
+    var planting =
+        List.of(new Placement(root, LOG), new Placement(middle, LEAF), new Placement(outer, LEAF));
+    var log = new BlockState(LOG.block(), Map.of("axis", "x"));
+    var persistent =
+        new BlockState(
+            LEAF.block(), Map.of("distance", "7", "persistent", "true", "waterlogged", "false"));
+    var wet =
+        new BlockState(
+            LEAF.block(), Map.of("distance", "7", "persistent", "false", "waterlogged", "true"));
     var accepted =
-        history(List.of(), List.of(), List.of(new Placement(at(4, 7, 2), LOG)), List.of());
-    var explicitTarget = new Write(new BlockState(LOG.block(), Map.of("axis", "x")), AIR);
-    var extraProperty = new BlockState(LOG.block(), Map.of("axis", "y", "unknown", "true"));
+        predecessors(
+            plantingPayload(planting),
+            Map.of(
+                root,
+                new Write(log, VERTICAL_LOG),
+                middle,
+                new Write(persistent, AIR),
+                outer,
+                new Write(wet, AIR)));
 
-    assertFalse(accepted.matches(4, 7, 2, VERTICAL_LOG, LOG, LOG_WRITE));
-    assertFalse(accepted.matches(4, 7, 2, VERTICAL_LOG, AIR, explicitTarget));
-    assertFalse(accepted.matches(4, 7, 2, extraProperty, AIR, LOG_WRITE));
+    assertEquals(log, accepted.appliedState(4, 7, 2));
+    assertEquals(persistent, accepted.appliedState(5, 7, 2));
+    assertEquals(
+        Map.of("distance", "2", "persistent", "false", "waterlogged", "true"),
+        accepted.appliedState(6, 7, 2).properties());
+  }
+
+  @Test
+  void aPlantingWithoutAMatchingHistoryTargetCannotSupplyLeafDistance() throws IOException {
+    var root = at(4, 7, 2);
+    var leaf = at(5, 7, 2);
+    var planting = List.of(new Placement(root, LOG), new Placement(leaf, LEAF));
+    var accepted =
+        predecessors(
+            plantingPayload(planting),
+            Map.of(root, new Write(AIR, VERTICAL_LOG), leaf, new Write(LEAF, AIR)));
+
+    assertNull(accepted.appliedState(4, 7, 2));
+    assertNull(accepted.appliedState(5, 7, 2));
   }
 
   private static BlockState leafAtDistance(int distance) {
@@ -103,15 +146,22 @@ final class PlantingPredecessorsTest {
     return Cell.fromWorldCoordinates(x, y, z);
   }
 
-  /// Uses the ordinary writer so every tested section has its real layout and checksum.
-  private static PlantingPredecessors history(
-      List<Layered> rows,
-      List<Placement> clears,
-      List<Placement> placements,
-      List<Restoration> restorations)
-      throws IOException {
-    return new PlantingPredecessors(
-        new AcceptedSolution(encode(rows, clears, placements, restorations, List.of())));
+  private static ByteBuffer plantingPayload(List<Placement> plantings) throws IOException {
+    return encode(List.of(), List.of(), plantings, List.of(), List.of());
+  }
+
+  /// Supplies accepted states independently of the state's authored representation in the payload.
+  private static PlantingPredecessors predecessors(ByteBuffer payload, Map<Cell, Write> writes) {
+    var history = new IntactGround(0, 12);
+    for (var entry : writes.entrySet()) {
+      var cell = entry.getKey();
+      var column =
+          history.columns.computeIfAbsent(
+              Ground.key(cell.x(), cell.z()),
+              _ -> new Column(List.of(new IntactGround.Run(12, AIR)), new TreeMap<>()));
+      column.writes().put(cell.y(), entry.getValue());
+    }
+    return new PlantingPredecessors(new AcceptedSolution(payload), history);
   }
 
   private static ByteBuffer encode(

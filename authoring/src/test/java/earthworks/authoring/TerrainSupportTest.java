@@ -15,6 +15,7 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.extension.api.space.BlockState;
@@ -32,60 +33,130 @@ final class TerrainSupportTest {
   private static final Position ROOT = new Position(4, 5, 6);
 
   private final IntactGround history = new IntactGround(0, 12);
+  private final List<String> lookups = new ArrayList<>();
 
   @Test
   void projectsTheFinalCutAndReplacementStatesTogetherInColumnOrder() {
     var cleared = new Position(5, 4, 2);
     var olderSource = new Position(7, 6, 7);
     var restored = new Position(3, 8, 4);
+    var customAt = new Position(7, 6, 8);
+    var sameTrunk = new Position(6, 5, 6);
+    var custom = new BlockState("example:timber", Map.of("axis", "z"));
     var snowyGrass = new BlockState("minecraft:grass_block", Map.of("snowy", "true"));
-    write(olderSource, WaterBodies.SOURCE, STONE);
-    write(cleared, AIR, STONE);
-    write(ROOT, LOG, HORIZONTAL);
-    write(restored, snowyGrass, WaterBodies.SOURCE);
     var restore = new Restoration(new Cell(3, 4, 8), WaterBodies.SOURCE, snowyGrass);
     var problem =
-        support((_, _, arguments) -> {
-          assertEquals(List.of(cleared), arguments[0]);
-          var replacements = (Map<?, ?>) arguments[1];
-          assertEquals(
-              List.of(restored, ROOT, olderSource), new ArrayList<>(replacements.keySet()));
-          assertEquals(
-              Map.of(restored, snowyGrass, ROOT, VERTICAL, olderSource, WaterBodies.SOURCE),
-              replacements);
-          return List.of();
-        });
+        support(
+            (_, _, arguments) -> {
+              assertEquals(List.of(cleared), arguments[0]);
+              var replacements = (Map<?, ?>) arguments[1];
+              assertEquals(
+                  List.of(restored, ROOT, olderSource, customAt),
+                  new ArrayList<>(replacements.keySet()));
+              assertEquals(
+                  Map.of(
+                      restored,
+                      snowyGrass,
+                      ROOT,
+                      HORIZONTAL,
+                      olderSource,
+                      WaterBodies.SOURCE,
+                      customAt,
+                      custom),
+                  replacements);
+              return List.of();
+            },
+            Map.of(LOG.block(), HORIZONTAL, custom.block(), custom));
+    var defaults = new DefaultBlockStates(problem);
+    write(olderSource, resolve(defaults, olderSource, WaterBodies.SOURCE), STONE);
+    write(cleared, AIR, STONE);
+    write(ROOT, resolve(defaults, ROOT, LOG), VERTICAL);
+    write(sameTrunk, resolve(defaults, sameTrunk, LOG), HORIZONTAL);
+    write(restored, snowyGrass, WaterBodies.SOURCE);
+    write(customAt, resolve(defaults, customAt, bare(custom.block())), STONE);
 
-    TerrainSupport.check(problem, history, List.of(restore));
+    TerrainSupport.check(problem, history, List.of(restore), defaults);
+
+    assertEquals(List.of(LOG.block(), custom.block()), lookups);
   }
 
   @Test
-  void usesTheLegacyQueryForRemovalsAndLeavesAnExactlyMatchingTrunkInPlace() {
-    var unknown = new Position(8, 6, 0);
-    var clear = new Position(7, 9, 0);
-    var custom = new BlockState("example:timber", Map.of("axis", "x"));
-    write(ROOT, LOG, VERTICAL);
-    write(clear, AIR, STONE);
-    write(unknown, bare(custom.block()), custom);
-    var problem =
-        support((_, _, arguments) -> {
-          assertEquals(1, arguments.length);
-          assertEquals(List.of(clear, unknown), arguments[0]);
-          return List.of();
-        });
+  void anAbsentDefaultCannotBeUsedInAWrite() {
+    var problem = support((_, _, _) -> List.of(), Map.of());
+    var defaults = new DefaultBlockStates(problem);
 
-    TerrainSupport.check(problem, history, List.of());
+    var refused = assertThrows(Refusal.class, () -> resolve(defaults, ROOT, LOG));
+
+    assertEquals(new Box(ROOT, ROOT), refused.box);
+    assertTrue(refused.getMessage().contains(LOG.block()));
+    assertEquals(List.of(LOG.block()), lookups);
+  }
+
+  @Test
+  void aHostWithoutDefaultLookupsChecksBareWritesAsLossesAndDoesNotGuess() {
+    var custom = new Position(8, 6, 0);
+    var inAir = new Position(9, 6, 0);
+    var problem =
+        support(
+            (_, _, arguments) -> {
+              assertEquals(1, arguments.length);
+              assertEquals(List.of(ROOT, custom), arguments[0]);
+              return List.of();
+            },
+            null);
+    var defaults = new DefaultBlockStates(problem);
+    write(ROOT, resolve(defaults, ROOT, LOG), VERTICAL);
+    var bareCustom = bare("example:timber");
+    write(custom, resolve(defaults, custom, bareCustom), bareCustom);
+    write(inAir, resolve(defaults, inAir, bareCustom), AIR);
+
+    TerrainSupport.check(problem, history, List.of(), defaults);
+
+    assertEquals(List.of(LOG.block()), lookups);
+  }
+
+  @Test
+  void aRegisteredPropertylessDefaultCanReplaceSupport() {
+    var problem =
+        support(
+            (_, _, arguments) -> {
+              assertEquals(List.of(), arguments[0]);
+              assertEquals(Map.of(ROOT, STONE), arguments[1]);
+              return List.of();
+            },
+            Map.of(STONE.block(), STONE));
+    var defaults = new DefaultBlockStates(problem);
+    write(ROOT, resolve(defaults, ROOT, STONE), VERTICAL);
+
+    TerrainSupport.check(problem, history, List.of(), defaults);
+
+    assertEquals(List.of(STONE.block()), lookups);
+  }
+
+  @Test
+  void refusesARegistryThatMakesALegacyStatefulBlockIndistinguishableFromABareTarget() {
+    var problem = support((_, _, _) -> List.of(), Map.of(LOG.block(), LOG));
+    var defaults = new DefaultBlockStates(problem);
+
+    var refused = assertThrows(Refusal.class, () -> resolve(defaults, ROOT, LOG));
+
+    assertEquals(new Box(ROOT, ROOT), refused.box);
+    assertTrue(refused.getMessage().contains("without properties"));
   }
 
   @Test
   void stopsWhenALegacyHostCannotEvaluateTheExactReplacement() {
-    write(ROOT, LOG, STONE);
+    write(ROOT, VERTICAL, STONE);
     var problem =
-        support((proxy, method, arguments) ->
-            InvocationHandler.invokeDefault(proxy, method, arguments));
+        support(
+            (proxy, method, arguments) -> InvocationHandler.invokeDefault(proxy, method, arguments),
+            Map.of());
 
     var refused =
-        assertThrows(Refusal.class, () -> TerrainSupport.check(problem, history, List.of()));
+        assertThrows(
+            Refusal.class,
+            () ->
+                TerrainSupport.check(problem, history, List.of(), new DefaultBlockStates(problem)));
 
     assertEquals(new Box(ROOT, ROOT), refused.box);
     assertTrue(refused.getMessage().contains("cannot check support for the planned replacements"));
@@ -93,14 +164,19 @@ final class TerrainSupportTest {
 
   @Test
   void stopsWhenEngineCannotReadTheEditFootprint() {
-    write(ROOT, LOG, STONE);
+    write(ROOT, VERTICAL, STONE);
     var problem =
-        support((_, _, _) -> {
-          throw new IllegalStateException("Unknown cell at 4,5,6");
-        });
+        support(
+            (_, _, _) -> {
+              throw new IllegalStateException("Unknown cell at 4,5,6");
+            },
+            Map.of());
 
     var refused =
-        assertThrows(Refusal.class, () -> TerrainSupport.check(problem, history, List.of()));
+        assertThrows(
+            Refusal.class,
+            () ->
+                TerrainSupport.check(problem, history, List.of(), new DefaultBlockStates(problem)));
 
     assertEquals(new Box(ROOT, ROOT), refused.box);
     assertTrue(refused.getMessage().contains("Unknown cell at 4,5,6"));
@@ -108,11 +184,14 @@ final class TerrainSupportTest {
 
   @Test
   void reportsTheFinalBlockWhenAReplacementIsUnsupported() {
-    write(ROOT, LOG, STONE);
-    var problem = support((_, _, _) -> List.of(ROOT));
+    write(ROOT, VERTICAL, STONE);
+    var problem = support((_, _, _) -> List.of(ROOT), Map.of());
 
     var refused =
-        assertThrows(Refusal.class, () -> TerrainSupport.check(problem, history, List.of()));
+        assertThrows(
+            Refusal.class,
+            () ->
+                TerrainSupport.check(problem, history, List.of(), new DefaultBlockStates(problem)));
 
     assertEquals(new Box(ROOT, ROOT), refused.box);
     assertTrue(refused.getMessage().contains("Engine stranded minecraft:oak_log"));
@@ -128,15 +207,27 @@ final class TerrainSupportTest {
   }
 
   /// Fails other Problem reads so a query cannot silently bypass the verified witnesses.
-  private static Problem support(InvocationHandler query) {
+  private Problem support(InvocationHandler query, Map<String, BlockState> registry) {
     return Problem.class.cast(
         Proxy.newProxyInstance(
             Problem.class.getClassLoader(),
             new Class<?>[] {Problem.class},
             (proxy, method, arguments) -> {
+              if (method.getName().equals("defaultBlockState")) {
+                String block = (String) arguments[0];
+                lookups.add(block);
+                return registry == null
+                    ? InvocationHandler.invokeDefault(proxy, method, arguments)
+                    : Optional.ofNullable(registry.get(block));
+              }
               assertEquals("stranded", method.getName());
               return query.invoke(proxy, method, arguments);
             }));
+  }
+
+  private static BlockState resolve(DefaultBlockStates defaults, Position at, BlockState state) {
+    return defaults.forWrite(
+        state, Cell.fromWorldCoordinates((int) at.x(), (int) at.y(), (int) at.z()));
   }
 
   private static BlockState bare(String id) {
