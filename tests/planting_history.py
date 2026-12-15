@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import shutil
 
-from fixture import accept_fixture, run, solved_payload
+from fixture import accept_fixture, assert_stale_plan, run, solved_payload
 from fixture_capture import family, planned_changes, save_capture, water_blocks, world
 from fixture_publication import private_site
 
@@ -48,7 +48,7 @@ PLANTS = {
 REPLAY = {"bare": (), "log": (TRUNK,), "leaf": (CROWN[0],), "normalized": PLANTS}
 CASES = (
     *REPLAY, "retirement", "edits", "cut", "changed-donor", "registry-default",
-    "lost-support", "guarded",
+    "lost-support", "guarded", "retained-log", "restored-leaf",
 )
 
 
@@ -103,12 +103,14 @@ class Grove:
             if distance > 1:
                 self.originals[self.index((x, -59, 9))] = STONE
 
-    def design(self, plant, *, channel=None):
+    def design(self, plant, *, channel=None, clear_all=False):
         max_x = 8 if channel is None else 13
         grade = (
             f"earthwork grade {{ areas = [{{ box = {{ min = [1,-64,1] max = [{max_x},-52,8] }} }}]"
             " cut_slope = 1 fill_slope = 1"
         )
+        if clear_all:
+            grade += " clear = all"
         if plant:
             fits = "crest" if channel is None else "crest, basin"
             grade += (
@@ -259,7 +261,7 @@ def verify_changed_donor(grove, plan, *, default_axis="y"):
     grove.accept(applied)
     assert solved_payload(grove.site, "grade", "solved") == accepted
     assert grove.plan(applied) == {}
-    assert (grove.site / GROUND).read_bytes().startswith(b"AEGS\5")
+    assert (grove.site / GROUND).read_bytes().startswith(b"AEGS\6")
     grove.log_default(BIRCH_LOG, "z")
     verify_refusal(grove, applied_states, grove.trunk, state(BIRCH_LOG, axis="z"))
 
@@ -297,6 +299,100 @@ def verify_guarded_replay(grove, plan):
     assert grove.plan(applied) == {}
 
 
+def verify_stable_replay(grove, states):
+    inputs = grove.capture(states)
+    grove.accept(inputs)
+    payload = solved_payload(grove.site, "grade", "solved")
+    history = (grove.site / GROUND).read_bytes()
+    assert history.startswith(b"AEGS\6")
+    assert grove.plan(inputs) == {}
+
+    grove.accept(inputs)
+    assert solved_payload(grove.site, "grade", "solved") == payload
+    assert (grove.site / GROUND).read_bytes() == history
+
+
+def verify_retained_log(grove):
+    outer = CROWN[-1]
+    opposite = (outer[0], outer[1], 6)
+    retained = (2, -56, 5)
+    grove.originals[grove.index(retained)] = state(OAK_LOG, axis="x")
+    grove.design(plant=True)
+    initial = grove.capture({})
+    grove.accept(initial)
+    assert solved_payload(grove.site, "grade", "solved").startswith(b"AEWS\3")
+    assert (grove.site / GROUND).read_bytes().startswith(b"AEGS\6")
+    plan = grove.plan(initial)
+    plants = PLANTS | {outer: leaf(1), opposite: leaf(2)}
+    assert {cell: plan.get(cell) for cell in plants} == plants, plan
+    assert retained not in plan
+    assert_stale_plan(grove.ae, grove.site, grove.capture({retained: AIR}))
+    verify_refusal(grove, plan, outer, leaf(3))
+    verify_stable_replay(grove, plan)
+
+    # The accepted distance remains admissible after the log changes. The planner masks a
+    # distance-only difference when a leaf is already in place, so no new distance is applied.
+    changed = plan | {retained: AIR}
+    verify_refusal(grove, changed, outer, leaf(3))
+    verify_stable_replay(grove, changed)
+    verify_refusal(grove, changed, outer, leaf(3))
+
+
+def verify_restored_leaf(grove):
+    outer = (5, -57, 4)
+    old_tree = {
+        (5, -58, 2): state(OAK_LOG, axis="y"),
+        (5, -57, 2): state(OAK_LOG, axis="z"),
+        (5, -57, 3): leaf(1),
+        outer: leaf(2),
+    }
+    for cell, block in old_tree.items():
+        grove.originals[grove.index(cell)] = block
+    grove.design(plant=False, clear_all=True)
+    initial = grove.capture({})
+    grove.accept(initial)
+    removed = grove.plan(initial)
+    assert removed == dict.fromkeys(old_tree, AIR), removed
+    assert (grove.site / GROUND).read_bytes().startswith(b"AEGS\4")
+
+    cleared = grove.capture(removed)
+    grove.design(plant=False)
+    grove.accept(cleared)
+    exact = grove.plan(cleared)
+    assert exact == old_tree, exact
+    grove.accept(grove.capture(removed | exact))
+    assert grove.plan(initial) == {}
+
+    grove.design(plant=False, clear_all=True)
+    grove.accept(initial)
+    assert grove.plan(initial) == removed
+    grove.design(plant=True)
+    grove.accept(cleared)
+    assert solved_payload(grove.site, "grade", "solved").startswith(b"AEWS\5")
+    plan = grove.plan(cleared)
+    restored = old_tree | {outer: leaf(1)}
+    assert {cell: plan.get(cell) for cell in old_tree} == restored, plan
+    assert {cell: plan.get(cell) for cell in PLANTS} == PLANTS, plan
+    for replacement in (leaf(3), leaf(1, persistent="true"), leaf(1, waterlogged="true")):
+        verify_refusal(grove, plan, outer, replacement)
+    verify_stable_replay(grove, plan)
+
+    grove.design(plant=False)
+    planted = grove.capture(plan)
+    grove.accept(planted)
+    retired = grove.plan(planted)
+    expected = {cell: grove.originals[grove.index(cell)] for cell in plan if cell not in old_tree}
+    assert retired == expected, retired
+    verify_stable_replay(grove, plan | retired)
+    verify_refusal(grove, plan | retired, outer, leaf(3))
+
+    # A capture of the exact original releases the retired cell; the masked plan did not write it.
+    completed = grove.capture(plan | retired | {outer: old_tree[outer]})
+    grove.accept(completed)
+    assert grove.plan(completed) == {}
+    assert (grove.site / GROUND).read_bytes().startswith(b"AEGS\4")
+
+
 def verify_case(runtime, target, case):
     with private_site(target) as site:
         guarded = case == "guarded"
@@ -306,6 +402,12 @@ def verify_case(runtime, target, case):
             cut=case in ("cut", "changed-donor", "registry-default", "lost-support", "guarded"),
             water=guarded,
         )
+        if case == "retained-log":
+            verify_retained_log(grove)
+            return
+        if case == "restored-leaf":
+            verify_restored_leaf(grove)
+            return
         grove.design(plant=True, channel=(-59, 2) if guarded else None)
         initial = grove.capture({})
         grove.accept(initial)

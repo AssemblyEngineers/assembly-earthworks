@@ -6,11 +6,11 @@ import java.util.HashMap;
 import java.util.Map;
 import org.assemblyengine.extension.api.space.BlockState;
 
-/// Reconstructs the states of bare vanilla tree placements from accepted evidence alone.
+/// Reconstructs planted tree states for legacy writes that lacked an applied-state prediction.
 ///
 /// The physics pack derives leaf distance along faces from the nearest supporting log. Only
-/// accepted placements can supply that evidence. A different registry or live tree cannot change
-/// the predecessor we recognize.
+/// accepted placements can supply that legacy evidence. Current observations are reserved for
+/// predicting the next plan, where they cannot widen the states recognized for a previous write.
 final class PlantingPredecessors {
   private final Map<ForestCell, BlockState> applied;
 
@@ -88,14 +88,12 @@ final class PlantingPredecessors {
     }
   }
 
-  /// Distance is the only derived property. Preservation and waterlogging use the saved default.
+  /// Legacy derivation requires the saved persistence and distance properties.
   private static BlockState atDistance(BlockState leaf, int distance) {
     if (!"false".equals(leaf.properties().get("persistent"))
         || !leaf.properties().containsKey("distance")) {
       return leaf;
     }
-    var properties = new HashMap<>(leaf.properties());
-    properties.put("distance", Integer.toString(distance));
-    return new BlockState(leaf.block(), properties);
+    return LeafWriteStates.withDistance(leaf, distance);
   }
 }

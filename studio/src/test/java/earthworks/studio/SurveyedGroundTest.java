@@ -60,7 +60,7 @@ class SurveyedGroundTest {
   }
 
   @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(ints = {4, 5})
+  @org.junit.jupiter.params.provider.ValueSource(ints = {4, 5, 6})
   void readsShapedHeightsShoreSeedsAndTerracePins(int version) throws Exception {
     byte[] saved = store(version, SOLVED, new int[] {11, 11, -61, -60, 3});
 

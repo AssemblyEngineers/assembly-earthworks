@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.zip.CRC32;
 import java.util.zip.CheckedOutputStream;
@@ -31,6 +32,8 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// also records the ground this solve surveyed, so Studio can follow the solver's slopes from it.
 final class IntactGround {
   private static final int MAGIC = 0x41454753;
+  // V6 extends each v5 write with an applied palette index, or -1 for absent evidence.
+  private static final int APPLIED_WRITES_VERSION = 6;
   private static final int EXACT_WRITES_VERSION = 5;
   private static final int COMPLETE_SURVEY_VERSION = 4;
   private static final int TOPS_ONLY_VERSION = 3;
@@ -44,12 +47,31 @@ final class IntactGround {
   private static final int RUN_BYTES = 8;
   private static final int MIN_LEGACY_WRITE_BYTES = 6;
   private static final int EXACT_WRITE_BYTES = 3 * Integer.BYTES;
+  private static final int APPLIED_WRITE_BYTES = 4 * Integer.BYTES;
+  private static final int NO_APPLIED_STATE = -1;
 
   /// A run of identical original states through the given inclusive elevation.
   record Run(int through, BlockState state) {}
 
-  /// The target of the accepted proposal and the exact predecessor its solve witnessed.
-  record Write(BlockState target, BlockState witnessed) {
+  /// An authored target, its captured predecessor and any separately predicted plan state.
+  ///
+  /// A restored leaf can have its original state as the target and still be applied at a different
+  /// distance. Only the exact prediction is evidence of that applied state.
+  record Write(BlockState target, BlockState witnessed, Optional<BlockState> applied) {
+    Write(BlockState target, BlockState witnessed) {
+      this(target, witnessed, Optional.empty());
+    }
+
+    Write {
+      if (applied.isPresent() && !target.block().equals(applied.orElseThrow().block())) {
+        throw invalid("applied state changes the target block ID");
+      }
+    }
+
+    Write withApplied(BlockState state) {
+      return new Write(target, witnessed, Optional.of(state));
+    }
+
     /// Legacy stores know only the target ID. The writer used defaults except for water sources.
     static BlockState legacyTarget(String id) {
       return WaterBodies.SOURCE.block().equals(id)
@@ -73,7 +95,7 @@ final class IntactGround {
   /// Adjacent runs never repeat a state. Only elevations in the write footprint have a saved
   /// original for replay. Other elevations are context from the capture that created the column. A
   /// retired cell's target is its original state; its witness records whether restoration is
-  /// pending.
+  /// pending, while its applied state accounts for plan derivation.
   record Column(List<Run> runs, NavigableMap<Integer, Write> writes) {
     Column {
       runs = List.copyOf(runs);
@@ -192,46 +214,53 @@ final class IntactGround {
     var bytes = new ByteArrayOutputStream();
     var crc = new CRC32();
     var output = new DataOutputStream(new CheckedOutputStream(bytes, crc));
-    boolean exactWrites = needsExactWriteEncoding();
+    int version = writeVersion();
     output.writeInt(MAGIC);
-    output.writeByte(exactWrites ? EXACT_WRITES_VERSION : COMPLETE_SURVEY_VERSION);
+    output.writeByte(version);
     output.write(digest(solved));
     output.writeInt(minY);
     output.writeInt(maxY);
     writeSurvey(output);
 
-    var palette = palette(exactWrites);
+    var palette = palette(version);
     writePalette(output, palette);
-    writeColumns(output, palette, exactWrites);
+    writeColumns(output, palette, version);
 
     // The stored checksum does not include its own bytes.
     new DataOutputStream(bytes).writeInt((int) crc.getValue());
     return ByteBuffer.wrap(bytes.toByteArray()).asReadOnlyBuffer();
   }
 
-  /// Keeps v4 bytes when target IDs and intact originals describe all the evidence.
-  private boolean needsExactWriteEncoding() {
+  /// Preserves earlier layouts whenever they can represent all the evidence.
+  private int writeVersion() {
+    int version = COMPLETE_SURVEY_VERSION;
     for (var column : columns.values()) {
       for (var entry : column.writes().entrySet()) {
-        if (entry.getValue().needsExactEncoding(column.original(entry.getKey()))) {
-          return true;
+        var write = entry.getValue();
+        if (write.applied().isPresent()) {
+          return APPLIED_WRITES_VERSION;
+        }
+        if (version == COMPLETE_SURVEY_VERSION
+            && write.needsExactEncoding(column.original(entry.getKey()))) {
+          version = EXACT_WRITES_VERSION;
         }
       }
     }
-    return false;
+    return version;
   }
 
   /// First use follows each column's original runs, then its exact writes in elevation order.
-  private Map<BlockState, Integer> palette(boolean exactWrites) {
+  private Map<BlockState, Integer> palette(int version) {
     var palette = new LinkedHashMap<BlockState, Integer>();
     for (var column : columns.values()) {
       for (var run : column.runs()) {
         palette.computeIfAbsent(run.state(), _ -> palette.size());
       }
-      if (exactWrites) {
+      if (version >= EXACT_WRITES_VERSION) {
         for (var write : column.writes().values()) {
           palette.computeIfAbsent(write.target(), _ -> palette.size());
           palette.computeIfAbsent(write.witnessed(), _ -> palette.size());
+          write.applied().ifPresent(state -> palette.computeIfAbsent(state, _ -> palette.size()));
         }
       }
     }
@@ -267,8 +296,8 @@ final class IntactGround {
   }
 
   /// Writes sorted columns and reviewed writes, encoding the complete original runs as lengths.
-  private void writeColumns(
-      DataOutput output, Map<BlockState, Integer> palette, boolean exactWrites) throws IOException {
+  private void writeColumns(DataOutput output, Map<BlockState, Integer> palette, int version)
+      throws IOException {
     output.writeInt(columns.size());
     for (var entry : columns.entrySet()) {
       long key = entry.getKey();
@@ -287,13 +316,23 @@ final class IntactGround {
       for (var cell : column.writes().entrySet()) {
         output.writeInt(cell.getKey());
         var write = cell.getValue();
-        if (exactWrites) {
-          output.writeInt(palette.get(write.target()));
-          output.writeInt(palette.get(write.witnessed()));
-        } else {
-          writeAsciiToken(output, write.target().block(), "intact-ground store former target ID");
-        }
+        writeStates(output, palette, version, write);
       }
+    }
+  }
+
+  /// Exact writes refer to states in the same order in which they add them to the palette.
+  private static void writeStates(
+      DataOutput output, Map<BlockState, Integer> palette, int version, Write write)
+      throws IOException {
+    if (version < EXACT_WRITES_VERSION) {
+      writeAsciiToken(output, write.target().block(), "intact-ground store former target ID");
+      return;
+    }
+    output.writeInt(palette.get(write.target()));
+    output.writeInt(palette.get(write.witnessed()));
+    if (version >= APPLIED_WRITES_VERSION) {
+      output.writeInt(write.applied().map(palette::get).orElse(NO_APPLIED_STATE));
     }
   }
 
@@ -307,7 +346,7 @@ final class IntactGround {
         result.readSurvey(data, version);
       }
       var palette = new PaletteReader(readPalette(data));
-      result.readColumns(data, palette, version >= EXACT_WRITES_VERSION);
+      result.readColumns(data, palette, version);
       if (palette.hasUnusedStates()) {
         throw invalid("unused states in the state palette");
       }
@@ -344,7 +383,7 @@ final class IntactGround {
       throw invalid("unsupported header");
     }
     byte version = data.get();
-    if (version < SURVEYLESS_VERSION || version > EXACT_WRITES_VERSION) {
+    if (version < SURVEYLESS_VERSION || version > APPLIED_WRITES_VERSION) {
       throw invalid("unsupported header");
     }
 
@@ -426,7 +465,7 @@ final class IntactGround {
   }
 
   /// Reads strictly increasing column keys followed by their full original states and footprint.
-  private void readColumns(ByteBuffer data, PaletteReader palette, boolean exactWrites) {
+  private void readColumns(ByteBuffer data, PaletteReader palette, int version) {
     long previous = 0;
     int count = readCount(data, MIN_COLUMN_BYTES, "column");
     for (int i = 0; i < count; i++) {
@@ -440,7 +479,7 @@ final class IntactGround {
       previous = key;
       try {
         var column = new Column(readRuns(data, palette), new TreeMap<>());
-        readWrites(data, palette, column, exactWrites);
+        readWrites(data, palette, column, version);
         columns.put(key, column);
       } catch (BufferUnderflowException truncated) {
         throw invalid(
@@ -487,11 +526,15 @@ final class IntactGround {
   }
 
   /// Requires a nonempty footprint with one reviewed write per elevation.
-  private void readWrites(
-      ByteBuffer data, PaletteReader palette, Column column, boolean exactWrites) {
+  private void readWrites(ByteBuffer data, PaletteReader palette, Column column, int version) {
     var writes = column.writes();
-    int count =
-        readCount(data, exactWrites ? EXACT_WRITE_BYTES : MIN_LEGACY_WRITE_BYTES, "former target");
+    int entryBytes =
+        switch (version) {
+          case APPLIED_WRITES_VERSION -> APPLIED_WRITE_BYTES;
+          case EXACT_WRITES_VERSION -> EXACT_WRITE_BYTES;
+          default -> MIN_LEGACY_WRITE_BYTES;
+        };
+    int count = readCount(data, entryBytes, "former target");
     if (count == 0) {
       throw invalid("empty former-target footprint");
     }
@@ -503,15 +546,24 @@ final class IntactGround {
       if (!writes.isEmpty() && y <= writes.lastKey()) {
         throw invalid("former target elevations must strictly increase; got Y " + y);
       }
-      // Legacy stores admit the intact state and the target only. Decoding the intact state as
-      // their implicit witness does not give the next solve another state it could accept.
+      // A legacy entry without an exact witness only supplies the intact state.
       var write =
-          exactWrites
-              ? new Write(palette.use(data.getInt()), palette.use(data.getInt()))
-              : new Write(
-                  Write.legacyTarget(readToken(data, "former target ID")), column.original(y));
+          version < EXACT_WRITES_VERSION
+              ? new Write(
+                  Write.legacyTarget(readToken(data, "former target ID")), column.original(y))
+              : readExactWrite(data, palette, version);
       writes.put(y, write);
     }
+  }
+
+  /// Exact writes before v6 carry no separate evidence of the applied state.
+  private static Write readExactWrite(ByteBuffer data, PaletteReader palette, int version) {
+    var target = palette.use(data.getInt());
+    var witnessed = palette.use(data.getInt());
+    int applied = version >= APPLIED_WRITES_VERSION ? data.getInt() : NO_APPLIED_STATE;
+    return applied == NO_APPLIED_STATE
+        ? new Write(target, witnessed)
+        : new Write(target, witnessed, Optional.of(palette.use(applied)));
   }
 
   /// Reads strictly increasing surveyed columns whose intact heights lie inside the height range.

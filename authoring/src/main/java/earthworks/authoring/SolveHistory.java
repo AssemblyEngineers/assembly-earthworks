@@ -40,7 +40,9 @@ final class SolveHistory {
     /// Returns captured accepted history, if this element has any.
     Optional<ByteBuffer> accepted();
 
-    /// Returns the exact captured state, including block properties.
+    /// Returns the exact captured state.
+    ///
+    /// @throws IllegalStateException if the cell was not captured
     BlockState state(int x, int y, int z);
 
     /// Identifies captured cells that cannot be restored from a block state alone.
@@ -151,7 +153,9 @@ final class SolveHistory {
     // An exact placement can replace a cell of a cut. Store its final block after the cut.
     recordClears(survey, clears);
     recordPlacements(survey, placements);
-    return new HistoryEdits(planRestorations(survey), List.copyOf(sourceGuards));
+    var restorations = planRestorations(survey);
+    LeafWriteStates.record(acceptedOriginals, job);
+    return new HistoryEdits(restorations, List.copyOf(sourceGuards));
   }
 
   /// A placement consumes the cut at its cell, so only the placement's guard applies there.
@@ -376,12 +380,13 @@ final class SolveHistory {
     }
   }
 
-  /// A witness matches exactly. The paired planting can establish a normalized applied state. Other
-  /// bare targets have only their fixed legacy rules, independent of the current registry.
+  /// A witness and a saved prediction match exactly. Only older writes fall back to their paired
+  /// planting or fixed bare-target rules, independent of the current capture and registry.
   private boolean matchesAcceptedWrite(
       int x, int y, int z, BlockState captured, BlockState original, Write previous) {
     if (previous == null) return false;
     if (captured.equals(previous.witnessed())) return true;
+    if (previous.applied().isPresent()) return captured.equals(previous.applied().orElseThrow());
 
     var target = previous.target();
     if (target.equals(original)) return false;
@@ -399,10 +404,15 @@ final class SolveHistory {
   private static String describeAlternatives(BlockState original, Write previous) {
     String alternatives = "original " + describe(original);
     if (previous == null) return alternatives;
-    if (!previous.target().equals(original)) {
-      alternatives += " or the former authored state of " + describe(previous.target());
+    var applied = previous.applied().orElse(previous.target());
+    if (!applied.equals(original)) {
+      String label =
+          previous.applied().isPresent()
+              ? " or the expected state after planning "
+              : " or the former authored state of ";
+      alternatives += label + describe(applied);
     }
-    if (!previous.witnessed().equals(original) && !previous.witnessed().equals(previous.target())) {
+    if (!previous.witnessed().equals(original) && !previous.witnessed().equals(applied)) {
       alternatives += " or the previously captured state " + describe(previous.witnessed());
     }
     return alternatives;
