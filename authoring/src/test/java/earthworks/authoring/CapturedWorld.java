@@ -64,7 +64,7 @@ final class CapturedWorld {
 
   private Box box = new Box(new Position(0, 0, 0), new Position(10, 12, 10));
   // Null declares the whole site bounds as the one Area.
-  private Box areaBox;
+  private List<Box> areaBoxes;
   private final List<Box> protections = new ArrayList<>();
   private final List<ElementAreaPath> peerAreas = new ArrayList<>();
   private final Map<String, Object> members = new HashMap<>();
@@ -208,9 +208,10 @@ final class CapturedWorld {
   private List<?> entries(Object[] arguments) {
     String member =
         requireMember(arguments, Set.of("areas", "keep", "pads", "fits", "edges", "terraces"));
-    return member.equals("areas")
-        ? List.of(areaBox != null ? areaBox : box)
-        : (List<?>) members.get(member);
+    if (member.equals("areas")) {
+      return areaBoxes == null ? List.of(box) : areaBoxes;
+    }
+    return (List<?>) members.get(member);
   }
 
   /// Only pads declare a level; areas and keep records supply a box and nothing else.
@@ -441,7 +442,15 @@ final class CapturedWorld {
 
   /// Declares an Area smaller than the site bounds, as a builder does by editing its box.
   void limitAreaTo(Box narrowed) {
-    areaBox = narrowed;
+    declareAreas(List.of(narrowed));
+  }
+
+  void declareAreas(List<Box> areas) {
+    areaBoxes = List.copyOf(areas);
+  }
+
+  void setSiteBounds(Box bounds) {
+    box = bounds;
   }
 
   void keep(Box kept) {

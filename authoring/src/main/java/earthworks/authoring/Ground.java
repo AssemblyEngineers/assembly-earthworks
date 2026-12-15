@@ -117,12 +117,11 @@ final class Ground {
   }
 
   /// Locates a Box coordinate that the authoring grid cannot represent.
-  private static int areaCoordinate(String label, String coordinate, long value, Box box) {
+  private static void requireAreaCoordinate(String label, String coordinate, long value, Box box) {
     if ((int) value != value) {
       throw outOfRange(
           label, "areas.box " + coordinate + " must fit a signed 32-bit integer", value, box);
     }
-    return (int) value;
   }
 
   /// Keeps the grid's exact representable type and overflowing value in the diagnostic.
@@ -243,6 +242,7 @@ final class Ground {
   // cells[column][y - minY] covers the full inclusive site height, even outside an area's Y range.
   final String[][] cells;
   private final Map<Long, Integer> columnByKey;
+  private final AreaCoverage[] areaCoverage;
   private final WorldView intactWorld;
   private final SnapshotWorld capturedWorld;
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
@@ -293,6 +293,7 @@ final class Ground {
     kept = new boolean[columnCount];
     cells = new String[columnCount][];
     columnByKey = new HashMap<>();
+    areaCoverage = new AreaCoverage[columnCount];
     intactWorld = intact;
     capturedWorld = problem.world();
 
@@ -333,49 +334,54 @@ final class Ground {
     }
   }
 
-  /// Indexes the union of the work areas, preserving the first declaration at overlaps.
-  private NavigableMap<Long, Integer> workColumns() {
-    var columns = new TreeMap<Long, Integer>();
-    int area = 0;
-    for (Box box : areas) {
+  /// Expands each footprint once, retaining its Y interval at every covered column.
+  private NavigableMap<Long, AreaCoverage.Memberships> workColumns() {
+    var columns = new TreeMap<Long, AreaCoverage.Memberships>();
+    for (int area = 0; area < areas.size(); area++) {
+      Box box = areas.get(area);
+      validateArea(box, area);
       Position min = box.min();
       Position max = box.max();
-      long minX;
-      long minZ;
-      long maxX;
-      long maxZ;
-      try {
-        minX = areaCoordinate("Box Min X", "minimum X", min.x(), box);
-        minZ = areaCoordinate("Box Min Z", "minimum Z", min.z(), box);
-        maxX = areaCoordinate("Box Max X", "maximum X", max.x(), box);
-        maxZ = areaCoordinate("Box Max Z", "maximum Z", max.z(), box);
-      } catch (Refusal refused) {
-        throw refused.at(subject("areas", area, "box"));
-      }
-      if (!contains(bounds, min.x(), min.y(), min.z())
-          || !contains(bounds, max.x(), max.y(), max.z())) {
-        throw new Refusal(
-                "The Box for Area "
-                    + (area + 1)
-                    + " runs from "
-                    + boxCoordinates(box)
-                    + " and extends beyond Site bounds. Details: area outside site bounds.",
-                box)
-            .at(subject("areas", area, "box"));
-      }
-
-      for (long columnX = minX; columnX <= maxX; columnX++) {
-        for (long columnZ = minZ; columnZ <= maxZ; columnZ++) {
-          columns.putIfAbsent(key((int) columnX, (int) columnZ), area);
+      // Both Y endpoints fit int because the validated Site bounds contain the Area.
+      var interval = new AreaCoverage.Interval((int) min.y(), (int) max.y(), area);
+      for (long x = min.x(); x <= max.x(); x++) {
+        for (long z = min.z(); z <= max.z(); z++) {
+          columns
+              .computeIfAbsent(key((int) x, (int) z), _ -> new AreaCoverage.Memberships())
+              .add(interval);
         }
       }
-      area++;
     }
     return columns;
   }
 
+  /// Checks representable column coordinates before Site containment, in declaration order.
+  private void validateArea(Box box, int area) {
+    Position min = box.min();
+    Position max = box.max();
+    try {
+      requireAreaCoordinate("Box Min X", "minimum X", min.x(), box);
+      requireAreaCoordinate("Box Min Z", "minimum Z", min.z(), box);
+      requireAreaCoordinate("Box Max X", "maximum X", max.x(), box);
+      requireAreaCoordinate("Box Max Z", "maximum Z", max.z(), box);
+    } catch (Refusal refused) {
+      throw refused.at(subject("areas", area, "box"));
+    }
+    if (!contains(bounds, min.x(), min.y(), min.z())
+        || !contains(bounds, max.x(), max.y(), max.z())) {
+      throw new Refusal(
+              "The Box for Area "
+                  + (area + 1)
+                  + " runs from "
+                  + boxCoordinates(box)
+                  + " and extends beyond Site bounds. Details: area outside site bounds.",
+              box)
+          .at(subject("areas", area, "box"));
+    }
+  }
+
   /// Freezes each column in index order, sharing equal IDs across the survey.
-  private void capture(NavigableMap<Long, Integer> columns, Job job) {
+  private void capture(NavigableMap<Long, AreaCoverage.Memberships> columns, Job job) {
     int columnHeight = designInt("Height of Site bounds in blocks", (long) maxY - minY + 1, bounds);
     var ids = new HashMap<String, String>();
     int column = 0;
@@ -384,21 +390,19 @@ final class Ground {
       columnByKey.put(key, column);
       worldX[column] = (int) (key >> 32);
       worldZ[column] = (int) key ^ Integer.MIN_VALUE;
-      areaId[column] = entry.getValue();
+      var memberships = entry.getValue();
+      areaId[column] = memberships.firstRow();
       if ((column & 63) == 0 && job.cancelled()) {
         throw new Refusal("Solve was cancelled while reading the ground.", bounds);
       }
+      areaCoverage[column] = memberships.index();
 
       try {
         captureColumn(column, ids, columnHeight);
       } catch (Refusal refused) {
         throw refused.at(subject("areas", areaId[column], "box"));
       }
-      for (Box box : keep) {
-        if (contains(box, worldX[column], intactTopY[column], worldZ[column])) {
-          kept[column] = true;
-        }
-      }
+      kept[column] = keepNumberAt(column, intactTopY[column]) > 0;
       column++;
     }
   }
@@ -605,21 +609,20 @@ final class Ground {
 
   /// Finds the declared keep box holding this particular cell, not merely its column.
   Optional<StopSubject> keepSubject(int column, int y) {
-    for (int row = 0; row < keep.size(); row++) {
-      if (contains(keep.get(row), worldX[column], y, worldZ[column])) {
-        return Optional.of(subject("keep", row, "box"));
-      }
-    }
-    return Optional.empty();
+    int number = keepNumberAt(column, y);
+    return number > 0 ? Optional.of(subject("keep", number - 1, "box")) : Optional.empty();
   }
 
-  /// Finds the first box that contains the block, using the one-based order shown in the Inspector.
-  int boxNumberAt(List<Box> boxes, int column, int y) {
-    int number = 0;
-    for (var box : boxes) {
-      number++;
-      if (contains(box, worldX[column], y, worldZ[column])) {
-        return number;
+  /// Returns the first covering Area's one-based Inspector number, or zero outside all Areas.
+  int areaNumberAt(int column, int y) {
+    return areaCoverage[column].rowAt(y) + 1;
+  }
+
+  /// Returns the first containing Keep area's one-based Inspector number, or zero outside Keeps.
+  int keepNumberAt(int column, int y) {
+    for (int row = 0; row < keep.size(); row++) {
+      if (contains(keep.get(row), worldX[column], y, worldZ[column])) {
+        return row + 1;
       }
     }
     return 0;
@@ -629,7 +632,7 @@ final class Ground {
   /// lies above or below it, else the Keep area or the Engine protection that holds the cell. Every
   /// check that refuses a write uses it, so a stop never falls back to a bare collection.
   Refusal refusedWrite(int column, int y) {
-    if (boxNumberAt(areas, column, y) == 0) {
+    if (areaNumberAt(column, y) == 0) {
       int area = areaId[column];
       var box = areas.get(area);
       String boundary =
@@ -639,7 +642,7 @@ final class Ground {
       return stop("The terrain change at Y " + y + " is " + boundary + ".", column, y)
           .at(subject("areas", area, "box"));
     }
-    int keepNumber = boxNumberAt(keep, column, y);
+    int keepNumber = keepNumberAt(column, y);
     if (keepNumber > 0) {
       return stop("The terrain change is blocked by Keep area " + keepNumber + ".", column, y)
           .at(subject("keep", keepNumber - 1, "box"));
@@ -657,18 +660,17 @@ final class Ground {
 
   /// Allows writes only inside a declared area and outside both keeps and Engine protections.
   boolean writable(int column, int y) {
-    int x = worldX[column];
-    int z = worldZ[column];
-    return withinAreas(x, y, z)
-        && !includesCell(keep, x, y, z)
-        && !includesCell(protectedBoxes, x, y, z);
+    return areaNumberAt(column, y) > 0
+        && keepNumberAt(column, y) == 0
+        && !includesCell(protectedBoxes, worldX[column], y, worldZ[column]);
   }
 
   boolean withinAreas(int x, int y, int z) {
-    return includesCell(areas, x, y, z);
+    int column = at(x, z);
+    return column >= 0 && areaNumberAt(column, y) > 0;
   }
 
-  /// A cell on either face belongs to the inclusive work, keep or protection box.
+  /// A cell on either face belongs to the inclusive protection box.
   private static boolean includesCell(List<Box> boxes, int x, int y, int z) {
     for (Box box : boxes) {
       if (contains(box, x, y, z)) {

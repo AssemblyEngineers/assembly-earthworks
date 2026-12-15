@@ -605,9 +605,9 @@ final class TerrainCheck {
     if (air(block) || !hasData && isOrdinaryGround(block)) {
       return;
     }
-    int areaNumber = surveyedGround.boxNumberAt(surveyedGround.areas, column, y);
+    int areaNumber = surveyedGround.areaNumberAt(column, y);
     if (areaNumber == 0
-        || surveyedGround.boxNumberAt(surveyedGround.keep, column, y) > 0
+        || surveyedGround.keepNumberAt(column, y) > 0
         || isFittedFormation[column] && y <= pinnedTopY[column]) {
       return;
     }
