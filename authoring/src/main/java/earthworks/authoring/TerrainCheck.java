@@ -18,7 +18,6 @@ import earthworks.authoring.SolvedWriter.Placement;
 import earthworks.authoring.SolvedWriter.Restoration;
 import earthworks.authoring.SolvedWriter.Run;
 import earthworks.authoring.TerrainEdits.Vegetation;
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Comparator;
@@ -34,6 +33,9 @@ import org.assemblyengine.extension.api.Rational;
 
 /// Reconstructs terrain from final operations using constraints frozen before grading.
 final class TerrainCheck {
+  private static final int EAST = 1;
+  private static final int SOUTH = 3;
+
   private final Ground surveyedGround;
   private final Element design;
   private final Rational cutSlope;
@@ -113,9 +115,10 @@ final class TerrainCheck {
       water.verify(reconstructedCells, edits.sources(), biomes);
     }
 
+    var profileViolation = firstProfileViolation(finalTopY);
     // Support applies to every changed surface, including those with specified lining.
     for (int i = 0; i < surveyedGround.columnCount; i++) {
-      verifySurface(reconstructedCells[i], finalTopY, i);
+      verifySurface(reconstructedCells[i], finalTopY, i, profileViolation);
       soilCheckColumns[i] =
           finalTopY[i] != surveyedGround.intactTopY[i] && !usesStandaloneLining(i, finalTopY[i]);
     }
@@ -510,7 +513,8 @@ final class TerrainCheck {
   }
 
   /// Validates the final surface against held heights, formation clearance and its joins.
-  private void verifySurface(String[] blocks, int[] finalTopY, int column) {
+  private void verifySurface(
+      String[] blocks, int[] finalTopY, int column, ProfileViolation profileViolation) {
     int y = finalTopY[column];
     if (holdIntactHeight[column] && y != surveyedGround.intactTopY[column]) {
       throw surveyedGround
@@ -556,10 +560,9 @@ final class TerrainCheck {
     }
 
     verifyShape(finalTopY, column, y);
-    // Every column is a start, so east and south cover each straight pair once in
-    // the orientation used to select the destination's cut or fill grade.
-    profile(column, 1, finalTopY);
-    profile(column, 3, finalTopY);
+    if (profileViolation != null && profileViolation.origin() == column) {
+      throw profileRefusal(profileViolation, finalTopY);
+    }
     if (y != surveyedGround.intactTopY[column]
         && (y <= surveyedGround.minY
             || !surveyedGround.natural.contains(blocks[y - 1 - surveyedGround.minY]))) {
@@ -647,69 +650,79 @@ final class TerrainCheck {
         && (faceMask[adjacent] & (1 << (direction ^ 1))) == 0;
   }
 
-  /// Checks every prefix from this start. A missing neighbour, face, pair of kept columns, or
-  /// change of effective grade ends the run. At an override boundary the base grade applies.
-  private void profile(int start, int direction, int[] heights) {
-    int column = start;
-    int distance = 0;
-    Rational rule = null;
-    while (true) {
-      int adjacent = surveyedGround.neighbour[column][direction];
-      if (!linked(column, adjacent, direction)
-          || (surveyedGround.kept[column] && surveyedGround.kept[adjacent])) {
-        return;
-      }
+  private record ProfileViolation(int origin, int direction, StraightProfile.Prefix prefix) {}
 
-      boolean terraceGrade =
-          terraceSlopeByColumn[column] != null
-              && terraceSlopeByColumn[column] == terraceSlopeByColumn[adjacent];
-      Rational next =
-          terraceGrade
-              ? terraceSlopeByColumn[column]
-              : (heights[adjacent] < surveyedGround.intactTopY[adjacent] ? cutSlope : fillSlope);
-      if (rule != null && !rule.equals(next)) {
-        return;
-      }
-      rule = next;
-      distance++;
-
-      long rise = Math.abs((long) heights[adjacent] - heights[start]);
-      if (tooSteep(rise, distance, rule)) {
-        boolean cut = heights[adjacent] < surveyedGround.intactTopY[adjacent];
-        String slopeLabel = terraceGrade ? "Terrace slope" : cut ? "Cut slope" : "Fill slope";
-        Refusal refusal =
-            surveyedGround.stop(
-                "The terrain exceeds the "
-                    + slopeLabel
-                    + " of "
-                    + numberText(rule)
-                    + ". The ground goes from Y "
-                    + heights[start]
-                    + " to Y "
-                    + heights[adjacent]
-                    + " over "
-                    + distance
-                    + " columns.",
-                adjacent,
-                heights[adjacent]);
-        if (terraceGrade) {
-          throw refusal.at(Grade.terraceSlopeSubject(surveyedGround, terraceSlopeRows, rule));
-        }
-        throw Grade.attributeSetting(
-            refusal, surveyedGround, design, cut ? "cut_slope" : "fill_slope");
-      }
-      column = adjacent;
+  /// Survey order gives priority to the first origin, and east precedes south at the same origin.
+  /// The surface check reports the winner at that origin, between shape and support checks.
+  private ProfileViolation firstProfileViolation(int[] heights) {
+    var east = straightProfile(EAST, heights);
+    var south = straightProfile(SOUTH, heights);
+    int eastOrigin = east.firstSteepOrigin();
+    int southOrigin = south.firstSteepOrigin();
+    if (eastOrigin >= 0 && (southOrigin < 0 || eastOrigin <= southOrigin)) {
+      return new ProfileViolation(eastOrigin, EAST, east.firstSteepPrefix(eastOrigin));
     }
+    if (southOrigin >= 0) {
+      return new ProfileViolation(southOrigin, SOUTH, south.firstSteepPrefix(southOrigin));
+    }
+    return null;
   }
 
-  /// Compares the rise against the exact rational grade's ceiling without overflowing products.
-  private static boolean tooSteep(long rise, int distance, Rational rule) {
-    if (rise == 0) {
-      return false;
+  private StraightProfile straightProfile(int direction, int[] heights) {
+    return new StraightProfile(
+        surveyedGround.neighbour,
+        heights,
+        direction,
+        (from, to) -> profileSlope(from, to, direction, heights));
+  }
+
+  /// A face or a pair of keeps breaks the profile. The destination selects the base grade on an
+  /// edge that crosses an override boundary, even between terraces with equal ratios.
+  private Rational profileSlope(int from, int to, int direction, int[] heights) {
+    if (!linked(from, to, direction) || surveyedGround.kept[from] && surveyedGround.kept[to]) {
+      return null;
     }
-    var roundedRise = BigInteger.valueOf(rise - 1).multiply(BigInteger.valueOf(rule.denominator()));
-    var allowedRise = BigInteger.valueOf(distance).multiply(BigInteger.valueOf(rule.numerator()));
-    return roundedRise.compareTo(allowedRise) >= 0;
+    if (usesTerraceSlope(from, to)) {
+      return terraceSlopeByColumn[to];
+    }
+    return heights[to] < surveyedGround.intactTopY[to] ? cutSlope : fillSlope;
+  }
+
+  private boolean usesTerraceSlope(int from, int to) {
+    return terraceSlopeByColumn[from] != null
+        && terraceSlopeByColumn[from] == terraceSlopeByColumn[to];
+  }
+
+  /// Blame follows the failing destination edge, which can use a different source of the same ratio
+  /// as the first edge of the prefix.
+  private Refusal profileRefusal(ProfileViolation violation, int[] heights) {
+    var prefix = violation.prefix();
+    int to = prefix.destination();
+    int from = surveyedGround.neighbour[to][violation.direction() ^ 1];
+    boolean terraceGrade = usesTerraceSlope(from, to);
+    boolean cut = heights[to] < surveyedGround.intactTopY[to];
+    String slopeLabel = terraceGrade ? "Terrace slope" : cut ? "Cut slope" : "Fill slope";
+    var refusal =
+        surveyedGround.stop(
+            "The terrain exceeds the "
+                + slopeLabel
+                + " of "
+                + numberText(prefix.slope())
+                + ". The ground goes from Y "
+                + heights[violation.origin()]
+                + " to Y "
+                + heights[to]
+                + " over "
+                + prefix.distance()
+                + " columns.",
+            to,
+            heights[to]);
+    if (terraceGrade) {
+      return refusal.at(
+          Grade.terraceSlopeSubject(surveyedGround, terraceSlopeRows, prefix.slope()));
+    }
+    return Grade.attributeSetting(
+        refusal, surveyedGround, design, cut ? "cut_slope" : "fill_slope");
   }
 
   /// Independently votes for the soil profile of each changed patch from its intact dry rim.
