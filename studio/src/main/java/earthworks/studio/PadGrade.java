@@ -341,7 +341,11 @@ final class PadGrade {
         continue;
       }
       if (surface != null) {
-        replaySurface(level, query, surface);
+        var areaBlock = replaySurface(level, query, surface);
+        if (areaBlock != null) {
+          range.refuse(areaBlock);
+          continue;
+        }
         var write = protectedWrite(surface.rounded(), query);
         if (write == ProtectedWrite.CUT || write == ProtectedWrite.FILL) {
           range.refuse(new Blocked("the site protection", write == ProtectedWrite.CUT));
@@ -738,9 +742,10 @@ final class PadGrade {
     }
   }
 
-  /// Freeze the whole bounded surface before rounding. Write checks and profiles then share the
-  /// same rounded levels, and visiting one tie cannot alter the neighbours of another.
-  private void replaySurface(int level, Search query, TrialSurface surface)
+  /// Round against frozen bounded neighbours so earlier ties cannot change later ones. A target
+  /// beyond the writable band proves an out-of-bounds write. The caller uses the rounded surface
+  /// only when every connected target passes.
+  private Blocked replaySurface(int level, Search query, TrialSurface surface)
       throws InterruptedException {
     for (int i = 0; i < query.columns().length; i++) {
       checkpoint(i);
@@ -751,11 +756,15 @@ final class PadGrade {
       checkpoint(i);
       int column = query.columns()[i];
       var pin = exactTarget(level, query, column);
-      surface.rounded()[column] =
+      int target =
           pin != null
               ? pin
               : targetBand(level, query, column).clamp(survey.roundTie(column, surface.bounded()));
+      if (target < survey.minimum[column] || target > survey.maximum[column])
+        return new Blocked("the work area height limits", target < survey.minimum[column]);
+      surface.rounded()[column] = target;
     }
+    return null;
   }
 
   private int boundedTarget(int level, Search query, int column) {

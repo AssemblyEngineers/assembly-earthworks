@@ -34,6 +34,7 @@ class PadPickerTest {
   private static final String GROUND = SelectedEarthwork.groundPath("grade");
   private static final String SOLVED = "data/solved/grade.solved";
   private static final String GENTLE = "cut_slope = 1/4 fill_slope = 1/4";
+  private static final String ONE_TO_ONE = "cut_slope = 1 fill_slope = 1";
   private static final String KEEP_ABOVE = "keep = [{ box = { min = [5, 6, 5] max = [5, 6, 5] } }]";
   private static final Jobs.Subject DRAFT =
       new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level"));
@@ -96,6 +97,64 @@ class PadPickerTest {
         design(5, GENTLE),
         slopes("1/4"),
         result -> assertEquals(new Contributions.LevelRange(4, 6), result));
+  }
+
+  @Test
+  void roundedFillNeedsRoomBeyondThePadColumn() throws Exception {
+    String mainArea = "{ box = { min = [0, -64, 0] max = [10, %d, 10] } }";
+    String capped = mainArea.formatted(5);
+    String raised = mainArea.formatted(6);
+    saveFlatSurvey(GENTLE);
+
+    expectSolution(designWithCenterArea(4, GENTLE, capped));
+    expectSolution(designWithCenterArea(5, GENTLE, capped));
+    String stop = expectStop(designWithCenterArea(6, GENTLE, capped));
+    expectSolution(designWithCenterArea(6, GENTLE, raised));
+
+    assertTrue(stop.contains("The terrain change at Y 6 is above Area 1"), stop);
+    assertPickerRange(designWithCenterArea(6, GENTLE, capped), "1/4", 4, 5);
+    assertPickerRange(designWithCenterArea(5, GENTLE, raised), "1/4", 4, 6);
+  }
+
+  @Test
+  void oneToOneSlopesCanUseTheCeilingButCannotFillAboveIt() throws Exception {
+    String capped = "{ box = { min = [2, -64, 2] max = [8, 5, 8] } }";
+    saveFlatSurvey(ONE_TO_ONE);
+
+    expectSolution(designWithCenterArea(2, ONE_TO_ONE, capped));
+    expectSolution(designWithCenterArea(6, ONE_TO_ONE, capped));
+    String stop = expectStop(designWithCenterArea(7, ONE_TO_ONE, capped));
+
+    assertTrue(stop.contains("The terrain change at Y 6 is above Area 1"), stop);
+    assertPickerRange(designWithCenterArea(5, ONE_TO_ONE, capped), "1", 2, 6);
+  }
+
+  @Test
+  void aCutCanRetainTheCellBelowTheFloorButNeitherWriteCanCrossAGap() throws Exception {
+    String separated =
+        """
+        { box = { min = [2, 5, 2] max = [8, 5, 8] } },
+        { box = { min = [2, -64, 2] max = [8, 3, 8] } },
+        { box = { min = [2, 7, 2] max = [8, 12, 8] } },
+        { box = { min = [12, 9, 12] max = [14, 10, 14] } }
+        """;
+    String seed = designWithCenterArea(5, ONE_TO_ONE, separated);
+    String joined = separated.strip() + ", { box = { min = [2, 4, 2] max = [8, 6, 8] } }";
+    String terrain = "bare_stone";
+    solve("accept", seed, terrain);
+
+    // Stone needs no soil replacement at the retained cut surface at Y4.
+    solve("done", designWithCenterArea(3, ONE_TO_ONE, separated), terrain);
+    solve("done", designWithCenterArea(6, ONE_TO_ONE, separated), terrain);
+    String cut = solve("stopped", designWithCenterArea(2, ONE_TO_ONE, separated), terrain);
+    String fill = solve("stopped", designWithCenterArea(8, ONE_TO_ONE, separated), terrain);
+    solve("done", designWithCenterArea(2, ONE_TO_ONE, joined), terrain);
+    solve("done", designWithCenterArea(8, ONE_TO_ONE, joined), terrain);
+
+    assertTrue(cut.contains("The terrain change at Y 4 is below Area 1"), cut);
+    assertTrue(fill.contains("The terrain change at Y 6 is above Area 1"), fill);
+    assertPickerRange(seed, "1", 3, 6);
+    assertPickerRange(designWithCenterArea(5, ONE_TO_ONE, joined), "1", 2, 8);
   }
 
   @Test
@@ -458,6 +517,22 @@ class PadPickerTest {
         design, Optional.of(bound), host -> check.accept(answer(host, LEVEL, Optional.empty())));
   }
 
+  private void assertPickerRange(String design, String slope, int lowest, int highest)
+      throws Exception {
+    var expected = new Contributions.LevelRange(lowest, highest);
+    withPicker(
+        design,
+        Optional.of(slopes(slope)),
+        host -> {
+          var existing = answer(host, LEVEL, Optional.empty());
+          host.buffer("grade.ae", design.replaceFirst("(?m)^  pads = .*\\R", ""));
+          host.drain();
+          var drawn = answer(host, LEVEL, Optional.of(CENTER));
+
+          assertAll(() -> assertEquals(expected, existing), () -> assertEquals(expected, drawn));
+        });
+  }
+
   private static Contributions.ReachableLevels answer(
       ReviewWorkspace host, Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
     var immediate = query(host, address, footprint);
@@ -574,6 +649,19 @@ class PadPickerTest {
         .replace("[5, 12, 5]", "[4, 12, 5]");
   }
 
+  /// The center can move independently of the vertical limits under its surrounding slopes.
+  private static String designWithCenterArea(int level, String settings, String surroundingAreas) {
+    return """
+    earthwork grade {
+      areas = [%s, { box = { min = [5, -64, 5] max = [5, 12, 5] } }]
+      pads = [{ box = { min = [5, -64, 5] max = [5, 12, 5] } level = %d }]
+      replant = none
+      %s
+    }
+    """
+        .formatted(surroundingAreas.strip(), level, settings);
+  }
+
   private static String wideDesign(int level) {
     return """
     earthwork grade {
@@ -587,18 +675,20 @@ class PadPickerTest {
 
   /// Accept a level pad on dirt through Y5. The picker and solver then see the same ground.
   private void saveFlatSurvey(String settings) throws Exception {
-    write("grade.ae", design(5, settings));
-    run("accept");
+    solve("accept", design(5, settings), "flat");
   }
 
   private void expectSolution(String text) throws Exception {
-    write("grade.ae", text);
-    run("done");
+    solve("done", text, "flat");
   }
 
   private String expectStop(String text) throws Exception {
+    return solve("stopped", text, "flat");
+  }
+
+  private String solve(String operation, String text, String terrain) throws Exception {
     write("grade.ae", text);
-    return run("stopped");
+    return run(operation, terrain);
   }
 
   /// Read the effective grade scalars from the same Engine session.

@@ -39,8 +39,13 @@ def settings(ae, site):
 
 
 def ground(site, terrain):
-    if terrain == "flat":
-        return world(site, "stone", ground_y=5, soil_depth=2)
+    if terrain in ("flat", "bare_stone"):
+        registry, snapshot = world(site, "stone", ground_y=5, soil_depth=2)
+        if terrain == "bare_stone":
+            stone = {"block": "minecraft:stone", "properties": {}}
+            soil = {(x, y, z): stone for x in range(16) for z in range(16) for y in (4, 5)}
+            snapshot = changed_capture(site, snapshot, soil)
+        return registry, snapshot
     registry, snapshot = world(site, "stone", ground_y=6, soil_depth=2)
     if terrain == "wide_step":
         return registry, tile_wide_survey(site, snapshot)

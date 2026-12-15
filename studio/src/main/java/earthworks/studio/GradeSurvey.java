@@ -206,7 +206,9 @@ final class GradeSurvey {
     if (edge) holder[column] = "Area " + (areaAt(areas, x, z) + 1) + "'s edge";
   }
 
-  /// Fills must stay in the vertical area union from intact + 1 up; cuts from intact down.
+  /// Bounds targets by the contiguous cells a height change must write. Fill includes the target
+  /// and excludes the intact top. Cut includes the intact top and excludes the retained target,
+  /// which can sit one cell below the Area floor. Authoring checks any additional soil replacement.
   private void writableHeights(List<SurveyBox> areas, int column) {
     long low = intact(column);
     long high = low;
