@@ -568,13 +568,13 @@ public final class EarthworksStudio implements StudioModule {
       if (showsCurrentSelection()) publishTerrain();
     }
 
-    /// Acceptance invalidates this element only. Studio's design and selection notifications drive
-    /// any refresh of another element affected by the commit. Compares addresses by value, so the
-    /// same element selected again shows this review.
+    /// Compares addresses by value, so the same element selected again shows this review.
     private boolean showsCurrentSelection() {
       return current != null && address.equals(current.address);
     }
 
+    /// Acceptance invalidates this element only. Studio's design and selection notifications drive
+    /// any refresh of another element affected by the commit.
     void decided(String outcome) {
       decided = true;
       if (!lifetime.isOpen()) return;
