@@ -454,6 +454,28 @@ to `changed` and replanting to `match`. Use `extra_natural` to add
 empty. Set `max_change`, `replant_slope` and `replant_from` on an earthwork.
 `shoreline = change` allows grading at the water's edge.
 
+### Grade profiles
+
+The solver, the check on a saved solution and the Studio level picker apply one slope rule
+along each row and column of the final surface. A run is a sequence of adjacent columns
+joined by edges with the same grade ratio. Within a run, the rise between any two columns may
+not exceed the grade times their distance, rounded up to a whole block.
+
+- The destination column of an edge selects its grade: the `cut_slope` when that column ends
+  below its intact top, otherwise the `fill_slope`.
+- A terrace `edge_slope` applies instead when the terrace box covers both columns and neither
+  column's intact top lies in a `keep` box.
+- A face, a column the saved solution does not change, or two adjacent columns whose intact tops
+  lie in `keep` boxes end the run. The saved solution lists only changed columns and columns
+  with faces, so its check is never stricter than the solver's.
+- A change of ratio ends the run at the column where it changes. A change of source with the same
+  ratio does not: two terraces that both declare `1/3`, or a terrace and a base grade of `1/3`,
+  form one run.
+
+A refusal names the grade of the failing edge. Every AEWS version is read with this rule.
+[`tests/grade/profile-runs.txt`](tests/grade/profile-runs.txt) holds the cases that all three
+checks must agree on.
+
 ### Pad level picker
 
 Studio checks the pad and its connected slopes against the site's inclusive protection boxes.

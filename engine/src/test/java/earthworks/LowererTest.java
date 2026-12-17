@@ -212,22 +212,20 @@ final class LowererTest {
     assertEquals(List.of(solid(0, 0, 1, 3, DIRT)), forms);
   }
 
-  /// Each terrace allows a rounded one-cell rise on its own incoming edge.
+  /// A declaration boundary alone does not reset rounding: equal ratios form one run.
   @Test
-  void equalValuedGradesOfDifferentTerracesRestartTheWitnesses()
-      throws IOException, LoweringRefusal {
+  void equalValuedGradesOfDifferentTerracesShareOneRun() throws IOException {
     var design = designWithTerraces(terrace(0, 1), terrace(1, 2));
     Element solved =
         design.element(
             versionTwo(filledColumn(0, 0, 1), filledColumn(1, 0, 2), filledColumn(2, 0, 3)));
 
-    List<Form> forms = terrain.lower(solved);
+    LoweringRefusal refusal = assertThrows(LoweringRefusal.class, () -> terrain.lower(solved));
 
-    assertEquals(
-        List.of(solid(0, 0, 1, 1, DIRT), solid(1, 0, 1, 2, DIRT), solid(2, 0, 1, 3, DIRT)), forms);
+    assertEquals(ProfileAxis.X.expectedRefusal(0, 1, 2, 3, "Terrace slope"), refusal.getMessage());
   }
 
-  /// The same two rises are too steep when joined by one grade without an identity boundary.
+  /// The same two rises are too steep when joined by one terrace grade.
   @Test
   void equalValuedEdgesOfOneTerraceShareWitnesses() throws IOException {
     var design = designWithTerraces(terrace(0, 2));
@@ -240,10 +238,11 @@ final class LowererTest {
     assertEquals(ProfileAxis.X.expectedRefusal(0, 1, 2, 3, "Terrace slope"), refusal.getMessage());
   }
 
-  /// Switching identity forgets older witnesses, but still checks the new incoming edge.
+  /// A change of ratio forgets older witnesses, but still checks the new incoming edge.
   @Test
   void gradeBoundaryRetainsImmediatelyPrecedingSample() throws IOException {
-    var design = designWithTerraces(terrace(0, 1), terrace(1, 2));
+    var steeper = new TerraceGrade(terrace(0, 1).box(), Optional.of(new Rational(1, 2)));
+    var design = designWithTerraces(steeper, terrace(1, 2));
     Element solved =
         design.element(
             versionTwo(filledColumn(0, 0, 1), filledColumn(1, 0, 2), filledColumn(2, 0, 4)));

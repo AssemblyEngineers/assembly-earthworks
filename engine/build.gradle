@@ -11,4 +11,7 @@ tasks.jar { destinationDirectory = layout.buildDirectory.dir('libs') }
 
 tasks.test {
     useJUnitPlatform()
+    // ProfileRunsTest reads the grade profile cases shared with authoring and Studio.
+    workingDir rootProject.projectDir
+    inputs.file(rootProject.file('tests/grade/profile-runs.txt'))
 }

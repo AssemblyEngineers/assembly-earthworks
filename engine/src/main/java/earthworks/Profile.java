@@ -3,51 +3,72 @@ package earthworks;
 import org.assemblyengine.extension.api.Rational;
 import org.assemblyengine.extension.api.lowering.LoweringRefusal;
 
-/// Checks height changes within consecutive samples joined by the same grade object, retaining only
-/// the witnesses that most constrain the next rise and fall. Gaps and faces end a run.
+/// Checks height changes along one line of saved columns, retaining only the witnesses that most
+/// constrain the next rise and fall.
+///
+/// A run is a sequence of linked edges with the same grade ratio. Gaps, faces and a pair of columns
+/// whose intact tops lie in Keep areas break the link. A terrace override applies to an edge only
+/// when the terrace covers both columns and neither is kept; otherwise the destination's cut or
+/// fill grade applies. A change of ratio ends the run, but a change of declaration with the same
+/// ratio does not. The authoring check applies the same rule to the full survey.
 final class Profile {
+  private static final String TERRACE_SLOPE_LABEL = "Terrace slope";
   private boolean present;
   private long lastPosition;
   private long lastHeight;
+  private boolean lastKept;
   private long upwardWitnessPosition;
   private long upwardWitnessHeight;
   private long downwardWitnessPosition;
   private long downwardWitnessHeight;
-  private Rational grade;
+  // The ratio of the current run, or null before its first edge.
+  private Rational runGrade;
 
   /// A face separates the next sample from this run even when the coordinates are adjacent.
   void endRun() {
     present = false;
   }
 
-  /// The caller reuses each base grade and each declared terrace override by identity. Switching
-  /// objects restarts both witnesses at the previous sample even if the slope values are equal.
+  /// Extends the run with the edge from the previous sample, or starts a new run at this sample.
+  /// `terraceGrade` is the override covering both columns of the incoming edge, or null.
   void sample(
       long position,
       long height,
-      Rational slope,
-      Rational baseSlope,
+      boolean kept,
+      Rational baseGrade,
       String baseSlopeLabel,
+      Rational terraceGrade,
       String axis,
       int fixedCoordinate)
       throws LoweringRefusal {
-    if (slope.numerator() <= 0) {
-      throw nonPositiveSlope(slopeLabel(slope, baseSlope, baseSlopeLabel), slope);
+    if (baseGrade.numerator() <= 0) {
+      throw nonPositiveSlope(baseSlopeLabel, baseGrade);
     }
 
-    if (!present || position != lastPosition + 1) {
+    boolean linked = present && position == lastPosition + 1 && !(kept && lastKept);
+    if (!linked) {
       reset(position, height);
+      runGrade = null;
     } else {
-      if (slope != grade) {
+      boolean terrace = terraceGrade != null && !kept && !lastKept;
+      Rational slope = terrace ? terraceGrade : baseGrade;
+      if (runGrade == null || !sameRatio(slope, runGrade)) {
         reset(lastPosition, lastHeight);
       }
-      checkAndExtend(position, height, slope, baseSlope, baseSlopeLabel, axis, fixedCoordinate);
+      String slopeLabel = terrace ? TERRACE_SLOPE_LABEL : baseSlopeLabel;
+      checkAndExtend(position, height, slope, slopeLabel, axis, fixedCoordinate);
+      runGrade = slope;
     }
 
     present = true;
     lastPosition = position;
     lastHeight = height;
-    grade = slope;
+    lastKept = kept;
+  }
+
+  /// Both ratios are reduced with positive denominators, so equal values have equal parts.
+  private static boolean sameRatio(Rational left, Rational right) {
+    return left.numerator() == right.numerator() && left.denominator() == right.denominator();
   }
 
   static LoweringRefusal nonPositiveSlope(String slopeLabel, Rational slope) {
@@ -60,18 +81,13 @@ final class Profile {
             + ".");
   }
 
-  private static String slopeLabel(Rational slope, Rational baseSlope, String baseSlopeLabel) {
-    return slope == baseSlope ? baseSlopeLabel : "Terrace slope";
-  }
-
   /// The minima of `y * denominator - position * numerator` and its reflected-height counterpart
   /// give the tightest bounds for the next height.
   private void checkAndExtend(
       long position,
       long height,
       Rational slope,
-      Rational baseSlope,
-      String baseSlopeLabel,
+      String slopeLabel,
       String axis,
       int fixedCoordinate)
       throws LoweringRefusal {
@@ -88,7 +104,7 @@ final class Profile {
           upwardWitnessPosition,
           upwardWitnessHeight,
           slope,
-          slopeLabel(slope, baseSlope, baseSlopeLabel));
+          slopeLabel);
     }
     if (aboveRounded(downwardRise, downwardRun, slope)) {
       throw tooSteep(
@@ -99,7 +115,7 @@ final class Profile {
           downwardWitnessPosition,
           downwardWitnessHeight,
           slope,
-          slopeLabel(slope, baseSlope, baseSlopeLabel));
+          slopeLabel);
     }
 
     if (compareRise(upwardRise, upwardRun, slope) <= 0) {

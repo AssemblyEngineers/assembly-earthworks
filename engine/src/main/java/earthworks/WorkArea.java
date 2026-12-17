@@ -30,6 +30,17 @@ final class WorkArea {
     return x >= box.min().x() && x <= box.max().x() && z >= box.min().z() && z <= box.max().z();
   }
 
+  /// A column is kept when a Keep area contains its intact top. A grade profile does not link two
+  /// kept columns, and a terrace override does not apply to an edge that touches one.
+  boolean keepsIntactTop(int x, int z, int intactY) {
+    for (Box keep : keeps) {
+      if (coversColumn(keep, x, z) && keep.min().y() <= intactY && intactY <= keep.max().y()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Keeps take precedence even where another work box covers the same cells.
   Box checkedBox(int x, int z, int low, int high) throws LoweringRefusal {
     for (int i = 0; i < keeps.length; i++) {

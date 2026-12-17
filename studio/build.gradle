@@ -26,6 +26,7 @@ tasks.test {
     workingDir rootProject.projectDir
     systemProperty 'earthworks.ae', "${rootProject.runtime}/ae"
 
+    inputs.file(rootProject.file('tests/grade/profile-runs.txt')).withPropertyName('gradeProfileCases')
     inputs.dir(rootProject.file('fixture')).withPropertyName('sourceFixtures')
         .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.fileTree('tests') {

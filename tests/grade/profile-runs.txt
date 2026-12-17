@@ -1,0 +1,30 @@
+# Straight grade profile cases shared by the authoring check, the saved-solution check in the
+# lowerer and the Studio level picker. Each module reads this file through its own input path and
+# runs every case along both the x and z axes. See "Grade profiles" in README.md for the rule.
+#
+# A case is one strip of columns numbered 0, 1, 2, ... along the axis.
+#   heights   final top Y of each column
+#   intact    intact top Y of each column; a column below its intact top is a cut. Default: heights
+#   cut fill  the base grades
+#   terraces  terrace overrides as first-last:ratio, separated by ';'. Each entry is a distinct
+#             declaration, even when two ratios are equal
+#   keep      columns whose intact top lies in a Keep area
+#   faces     columns with a face on their far side, which separates them from the next column
+#   expect    pass, or fail:destination:rule, where rule is cut, fill or terraceN (Nth declaration)
+#             and names the source of the grade on the failing edge
+
+case=one-base-grade heights=5,6,7 cut=1/3 fill=1/3 expect=fail:2:fill
+case=terrace-then-base-same-ratio heights=5,6,7 cut=1/3 fill=1/3 terraces=0-1:1/3 expect=fail:2:fill
+case=terrace-then-base-falling heights=7,6,5 cut=1/3 fill=1/3 terraces=0-1:1/3 expect=fail:2:fill
+case=terrace-then-base-other-ratio heights=5,6,7 cut=1/3 fill=1/3 terraces=0-1:1/2 expect=pass
+case=terrace-then-base-level-end heights=5,6,6 cut=1/3 fill=1/3 terraces=0-1:1/3 expect=pass
+case=distinct-terraces-same-ratio heights=5,5,6,7 cut=1/3 fill=1/3 terraces=0-1:1/3;2-3:1/3 expect=fail:3:terrace1
+case=distinct-terraces-other-base heights=5,6,7,8 cut=2/3 fill=2/3 terraces=0-1:1/3;2-3:1/3 expect=pass
+case=cut-then-fill-same-ratio heights=5,6,7 intact=5,7,7 cut=1/3 fill=1/3 expect=fail:2:fill
+case=cut-then-fill-other-ratio heights=5,6,7 intact=5,7,7 cut=1/2 fill=1/3 expect=pass
+case=cut-into-terrace-same-ratio heights=8,7,6,6 intact=9,9,9,6 cut=1/3 fill=1/2 terraces=1-2:1/3 faces=2 expect=fail:2:terrace0
+case=kept-pair-ends-run heights=5,6,7,8 cut=1/2 fill=1/2 keep=1,2 expect=pass
+case=one-kept-column-joins-run heights=5,6,7,8 cut=1/2 fill=1/2 keep=1 expect=fail:2:fill
+case=kept-column-in-terrace-uses-base heights=5,6,7 intact=5,6,8 cut=1/3 fill=1/2 terraces=1-2:1/2 keep=1 expect=pass
+case=kept-column-in-terrace-limits-rise heights=5,7 cut=1/3 fill=1/3 terraces=0-1:2 keep=0 expect=fail:1:fill
+case=face-ends-run heights=5,6,7 cut=1/3 fill=1/3 faces=1 expect=pass

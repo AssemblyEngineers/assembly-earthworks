@@ -11,6 +11,8 @@ tasks.jar { archiveFileName = 'authoring.jar' }
 
 tasks.test {
     useJUnitPlatform()
+    // ProfileRunsTest reads the grade profile cases shared with the lowerer and Studio.
+    inputs.file(rootProject.file('tests/grade/profile-runs.txt'))
     // SolverTest consumes the measured berm capture and the independent store wire golden.
     workingDir rootProject.projectDir
     inputs.files(rootProject.file('tests/soil/native-berm.txt'), rootProject.file('tests/store/v2.hex'),

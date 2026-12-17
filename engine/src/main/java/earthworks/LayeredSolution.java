@@ -95,9 +95,10 @@ final class LayeredSolution {
       boolean cutting = targetY < intactY;
       Rational slope = cutting ? cutGrade : fillGrade;
       String slopeLabel = cutting ? "Cut slope" : "Fill slope";
-      Rational westGrade = grades.at(x, z, (long) x - 1, z, slope);
-      Rational northGrade = grades.at(x, z, x, (long) z - 1, slope);
-      profiles.sample(x, z, targetY, faces, slope, slopeLabel, westGrade, northGrade);
+      boolean kept = area.keepsIntactTop(x, z, intactY);
+      Rational westGrade = grades.between(x, z, (long) x - 1, z);
+      Rational northGrade = grades.between(x, z, x, (long) z - 1);
+      profiles.sample(x, z, targetY, faces, kept, slope, slopeLabel, westGrade, northGrade);
 
       readColumnWrites(x, z, columnKey, intactY, targetY, openingFrom, openingTo);
     }
@@ -488,13 +489,13 @@ final class LayeredSolution {
         if (slope.numerator() <= 0) {
           throw Profile.nonPositiveSlope("Terrace slope", slope);
         }
-        // Profile witnesses compare slope identity to distinguish different terraces.
-        slopes[i] = new Rational(slope.numerator(), slope.denominator());
+        slopes[i] = slope;
       }
     }
 
-    /// Use the first declared local override covering both endpoints; otherwise use the base grade.
-    Rational at(int x, int z, long previousX, long previousZ, Rational base) {
+    /// Returns the first declared local override covering both endpoints, or null for the base
+    /// grade.
+    Rational between(int x, int z, long previousX, long previousZ) {
       for (int i = 0; i < boxes.length; i++) {
         if (slopes[i] != null
             && WorkArea.coversColumn(boxes[i], x, z)
@@ -502,7 +503,7 @@ final class LayeredSolution {
           return slopes[i];
         }
       }
-      return base;
+      return null;
     }
   }
 }

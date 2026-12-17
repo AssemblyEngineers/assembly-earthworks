@@ -240,16 +240,18 @@ final class Terrain implements Lowerer {
     private final Profile zProfileForCurrentX = new Profile();
     private int previousX;
 
-    /// Each grade describes the incoming adjacency, using the shared base or terrace grade object.
+    /// The base grade is the column's cut or fill grade. Each terrace grade is the override
+    /// covering the column and its west or north neighbour, or null.
     void sample(
         int x,
         int z,
         int height,
         int faces,
+        boolean kept,
         Rational baseGrade,
         String baseSlopeLabel,
-        Rational westGrade,
-        Rational northGrade)
+        Rational westTerraceGrade,
+        Rational northTerraceGrade)
         throws LoweringRefusal {
       var xProfile = xProfilesByZ.get((long) z);
       if (xProfile == null) {
@@ -259,8 +261,9 @@ final class Terrain implements Lowerer {
       if ((faces & WEST) != 0) xProfile.endRun();
       if (previousX != x || (faces & NORTH) != 0) zProfileForCurrentX.endRun();
 
-      xProfile.sample(x, height, westGrade, baseGrade, baseSlopeLabel, "x", z);
-      zProfileForCurrentX.sample(z, height, northGrade, baseGrade, baseSlopeLabel, "z", x);
+      xProfile.sample(x, height, kept, baseGrade, baseSlopeLabel, westTerraceGrade, "x", z);
+      zProfileForCurrentX.sample(
+          z, height, kept, baseGrade, baseSlopeLabel, northTerraceGrade, "z", x);
 
       if ((faces & EAST) != 0) xProfile.endRun();
       if ((faces & SOUTH) != 0) zProfileForCurrentX.endRun();
@@ -310,7 +313,8 @@ final class Terrain implements Lowerer {
         boolean cutting = after < before;
         Rational grade = cutting ? cut : fill;
         String slopeLabel = cutting ? "Cut slope" : "Fill slope";
-        profiles.sample(x, z, after, 0, grade, slopeLabel, grade, grade);
+        profiles.sample(
+            x, z, after, 0, area.keepsIntactTop(x, z, before), grade, slopeLabel, null, null);
         low[i] = StrictMath.min(before, after);
         high[i] = StrictMath.max(before, after);
         if (before == after) continue;

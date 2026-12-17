@@ -395,6 +395,12 @@ final class CapturedWorld {
     members.put("fill_slope", slope);
   }
 
+  /// Declares separate cut and fill grades, which may be distinct objects with equal ratios.
+  void allowSlopes(Rational cut, Rational fill) {
+    members.put("cut_slope", cut);
+    members.put("fill_slope", fill);
+  }
+
   Box raisedPadAt(int x) {
     return raisedPadAt(x, PAD_TOP);
   }
@@ -455,6 +461,10 @@ final class CapturedWorld {
 
   void keep(Box kept) {
     members.put("keep", List.of(kept));
+  }
+
+  void keep(List<Box> kept) {
+    members.put("keep", List.copyOf(kept));
   }
 
   void limitChangeTo(long blocks) {
@@ -579,6 +589,16 @@ final class CapturedWorld {
     var region = new Box(new Position(2, 0, 2), new Position(33, 20, 18));
     members.put("terraces", List.of(terraceSpec(region, fields)));
     return region;
+  }
+
+  /// Declares terraces that only override the grade, for checks that set the solved surface
+  /// directly instead of tracing bands. The lowerer reads the same declarations.
+  void declareTerraceSlopes(List<Box> regions, List<Rational> slopes) {
+    var terraces = new ArrayList<RecordValue>();
+    for (int i = 0; i < regions.size(); i++) {
+      terraces.add(terraceSpec(regions.get(i), Map.of("edge_slope", slopes.get(i))));
+    }
+    members.put("terraces", List.copyOf(terraces));
   }
 
   /// References a raised crest marked as a retaining face along the length of the contour terrace.
