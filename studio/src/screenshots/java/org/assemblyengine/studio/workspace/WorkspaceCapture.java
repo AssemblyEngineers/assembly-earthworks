@@ -26,6 +26,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Mounts module registrations in Studio's real toolbar and inspector without a world or engine
 /// process.

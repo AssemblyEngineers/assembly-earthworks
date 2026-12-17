@@ -40,14 +40,15 @@ final class AllocationProfile {
           || name.startsWith("org.assemblyengine.world.snapshot.SnapshotView")
           || name.startsWith("org.assemblyengine.engine.store.SnapshotStore"))
         return "tiled snapshot read / RLE indexing";
-      if (name.startsWith("org.assemblyengine.engine.plan.core.SolvedData")
+      if (name.startsWith("org.assemblyengine.engine.plan.element.SolvedData")
           || name.startsWith("org.assemblyengine.engine.plan.SolvedContext")
-          || name.startsWith("org.assemblyengine.engine.core.SolveInputs"))
+          || name.startsWith("org.assemblyengine.engine.solve.SolveInputs"))
         return "job envelope / observed-context replay";
       if (name.startsWith("earthworks.")) return "Earthworks lowering / forms";
       if (name.startsWith("org.assemblyengine.engine.plan.directory."))
         return "plan directory / manifest";
-      if (name.startsWith("org.assemblyengine.engine.plan.lower."))
+      if (name.startsWith("org.assemblyengine.engine.plan.lower.")
+          || name.startsWith("org.assemblyengine.engine.plan.compose."))
         return "engine lowering / composition";
     }
     return "other / truncated stack";
