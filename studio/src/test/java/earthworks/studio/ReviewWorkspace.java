@@ -65,6 +65,8 @@ final class ReviewWorkspace implements StudioContext {
   private final Map<String, List<Workspace.Finding>> findings = new LinkedHashMap<>();
   private final ArrayDeque<Runnable> workers = new ArrayDeque<>();
   private final ArrayDeque<Runnable> deliveries = new ArrayDeque<>();
+  // A host may already have dequeued a result for delivery when the module cancels its read.
+  private boolean deliversCancelledResults;
   private Job active;
   private String finishingTool;
   final List<ProposedEdits.Proposal> drawingEdits = new ArrayList<>();
@@ -551,7 +553,7 @@ final class ReviewWorkspace implements StudioContext {
             throw new AssertionError(interrupted);
           }
           deliveries.add(() -> {
-            if (delivery.closed) return;
+            if (delivery.closed && !deliversCancelledResults) return;
             try {
               success.accept(task.get());
             } catch (ExecutionException failed) {
@@ -576,6 +578,12 @@ final class ReviewWorkspace implements StudioContext {
 
   void work() {
     workers.remove().run();
+  }
+
+  /// Delivers finished background results even after the module cancels their reads, so only the
+  /// module itself can drop a late result.
+  void deliverCancelledResults() {
+    deliversCancelledResults = true;
   }
 
   void deliver() {

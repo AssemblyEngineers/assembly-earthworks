@@ -29,18 +29,10 @@ public final class EarthworksStudio implements StudioModule {
   private StudioContext context;
   private EarthworkInspector inspector;
   private SolveStops stops;
-  private Registration reading;
-  private Registration legacyReading;
-  private Registration sectionReading;
   private Registration detailsSection;
-  // The address belongs to the current read even before it produces a selected earthwork.
-  private ElementAddress readAddress;
-  private SelectedEarthwork selected;
+  // Null when the selection is not one element of a local design file.
+  private SelectionRead current;
   private FittedDrawing fittedDrawing;
-  private boolean resolving;
-  private String designFailure = "";
-  private boolean unreadable;
-  private Projection saved;
   private Projection displayed;
   private SolvePreview reviewing;
   private Section line;
@@ -178,7 +170,7 @@ public final class EarthworksStudio implements StudioModule {
     var readIssue = designUnavailable();
     if (readIssue.isPresent() || command == TerrainCommand.GRADE || command.fitted())
       return readIssue;
-    if (selected == null) return Optional.of(SELECT_EARTHWORK);
+    if (selected() == null) return Optional.of(SELECT_EARTHWORK);
     if (command == TerrainCommand.SECTION && displayed == null)
       return Optional.of("Solve the selected earthwork to draw a section through its surface.");
     return Optional.empty();
@@ -186,18 +178,19 @@ public final class EarthworksStudio implements StudioModule {
 
   private Optional<String> designUnavailable() {
     if (!lifetime.isOpen()) return Optional.of(SELECT_EARTHWORK);
-    if (resolving) return Optional.of("Wait for Studio to read the selected design file.");
-    if (!designFailure.isEmpty()) return Optional.of(designFailure);
-    if (unreadable)
-      return Optional.of(
-          "This design file has a syntax error. Fix it to use the Earthworks tools.");
-    return Optional.empty();
+    return current == null ? Optional.empty() : current.designIssue;
+  }
+
+  /// The earthwork of the current selection, once its design has been read.
+  private SelectedEarthwork selected() {
+    return current == null ? null : current.earthwork;
   }
 
   /// Checks the selected earthwork and the ground its previous solve was made from.
   private Optional<String> solveUnavailable() {
     var readIssue = designUnavailable();
     if (readIssue.isPresent()) return readIssue;
+    var selected = selected();
     if (selected == null) return Optional.of(SELECT_EARTHWORK);
     if (stops.current(selected.legacyStore()).status() == SolveStops.Status.UNAVAILABLE)
       return Optional.of(
@@ -225,90 +218,37 @@ public final class EarthworksStudio implements StudioModule {
 
   private void solve() {
     if (solveUnavailable().isEmpty()) {
+      var selected = current.earthwork;
       stops.start(
           selected.name(),
           this::solveChanged,
-          new SolvePreview(readAddress, selected, context.siteFiles()));
+          new SolvePreview(current.address, selected, context.siteFiles()));
     }
   }
 
   /// A solve may discover a legacy folder created after the selected design was read.
   private void solveChanged() {
     render();
+    var selected = selected();
     if (selected != null
         && !selected.legacyStore()
         && stops.current(false).status() == SolveStops.Status.UNAVAILABLE) {
-      checkLegacyGround(LegacyCheck.REFRESH);
+      current.checkLegacyGround(LegacyCheck.REFRESH);
     }
   }
 
+  /// Showing the folder can change the selection, so the check confirms the read is still current.
   private void showLegacyGround() {
-    var address = readAddress;
-    if (selected == null || !isCurrentSelection(address)) return;
+    var read = current;
+    if (read == null || read.earthwork == null || !read.matchesSelection()) return;
     context.siteFiles().showLegacyStore();
-    if (isCurrentSelection(address)) checkLegacyGround(LegacyCheck.REFRESH);
+    read.checkLegacyGround(LegacyCheck.REFRESH);
   }
 
   private void openRollbackReceipt() {
+    var selected = selected();
     if (selected != null && selected.legacyReceipt().orElse(null) instanceof SiteFiles.Applied)
-      checkLegacyGround(LegacyCheck.OPEN_RECEIPT);
-  }
-
-  /// A receipt recheck belongs to the current design read, including its file and site. Only the
-  /// latest check may publish receipt evidence or open a receipt.
-  private void checkLegacyGround(LegacyCheck check) {
-    var address = readAddress;
-    if (selected == null || !isCurrentSelection(address)) return;
-    if (legacyReading != null) {
-      if (check == LegacyCheck.REFRESH) return;
-      legacyReading.close();
-    }
-    String element = selected.name();
-    var files = context.siteFiles();
-    legacyReading =
-        lifetime.submit(
-            context.background(),
-            () ->
-                files.legacyStorePresent()
-                    ? Optional.of(files.appliedReceipt(element))
-                    : Optional.<SiteFiles.AppliedReceipt>empty(),
-            receipt -> {
-              legacyReading = null;
-              if (!isCurrentSelection(address)) return;
-              if (receipt.isEmpty()) {
-                reload();
-                return;
-              }
-              var current = receipt.orElseThrow();
-              var verified = selected.withLegacyReceipt(current);
-              selected = verified;
-              render();
-              if (check == LegacyCheck.OPEN_RECEIPT
-                  && current instanceof SiteFiles.Applied applied
-                  && legacyReading == null
-                  && selected == verified
-                  && isCurrentSelection(address)) revealReceipt(files, address, applied);
-            },
-            failure -> {
-              legacyReading = null;
-              if (isCurrentSelection(address)) failed(failure);
-            });
-  }
-
-  /// If Studio cannot navigate to this receipt, hand over only its exact recorded command.
-  private void revealReceipt(SiteFiles files, ElementAddress address, SiteFiles.Applied receipt) {
-    if (!files.openReceipt(receipt.receiptId()) && isCurrentSelection(address))
-      receipt.rollbackCommand().ifPresent(clipboard);
-  }
-
-  /// Selection notifications can be delayed. A matching name in another file is another address.
-  private boolean isCurrentSelection(ElementAddress address) {
-    if (!lifetime.isOpen() || address == null || address != readAddress) return false;
-    var elements = context.selection().current().elements();
-    if (elements.size() != 1) return false;
-    var element = elements.getFirst();
-    return address.element().equals(element.id())
-        && element.file().filter(address.file()::equals).isPresent();
+      current.checkLegacyGround(LegacyCheck.OPEN_RECEIPT);
   }
 
   /// The host already applied the append and may have invalidated the selection read. Retain the
@@ -350,22 +290,12 @@ public final class EarthworksStudio implements StudioModule {
     reload();
   }
 
-  /// Cancelling the old read suppresses late callbacks from the previous selection or design text.
+  /// Closing the previous selection's read cancels every result it could still deliver.
   private void reload() {
     if (!lifetime.isOpen()) return;
-    readAddress = null;
-    resolving = false;
-    designFailure = "";
-    unreadable = false;
-    if (reading != null) reading.close();
-    if (legacyReading != null) {
-      legacyReading.close();
-      legacyReading = null;
-    }
-    if (sectionReading != null) sectionReading.close();
+    if (current != null) current.close();
+    current = null;
     section.publish(List.of());
-    selected = null;
-    saved = null;
     levelReach.clear();
     displayed = null;
     drawingNotices = List.of();
@@ -385,73 +315,182 @@ public final class EarthworksStudio implements StudioModule {
       render();
       return;
     }
-    readAddress = new ElementAddress(path, element.id());
-    resolving = true;
+    current = new SelectionRead(new ElementAddress(path, element.id()));
     render();
-    if (!lifetime.isOpen()) return;
-    SiteFiles files = context.siteFiles();
-    reading =
-        lifetime.submit(
-            context.background(),
-            () -> SelectedEarthwork.read(files, path, element),
-            result -> {
-              resolving = false;
-              if (result instanceof Reading.Loaded ready) {
-                fittedDrawing = ready.drawing();
-                loaded(ready.earthwork());
-                return;
-              }
-              // The engine reports the syntax finding; the module just has nothing to show.
-              unreadable = result == Reading.Unseen.UNREADABLE;
-              render();
-            },
-            failure -> {
-              resolving = false;
-              designFailure =
-                  "Studio could not read the selected design file. Check its permissions or"
-                      + " use a smaller design file.";
-              failed(failure);
-            });
+    if (lifetime.isOpen()) current.readDesign(element);
   }
 
-  /// Loads the saved terrain independently of the comparison; the host owns painting the latter.
-  private void loaded(SelectedEarthwork earthwork) {
-    stops.checkedLegacyStore(earthwork.name(), earthwork.legacyStore());
-    selected = earthwork;
-    var terrain = savedTerrain(earthwork);
-    levelReach.select(
-        earthwork.name(),
-        earthwork.reach(),
-        terrain.isPresent(),
-        terrain.filter(t -> t == Terrain.CURRENT).isPresent());
-    var limits = EarthworkOverlay.boxes(earthwork.limits(), "cad-selection");
-    var keeps = EarthworkOverlay.boxes(earthwork.keeps(), "cad-protection");
-    var notices = new ArrayList<String>();
-    if (limits.isEmpty()) notices.add("The areas are too large to draw.");
-    if (keeps.isEmpty()) notices.add("The keep areas are too large to draw.");
-    drawingNotices = List.copyOf(notices);
-    workLimit.show(limits.orElse(EMPTY));
-    kept.show(keeps.orElse(EMPTY));
-    publishTerrain();
-    if (!lifetime.isOpen() || terrain.isEmpty()) return;
-    SiteFiles files = context.siteFiles();
-    reading =
-        lifetime.submit(
-            context.background(),
-            () -> {
-              byte[] solved = earthwork.solvedBytes(files);
-              var projection = project(earthwork, solved).orElseThrow();
-              return new Saved(projection, earthwork.survey(files, solved));
-            },
-            read -> {
-              saved = read.projection();
-              levelReach.ground(read.survey().orElse(null));
-              publishTerrain();
-            },
-            failure -> {
-              levelReach.ground(null);
-              failed(failure);
-            });
+  /// The reads and saved projection of one selected element. Reload opens one per selection or
+  /// design change and closes the one it replaces, and the module's lifetime closes the last.
+  /// Closing cancels every read the selection started, so a late design, saved terrain, receipt or
+  /// section result is dropped rather than applied to a later selection. A pending solve review is
+  /// not part of it: [SolvePreview] keeps its own address.
+  private final class SelectionRead {
+    private final ElementAddress address;
+    private final StudioLifetime reads = new StudioLifetime();
+    private final Registration ownership = lifetime.own(reads);
+    // Why the design tools cannot use this selection yet; empty once the design has been read.
+    private Optional<String> designIssue =
+        Optional.of("Wait for Studio to read the selected design file.");
+    private SelectedEarthwork earthwork;
+    private Projection saved;
+    private Registration legacyReading;
+    private Registration sectionReading;
+
+    private SelectionRead(ElementAddress address) {
+      this.address = address;
+    }
+
+    /// Text this module cannot interpret leaves nothing to show; the engine reports the syntax.
+    private void readDesign(Workspace.Element element) {
+      SiteFiles files = context.siteFiles();
+      reads.submit(
+          context.background(),
+          () -> SelectedEarthwork.read(files, address.file(), element),
+          result -> {
+            designIssue = Optional.empty();
+            if (result instanceof Reading.Loaded ready) {
+              fittedDrawing = ready.drawing();
+              loaded(ready.earthwork());
+              return;
+            }
+            if (result == Reading.Unseen.UNREADABLE)
+              designIssue =
+                  Optional.of(
+                      "This design file has a syntax error. Fix it to use the Earthworks tools.");
+            render();
+          },
+          failure -> {
+            designIssue =
+                Optional.of(
+                    "Studio could not read the selected design file. Check its permissions or"
+                        + " use a smaller design file.");
+            failed(failure);
+          });
+    }
+
+    /// Shows the design's limits at once, then reads the saved terrain the engine reported.
+    private void loaded(SelectedEarthwork loaded) {
+      stops.checkedLegacyStore(loaded.name(), loaded.legacyStore());
+      earthwork = loaded;
+      var terrain = savedTerrain(loaded);
+      levelReach.select(
+          loaded.name(),
+          loaded.reach(),
+          terrain.isPresent(),
+          terrain.filter(t -> t == Terrain.CURRENT).isPresent());
+      var limits = EarthworkOverlay.boxes(loaded.limits(), "cad-selection");
+      var keeps = EarthworkOverlay.boxes(loaded.keeps(), "cad-protection");
+      var notices = new ArrayList<String>();
+      if (limits.isEmpty()) notices.add("The areas are too large to draw.");
+      if (keeps.isEmpty()) notices.add("The keep areas are too large to draw.");
+      drawingNotices = List.copyOf(notices);
+      workLimit.show(limits.orElse(EMPTY));
+      kept.show(keeps.orElse(EMPTY));
+      publishTerrain();
+      if (!lifetime.isOpen() || terrain.isEmpty()) return;
+      SiteFiles files = context.siteFiles();
+      reads.submit(
+          context.background(),
+          () -> {
+            byte[] solved = loaded.solvedBytes(files);
+            var projection = project(loaded, solved).orElseThrow();
+            return new Saved(projection, loaded.survey(files, solved));
+          },
+          read -> {
+            saved = read.projection();
+            levelReach.ground(read.survey().orElse(null));
+            publishTerrain();
+          },
+          failure -> {
+            levelReach.ground(null);
+            failed(failure);
+          });
+    }
+
+    /// Selection notifications can be delayed. A matching name in another file is another address.
+    private boolean matchesSelection() {
+      if (!lifetime.isOpen() || this != current) return false;
+      var elements = context.selection().current().elements();
+      if (elements.size() != 1) return false;
+      var element = elements.getFirst();
+      return address.element().equals(element.id())
+          && element.file().filter(address.file()::equals).isPresent();
+    }
+
+    /// Only the latest receipt check may publish receipt evidence or open a receipt. A refresh
+    /// never replaces a check in flight; opening a receipt always does.
+    private void checkLegacyGround(LegacyCheck check) {
+      if (earthwork == null || !matchesSelection()) return;
+      if (legacyReading != null) {
+        if (check == LegacyCheck.REFRESH) return;
+        legacyReading.close();
+      }
+      String element = earthwork.name();
+      var files = context.siteFiles();
+      legacyReading =
+          reads.submit(
+              context.background(),
+              () ->
+                  files.legacyStorePresent()
+                      ? Optional.of(files.appliedReceipt(element))
+                      : Optional.<SiteFiles.AppliedReceipt>empty(),
+              receipt -> {
+                legacyReading = null;
+                if (!matchesSelection()) return;
+                if (receipt.isEmpty()) {
+                  reload();
+                  return;
+                }
+                var evidence = receipt.orElseThrow();
+                var verified = earthwork.withLegacyReceipt(evidence);
+                earthwork = verified;
+                render();
+                if (check == LegacyCheck.OPEN_RECEIPT
+                    && evidence instanceof SiteFiles.Applied applied
+                    && legacyReading == null
+                    && earthwork == verified
+                    && matchesSelection()) revealReceipt(files, applied);
+              },
+              failure -> {
+                legacyReading = null;
+                if (matchesSelection()) failed(failure);
+              });
+    }
+
+    /// If Studio cannot navigate to this receipt, hand over only its exact recorded command.
+    private void revealReceipt(SiteFiles files, SiteFiles.Applied receipt) {
+      if (!files.openReceipt(receipt.receiptId()) && matchesSelection())
+        receipt.rollbackCommand().ifPresent(clipboard);
+    }
+
+    /// Replaces any obsolete trace before tracing the displayed surface between the endpoints.
+    private void traceSection(Section requested, Projection shown) {
+      cancelSection();
+      section.publish(List.of());
+      if (!lifetime.isOpen()) return;
+      sectionReading =
+          reads.submit(
+              context.background(),
+              () ->
+                  TerrainSection.along(
+                      shown.surface(), requested.first(), requested.last(), shown.terrain()),
+              trace -> {
+                section.publish(trace.lines());
+                message = trace.guidance();
+                render();
+              },
+              EarthworksStudio.this::failed);
+    }
+
+    private void cancelSection() {
+      if (sectionReading != null) sectionReading.close();
+      sectionReading = null;
+    }
+
+    private void close() {
+      ownership.close();
+    }
   }
 
   /// An immutable background projection; paint callbacks only retrieve it.
@@ -526,16 +565,21 @@ public final class EarthworksStudio implements StudioModule {
       if (decided || !lifetime.isOpen() || !result.pending()) return;
       reviewing = this;
       side = projection;
-      if (address.equals(readAddress)) publishTerrain();
+      if (showsCurrentSelection()) publishTerrain();
     }
 
     /// Acceptance invalidates this element only. Studio's design and selection notifications drive
-    /// any refresh of another element affected by the commit.
+    /// any refresh of another element affected by the commit. Compares addresses by value, so the
+    /// same element selected again shows this review.
+    private boolean showsCurrentSelection() {
+      return current != null && address.equals(current.address);
+    }
+
     void decided(String outcome) {
       decided = true;
       if (!lifetime.isOpen()) return;
       if (reviewing == this) reviewing = null;
-      if (!address.equals(readAddress)) {
+      if (!showsCurrentSelection()) {
         render();
         return;
       }
@@ -546,8 +590,9 @@ public final class EarthworksStudio implements StudioModule {
 
   /// The Inspector and Profile follow the same selected revision as the world preview.
   private void publishTerrain() {
+    var saved = current == null ? null : current.saved;
     boolean comparing =
-        reviewing != null && selected != null && reviewing.address.equals(readAddress);
+        reviewing != null && selected() != null && reviewing.showsCurrentSelection();
     var shown = comparing ? reviewing.side : saved;
     shading.show(comparing || saved == null ? EMPTY : saved.overlay());
     if (displayed != shown) {
@@ -555,33 +600,17 @@ public final class EarthworksStudio implements StudioModule {
       message = "";
       if (line != null && shown != null) showSection();
       else {
-        if (sectionReading != null) sectionReading.close();
+        if (current != null) current.cancelSection();
         section.publish(List.of());
       }
     }
     render();
   }
 
-  /// Replaces any obsolete section read before publishing the trace for the current endpoints.
+  /// A displayed surface always belongs to the current selection, which owns the trace.
   private void showSection() {
-    if (!lifetime.isOpen()) return;
-    if (sectionReading != null) sectionReading.close();
-    Section requested = line;
-    var shown = displayed;
-    section.publish(List.of());
-    if (!lifetime.isOpen()) return;
-    sectionReading =
-        lifetime.submit(
-            context.background(),
-            () ->
-                TerrainSection.along(
-                    shown.surface(), requested.first(), requested.last(), shown.terrain()),
-            trace -> {
-              section.publish(trace.lines());
-              message = trace.guidance();
-              render();
-            },
-            this::failed);
+    if (lifetime.isOpen() && current != null && displayed != null)
+      current.traceSection(line, displayed);
   }
 
   private void failed(Throwable failure) {
@@ -600,6 +629,7 @@ public final class EarthworksStudio implements StudioModule {
     var notices = new ArrayList<>(drawingNotices);
     if (displayed != null && displayed.shade().isEmpty())
       notices.add("The cut and fill are too large to draw.");
+    var selected = selected();
     var attempt = stops.current(selected != null && selected.legacyStore());
     String groundIssue =
         selected != null && selected.ground() == SelectedEarthwork.GroundRead.UNREADABLE

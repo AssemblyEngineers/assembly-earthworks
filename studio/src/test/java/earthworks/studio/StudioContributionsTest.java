@@ -1100,6 +1100,61 @@ class StudioContributionsTest {
     });
   }
 
+  /// The host hands over results it finished before the module cancelled their reads. Neither the
+  /// saved terrain nor the section trace of an earlier selection may reach the next one.
+  @Test
+  void lateResultsOfAnEarlierSelectionNeverReachTheNextOne() throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    var current = Map.of("solved", Workspace.SolveState.CURRENT);
+    var grade = LayeredFixture.solution(3);
+    var other = LayeredFixture.solution(3, new FrozenSurface.Column(8, 5, -61, -57));
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer("grade.ae", "earthwork grade { areas = [] }");
+      host.buffer("plots/other.ae", "earthwork other { areas = [] }");
+      host.binary.put("data/solved/grade.solved", grade);
+      host.binary.put("data/solved/other.solved", other);
+      host.deliverCancelledResults();
+      host.select("grade", "grade.ae", current);
+      module.start(host);
+      try {
+        host.work();
+        host.deliver();
+        // The saved terrain of grade is read but still waiting for delivery.
+        host.work();
+        host.select("other", "plots/other.ae", current);
+        host.work();
+
+        host.deliver();
+
+        assertFalse(host.overlays.containsKey("cut-fill"));
+        host.drain();
+        assertSavedColumnAt(host, 8);
+
+        var selection = host.selection().current();
+        var points = List.of(new Workspace.Point(7, 0, 5), new Workspace.Point(10, 0, 5));
+        host.finish(
+            "section", new Viewport.Finished(points, selection, selection, Optional.empty()));
+        // The trace through other is computed but not yet delivered when grade is selected again.
+        host.work();
+        host.select("grade", "grade.ae", current);
+        host.work();
+
+        host.deliver();
+
+        var profile = host.profiles.get("terrain-section");
+        assertTrue(profile.lines().isEmpty());
+        assertFalse(host.overlays.containsKey("cut-fill"));
+        host.drain();
+        assertSavedColumnAt(host, 5);
+        assertTrue(profile.lines().isEmpty());
+      } finally {
+        module.close();
+      }
+    });
+  }
+
   /// Drives the normal action and waits for Studio to show the proposal.
   private static void openSolveReview(ReviewWorkspace host, byte[] proposed) {
     host.drain();
