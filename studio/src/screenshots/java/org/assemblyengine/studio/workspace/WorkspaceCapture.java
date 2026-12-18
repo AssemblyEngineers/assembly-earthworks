@@ -26,6 +26,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.workspace.drawing.ExtensionCommand;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.ReportedStop;
@@ -106,14 +107,14 @@ public final class WorkspaceCapture implements ActionContext, AutoCloseable {
   }
 
   /// Carries the module registrations through the real toolbar renderer.
-  private static WorkspaceToolbar.ExtensionCommand toolbarCommand(
+  private static ExtensionCommand toolbarCommand(
       String command, Map<String, Contributions.Action> actions, Map<String, Viewport.Tool> tools) {
     var tool = tools.get(command);
     if (tool != null)
-      return new WorkspaceToolbar.ExtensionCommand(
+      return new ExtensionCommand(
           id(command), tool.title(), tool.description(), tool.icon(), null, () -> false);
     var action = actions.get(command);
-    return new WorkspaceToolbar.ExtensionCommand(
+    return new ExtensionCommand(
         id(command),
         action.title(),
         action.description(),
