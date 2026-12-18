@@ -26,6 +26,9 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.workspace.inspector.DesignMessages;
+import org.assemblyengine.studio.workspace.inspector.ElementInspector;
+import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 
 /// Mounts module registrations in Studio's real toolbar and inspector without a world or engine
@@ -37,7 +40,7 @@ public final class WorkspaceCapture implements ActionContext, AutoCloseable {
   private final ElementSelection selection = new ElementSelection();
   private final ElementInspector inspector;
   private final DesignMessages messages;
-  private List<ExtensionJobs.ReportedStop> stops = List.of();
+  private List<ReportedStop> stops = List.of();
   private List<String> fits = List.of("berm");
 
   /// Uses the host's namespaced command ids and declared toolbar order.
@@ -56,7 +59,8 @@ public final class WorkspaceCapture implements ActionContext, AutoCloseable {
             (edit, done) -> {
               throw new AssertionError("The capture does not write settings");
             },
-            this::run);
+            this::run,
+            true);
     inspector.hideTitle();
     messages =
         new DesignMessages(
@@ -138,7 +142,7 @@ public final class WorkspaceCapture implements ActionContext, AutoCloseable {
   public void showStop(String reason, boolean earlierDesign) {
     var cell = new Point(4, -60, 6);
     var stop = new JobClient.Stop(reason, new Span(cell, cell));
-    stops = List.of(new ExtensionJobs.ReportedStop(stop, true, earlierDesign));
+    stops = List.of(new ReportedStop(stop, true, earlierDesign));
     messages.refresh();
   }
 
