@@ -117,26 +117,22 @@ final class ReplacedPlantTest {
     assertEquals(Ground.AIR, at(crown));
   }
 
-  /// A formation's opening removes ground by the block that the survey saw, like a cleared plant.
+  /// A formation's opening removes ground, not a plant, so it takes only the block the survey saw.
   @Test
-  void openingRemovesTheEarthworksOwnSurfaceFromACutItFillsAgain() throws Exception {
+  void openingStopsAtGroundThatTheEarthworkRewrote() throws Exception {
     world.allowSlopes(1);
-    var surface = new Position(5, 2, 5);
     world.fitFormations(world.registerFormation("pier", Formation.builder().column(5, 5, 2, 3)));
     plan(assertInstanceOf(Solution.class, world.solve()));
-    assertEquals("minecraft:grass_block", at(surface));
-
     world.fitFormations(
         world.registerFormation(
             "pier", Formation.builder().column(5, 5, 4, 3).opening(5, 5, 1, 2)));
-    var outcome = world.solve();
-    plan(
-        assertInstanceOf(
-            Solution.class,
-            outcome,
-            () -> outcome instanceof Stopped stopped ? stopped.summary() : ""));
 
-    assertEquals(Ground.AIR, at(surface));
+    var stopped = assertInstanceOf(Stopped.class, world.solve());
+
+    var stop = stopped.stops().getFirst();
+    assertEquals(
+        "The planned change cannot replace minecraft:dirt with minecraft:air.", stop.reason());
+    assertEquals(Ground.cell(5, 1, 5), stop.box());
   }
 
   @ParameterizedTest
@@ -229,6 +225,77 @@ final class ReplacedPlantTest {
     assertEquals(List.of(List.of("minecraft:grass")), atPlant);
   }
 
+  @Test
+  void cutRemovesAFillOfTheSitesOwnNaturalBlock() throws Exception {
+    var soil = "minecraft:sea_lantern";
+    world.addNaturalBlock(soil);
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        world.captureBlock(x, 5, z, soil);
+      }
+    }
+    world.captureBlock(PLANT, "minecraft:grass");
+    plan(solve(6));
+    assertEquals(soil, at(PLANT));
+
+    plan(solve(CUT));
+
+    assertEquals(Ground.AIR, at(PLANT));
+  }
+
+  /// A block that stood while its cell was given back is in the history, and is still not a fill.
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:stone_bricks", "minecraft:oak_log"})
+  void structureBlockSeenWhileItsCellWasGivenBackStopsTheSolveWithoutItsClaim(String block)
+      throws Exception {
+    world.allowSlopes(1);
+    world.captureBlock(PLANT, block);
+    var holding = ClaimedCellsTest.platform(3).hold(5, 5, 6, 6, originalState("minecraft:grass"));
+    var givingBack =
+        ClaimedCellsTest.platform(3).giveBack(5, 5, 6, 6, originalState("minecraft:grass"));
+    fit(holding);
+    planAroundThePier(block);
+    fit(givingBack);
+    world.acceptProposal(assertInstanceOf(Solution.class, world.solve()));
+    fit(holding);
+    planAroundThePier(block);
+    fit(ClaimedCellsTest.platform(3));
+
+    assertStopsAtThePierBlock(block);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:stone_bricks", "minecraft:oak_log"})
+  void blockRebuiltInACellAfterItWasGivenBackStopsTheSolve(String block) throws Exception {
+    world.allowSlopes(1);
+    world.captureBlock(PLANT, block);
+    fit(ClaimedCellsTest.platform(3).giveBack(5, 5, 6, 6, originalState("minecraft:grass")));
+    plan(assertInstanceOf(Solution.class, world.solve()));
+    assertEquals(Ground.AIR, at(PLANT));
+    fit(ClaimedCellsTest.platform(3));
+    world.captureBlock(PLANT, block);
+
+    assertStopsAtThePierBlock(block);
+  }
+
+  private void fit(Formation.Builder formation) throws Exception {
+    world.fitFormations(world.registerFormation("pier", formation));
+  }
+
+  /// A plan leaves a structure's block where the structure holds the cell.
+  private void planAroundThePier(String block) throws Exception {
+    plan(assertInstanceOf(Solution.class, world.solve()));
+    world.captureBlock(PLANT, block);
+  }
+
+  private void assertStopsAtThePierBlock(String block) throws Exception {
+    var stop = assertInstanceOf(Stopped.class, world.solve()).stops().getFirst();
+    // The reason names the block's properties too, such as a log's axis.
+    assertTrue(
+        stop.reason().startsWith("The planned change cannot replace " + block), stop::reason);
+    assertEquals(Ground.cell(5, 6, 5), stop.box());
+  }
+
   /// A removal over air takes nothing, so it keeps the name the survey gave it.
   @Test
   void cutOverAPlantGivesTheSameBytesAfterItsPlan() throws Exception {
@@ -241,9 +308,12 @@ final class ReplacedPlantTest {
     assertArrayEquals(bytes(first), bytes(again));
   }
 
-  /// A basin's own source stands where a plant did, on a column one block below the plain.
-  @Test
-  void cutRemovesItsOwnWaterWhereAPlantStoodThroughTheExactSourceGuard() throws Exception {
+  /// A basin's own source stands where a plant did, on a column one block below the plain. No fill
+  /// writes a fluid, so a site that lists water as natural ground keeps the source guard too.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void cutRemovesItsOwnWaterWhereAPlantStoodThroughTheExactSourceGuard(boolean waterIsNatural)
+      throws Exception {
     var planted = new Position(5, 5, 5);
     for (int x = 4; x <= 5; x++) {
       for (int z = 4; z <= 7; z++) {
@@ -265,6 +335,9 @@ final class ReplacedPlantTest {
     world.acceptProposal(basin);
     assertEquals("minecraft:water", at(planted));
     world.fitNothing();
+    if (waterIsNatural) {
+      world.addNaturalBlock("minecraft:water");
+    }
 
     var cut = solve(2);
 

@@ -70,14 +70,15 @@ final class EarthworkSolver implements Solver {
       var landscape = new Landscape(ground, rules, target);
       landscape.plan(element, rows);
       var edits = TerrainEdits.capture(ground, rules, rows, landscape);
-      var clears = edits.clearsForFreeze();
       var placements = edits.placementsForFreeze();
       WaterBodies.Biomes surfaceClimate =
           biomes == null ? (x, y, z) -> WaterBodies.climate(capturedWorld, x, y, z) : biomes;
 
       SolveHistory.HistoryEdits historyEdits;
       try {
-        historyEdits = history.recordWritesAndPlanRestorations(ground, rows, clears, placements);
+        historyEdits =
+            history.recordWritesAndPlanRestorations(
+                ground, rows, edits.vegetation().clears(), edits.openingClears(), placements);
       } catch (Refusal refused) {
         // An invalid terrain edit keeps its terrain diagnostic even when it cannot enter history.
         check.verify(edits, surfaceClimate);

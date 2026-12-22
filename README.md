@@ -683,12 +683,18 @@ solution's authored footprint distinguishes an active no-op from a completed res
 A new design can also remove a plant that the saved ground still holds from a cell that now
 holds this earthwork's own fill, as when a platform built over grass is moved down into a cut.
 The removal then takes the block that stands there, guarded by its ID at that cell as a
-restoration is, and the saved original stays the plant. The check against the recorded states
-comes first, so any other block stops the solve and is named. A block that someone else put
-there in a recorded state, such as the same dirt put back into a dirt fill, cannot be told from
-the earthwork's own and is removed with it, as it is replaced when one fill changes to another.
-A removal at a claimed cell keeps the name the survey gave it, and a removal over water keeps
-the exact source guard described under [Move or retire a channel](#move-or-retire-a-channel).
+restoration is, and the saved original stays the plant. That block has to be natural ground,
+which is all that a fill writes: rock, soil and the site's `extra_natural` blocks. A block that
+is not natural ground is never taken this way, even where the history has recorded it, as it
+can record a structure's block that stood while its cell was given back. The solve stops and
+names it. The check against the recorded states comes first, so a block that they do not hold
+stops the solve too. A block that someone else put there in a recorded state, such as the same
+dirt put back into a dirt fill, cannot be told from the earthwork's own and is removed with it,
+as it is replaced when one fill changes to another. A removal at a claimed cell keeps the name
+the survey gave it, and a removal over water keeps the exact source guard described under
+[Move or retire a channel](#move-or-retire-a-channel). The removals of a formation's opening
+take ground rather than plants, so they keep the survey's name too: an opening through a cell
+that this earthwork has rewritten stops the solve.
 
 To remove former planting while keeping a valley, keep the cut in the design and
 set `replant = none` before re-solving. A guarded cut needs a paired placement with

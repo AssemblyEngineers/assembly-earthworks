@@ -67,13 +67,6 @@ record TerrainEdits(
     return new TerrainEdits(rows, vegetation, openingClears, sources);
   }
 
-  /// Combines the authored clear sections in their replay order.
-  List<Placement> clearsForFreeze() {
-    var clears = new ArrayList<>(vegetation.clears());
-    clears.addAll(openingClears);
-    return clears;
-  }
-
   /// Combines the authored placement sections in their replay order.
   List<Placement> placementsForFreeze() {
     var placements = new ArrayList<>(vegetation.plantings());

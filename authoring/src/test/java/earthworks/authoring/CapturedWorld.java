@@ -158,7 +158,9 @@ final class CapturedWorld {
       }
       case "setting" -> {
         String setting = requireMember(arguments, SITE_SETTINGS);
-        yield proxy(Setting.class, (read, _) -> readSiteSetting(read, setting));
+        yield setting.equals("extra_natural") && members.containsKey(setting)
+            ? extraNatural()
+            : proxy(Setting.class, (read, _) -> readSiteSetting(read, setting));
       }
       case "digest" -> ByteBuffer.allocate(32);
       case "digestOf", "element" -> {
@@ -243,6 +245,24 @@ final class CapturedWorld {
       case "choiceOrDefault" -> (Integer) defaultValue(siteSetting(name));
       default -> throw new AssertionError(name + "." + method);
     };
+  }
+
+  /// Adds one block of the site's own to the natural ground.
+  void addNaturalBlock(String block) {
+    members.put("extra_natural", block);
+  }
+
+  private Setting extraNatural() {
+    var row = proxy(RecordValue.class, (_, _) -> members.get("extra_natural"));
+    return proxy(
+        Setting.class,
+        (read, _) ->
+            switch (read) {
+              case "has" -> true;
+              case "count" -> 1;
+              case "record" -> row;
+              default -> throw new AssertionError("extra_natural." + read);
+            });
   }
 
   /// Supplies a rock-backed plain with controlled block overrides and a missing capture seam.
