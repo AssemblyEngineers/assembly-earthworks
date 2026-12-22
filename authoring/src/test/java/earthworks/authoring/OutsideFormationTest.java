@@ -4,11 +4,13 @@ import static earthworks.authoring.CapturedWorld.GRASS_TOP;
 import static earthworks.authoring.CapturedWorld.originalState;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -122,6 +124,92 @@ final class OutsideFormationTest {
       fitRoad(Formation.builder().hold(8, 5, 6, 6, originalState(Ground.AIR)));
 
       solved(world.solve());
+    }
+  }
+
+  /// Two Areas, on X 1 to 3 and X 7 to 9, with a road over both and the gap between them.
+  @Nested
+  class TwoAreas {
+    private static final int BED = GRASS_TOP - 3;
+
+    /// The row at X 2 stands two blocks above the edge rows beside it, which only their faces
+    /// allow. The west edge row also clears a block above itself.
+    private static Formation.Builder road() {
+      return Formation.builder()
+          .column(1, 5, GRASS_TOP, 1)
+          .face(1, 5, GRASS_TOP, Formation.Side.EAST)
+          .column(2, 5, GRASS_TOP + 2, 0)
+          .column(3, 5, GRASS_TOP, 0)
+          .face(3, 5, GRASS_TOP, Formation.Side.WEST)
+          .column(5, 5, 40, 0)
+          .column(8, 5, RAISED, 0)
+          .column(2, 3, GRASS_TOP, 0)
+          .opening(2, 3, BED, BED + 1)
+          .column(5, 3, 40, 0)
+          .opening(5, 3, BED, BED + 1)
+          .column(8, 3, GRASS_TOP, 0)
+          .opening(8, 3, BED, BED + 1);
+    }
+
+    /// Plants stand on both edge rows of the west Area and on its edge beside them.
+    @Test
+    void eachAreaFitsItsRowsAndOpeningsAndAnEdgeRowKeepsWhatItAsks() throws Exception {
+      world.declareAreas(List.of(box(1, 2, 3, 8), box(7, 2, 9, 8)));
+      world.clearAllVegetation();
+      world.captureBlock(1, RAISED, 5, "minecraft:grass");
+      world.captureBlock(1, RAISED, 4, "minecraft:grass");
+      world.captureBlock(3, RAISED, 5, "minecraft:grass");
+      fitRoad(road());
+
+      var solution = solved(world.solve());
+      var changed = world.apply(solution);
+
+      assertEquals("minecraft:grass_block", changed.get(new Position(2, GRASS_TOP + 2, 5)));
+      assertEquals("minecraft:grass_block", changed.get(new Position(8, RAISED, 5)));
+      for (int x : new int[] {2, 8}) {
+        assertEquals(Ground.AIR, changed.get(new Position(x, BED, 3)));
+        assertEquals(Ground.AIR, changed.get(new Position(x, BED + 1, 3)));
+      }
+      assertEquals(Ground.AIR, changed.get(new Position(1, RAISED, 5)), "cleared by the clearance");
+      assertEquals(Ground.AIR, changed.get(new Position(1, RAISED, 4)), "no row holds it");
+      assertFalse(changed.containsKey(new Position(3, RAISED, 5)), "a fitted column keeps it");
+      assertTrue(
+          solution
+              .summary()
+              .endsWith(" Fit 1, road: 2 of 8 rows are outside the Areas, from 5 40 3 to 5 40 5."),
+          solution::summary);
+    }
+
+    /// The Area reaches from Y 4 to 8 in a site from Y 0 to 12, and the ground stands at Y 5.
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        textBlock =
+            """
+            10 | The slopes cannot meet here. At X 5, Z 2 the ground must be at least Y 7 but no\
+             higher than Y 5 to meet Area 1.
+            2  | The terrain change at Y 3 is below Area 1, which starts at Y 4.
+            20 | The fitted height Y 20 is outside the site height range of Y 0 to Y 12. See fitted\
+             surface row 1 under Landforms to fit.
+            -3 | The fitted height Y -3 is outside the site height range of Y 0 to Y 12. See fitted\
+             surface row 1 under Landforms to fit.
+            """)
+    void aRowInsideAtAHeightOutOfReachStillStops(int height, String reason) throws Exception {
+      world.declareAreas(List.of(new Box(new Position(1, 4, 2), new Position(9, 8, 8))));
+      fitRoad(Formation.builder().column(5, 5, height, 0).column(8, 5, GRASS_TOP, 0));
+
+      assertEquals(reason, stop(world.solve()).reason());
+    }
+
+    @Test
+    void aRowInsideAKeepBoxStillStops() throws Exception {
+      world.keep(box(5, 5, 5, 5));
+      fitRoad(Formation.builder().column(5, 5, RAISED, 0).column(8, 5, GRASS_TOP, 0));
+
+      assertEquals(
+          "The fitted height Y 6 would move ground in Keep area 1, which must stay at Y 5. See"
+              + " fitted surface row 1 under Landforms to fit.",
+          stop(world.solve()).reason());
     }
   }
 
@@ -361,6 +449,16 @@ final class OutsideFormationTest {
               + " Fit 2, road1: 3 of 5 rows are outside the Areas, from 1 4 1 to 10 8 9."
               + " Fit 4, road3: 1 of 3 rows is outside the Areas, from 9 7 5 to 9 7 5.",
           summary);
+    }
+
+    @Test
+    void theReportStaysOnceTheEarthworkHasAnAcceptedSolution() throws Exception {
+      fitRoad(road().column(9, 5, 7, 0));
+      var accepted = solved(world.solve());
+      world.acceptProposal(accepted);
+
+      assertEquals(accepted.summary(), solved(world.solve()).summary());
+      assertTrue(accepted.summary().contains("1 of 3 rows is outside"), accepted::summary);
     }
 
     @Test
