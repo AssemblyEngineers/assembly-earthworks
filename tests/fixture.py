@@ -395,6 +395,112 @@ def with_extra_byte(solution):
     return solution[:start] + payload + struct.pack(">I", zlib.crc32(payload))
 
 
+def damaged_solution(solution, damage):
+    """A solved file with its payload damaged, after the job data prefix that the Engine wrote."""
+    start = 13 + struct.unpack_from(">I", solution, 9)[0]
+    payload = bytearray(solution[start:])
+    assert payload.startswith(b"AEWS"), payload[:5]
+    if damage == "later version":
+        payload[4] = 9
+        payload[-4:] = struct.pack(">I", zlib.crc32(payload[:-4]))
+    else:
+        payload[len(payload) // 2] ^= 1
+    return solution[:start] + bytes(payload)
+
+
+def verify_unreadable_solution(ae, source):
+    """A solved file that cannot be read is stale, so a solve replaces it and no file is deleted.
+
+    A second earthwork solves once the damaged one has, and the plan comes out as it did before the
+    damage. When both files are unreadable, as after a downgrade, the Engine solves neither alone
+    and solves both as its stale review set. The ground saved with a file is still read, and stops
+    the solve when it is damaged too.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        site = Path(tmp) / "site"
+        shutil.copytree(source, site)
+        (site / "yard.ae").write_text(
+            "earthwork yard {\n"
+            "  areas = [{ box = { min = [11, -64, 11] max = [15, -56, 15] } }]\n"
+            "  pads = [{ box = { min = [13, -64, 13] max = [13, -56, 13] } level = -60 }]\n"
+            "  replant = none\n}\n"
+        )
+        inputs = selectors(site, "stone")
+        solution = site / "data/solved/grade.solved"
+        store = site / "data/stores/earthworks/grade/ground.aeground"
+
+        def solve(element, capture, expect=0):
+            return run(
+                ae, site, "solve", element, "--component", "earthworks", "--solver", "earthwork",
+                *inputs[:-1], capture, expect=expect,
+            )[-1]["result"]
+
+        def solve_and_accept(element, capture):
+            result = solve(element, capture)
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(site, result, element, "solved", "earthworks")
+
+        def solve_stale(capture):
+            """The Engine solves two or more stale elements only together."""
+            event = run(ae, site, "solve", "--stale", *inputs[:-1], capture)[-1]
+            assert event["event"] == "finished", event
+            solved = []
+            for result in event["review"]:
+                name = Path(result["edit"]["documentChanges"][0]["newUri"]).stem
+                assert not result["report"]["stops"], result
+                accept_fixture(site, result, name, "solved", "earthworks")
+                solved.append(name)
+            return sorted(solved)
+
+        def planned(capture):
+            event = run(ae, site, "plan", *inputs[:-1], capture)[-1]
+            assert event["event"] == "finished", event
+            findings = sorted((f["code"], f["name"]) for f in event["findings"])
+            return planned_changes(site / event["path"]), findings
+
+        solve_and_accept("grade", inputs[-1])
+        solve_and_accept("yard", inputs[-1])
+        changes, _ = planned(inputs[-1])
+        assert changes, "the example must have a plan to compare"
+        applied = changed_capture(site, inputs[-1], changes)
+
+        for capture, when in ((inputs[-1], "before the plan"), (applied, "over the applied plan")):
+            # What an intact solve of this design on this capture plans. On a changed capture both
+            # solutions are stale already.
+            solve_stale(capture)
+            expected = planned(capture)
+            for damage in ("later version", "changed byte"):
+                solution.write_bytes(damaged_solution(solution.read_bytes(), damage))
+                assert_stale_plan(ae, site, (*inputs[:-1], capture))
+                solve_and_accept("grade", capture)
+                solve_and_accept("yard", capture)
+                assert planned(capture) == expected, damage
+                print(
+                    f"unreadable solution: a {damage} {when} solves again to the same"
+                    f" {len(expected[0])} changes, findings {expected[1]}"
+                )
+
+            for path in (solution, site / "data/solved/yard.solved"):
+                path.write_bytes(damaged_solution(path.read_bytes(), "later version"))
+            assert solve_stale(capture) == ["grade", "yard"]
+            assert planned(capture) == expected
+            print(f"unreadable solution: two of a later version {when} solve as the stale set")
+
+        solution.write_bytes(damaged_solution(solution.read_bytes(), "later version"))
+        ground = store.read_bytes()
+        store.write_bytes(ground[:-1] + bytes([ground[-1] ^ 1]))
+        stopped = solve("grade", applied, expect=1)
+        assert stopped["outcome"] == "stopped" and not stopped["edit"], stopped
+        (stop,) = stopped["report"]["stops"]
+        assert stop["reason"].startswith(
+            "Restore the Saved solution and Saved ground from version control."
+        ), stop
+        store.unlink()
+        solution.unlink()
+        solve_and_accept("grade", applied)
+        print("damaged saved ground: stops until both files are restored or deleted")
+
+
 def restore_golden_design(site):
     """The old hand-written payload is for lowerer tests, never a saved interactive solve."""
     shutil.copyfile(FIXTURE / "grade.ae", site / "grade.ae")
@@ -1585,6 +1691,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
         verify_area_floor_stop(ae, site)
         verify_retired_write_floor_stop(ae, site)
         verify_survey(ae, site)
+        verify_unreadable_solution(ae, site)
         verify_legacy_ground_recovery(ae, site)
         verify_example(ae, site)
         restore_golden_design(site)
