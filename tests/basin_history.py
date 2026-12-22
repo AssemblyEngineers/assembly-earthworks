@@ -5,7 +5,14 @@ import shutil
 import sys
 from pathlib import Path
 
-from fixture_capture import AIR, changed_capture, crossing_world, planned_changes, save_capture
+from fixture_capture import (
+    AIR,
+    changed_capture,
+    crossing_world,
+    planned_changes,
+    replaced_states,
+    save_capture,
+)
 from fixture_publication import private_site
 
 from fixture import (
@@ -24,6 +31,7 @@ SAND = {"block": "minecraft:sand", "properties": {}}
 SOURCE = {"block": "minecraft:water", "properties": {"level": "0"}}
 FLOWING = {"block": "minecraft:water", "properties": {"level": "1"}}
 BRICKS = {"block": "minecraft:bricks", "properties": {}}
+STONE = {"block": "minecraft:stone", "properties": {}}
 
 CHANNEL = {(x, y, z) for x in (4, 5) for y in (-62, -61) for z in range(4, 8)}
 SOLUTION = Path("data/solved/grade.solved")
@@ -113,10 +121,13 @@ class Basin:
         ).read_bytes()
 
     def plan(self, inputs):
+        return planned_changes(self.plan_directory(inputs))
+
+    def plan_directory(self, inputs):
         event = run(self.ae, self.site, "plan", *inputs)[-1]
         plan = self.site / event["path"]
         assert not json.loads((plan / "manifest.json").read_bytes())["blocking"], event
-        return planned_changes(plan)
+        return plan
 
 
 def verify_retirement(basin):
@@ -234,7 +245,11 @@ def verify_former_source_refusal(basin, present, cell):
     assert "level=1" in stop["reason"] and stop["box"]["min"] == list(cell), stop
 
 
-def verify_guard_refusal(basin):
+def verify_opening_through_clay(basin):
+    """An opening takes the earthwork's own clay, and only what history knows in its cell.
+
+    Rolling back needs a server, so writing the plan's recorded states back stands in for it.
+    """
     initial = basin.capture({})
     basin.design("clay")
     basin.accept(initial)
@@ -242,13 +257,26 @@ def verify_guard_refusal(basin):
     bed = min((x, -63, z) for x, z in CROSSING_COLUMNS)
     assert present[bed]["block"] == "minecraft:clay"
 
-    # The opening would clear the original dirt here. The verified clay is outside that guard.
+    # Stone is natural ground, but the earthwork did not put it in this cell.
     basin.design(road=True)
-    result = basin.solve(basin.capture(present), expect=1)
+    result = basin.solve(basin.capture(present | {bed: STONE}), expect=1)
     assert result["outcome"] == "stopped" and not result["files"], result
     (stop,) = result["report"]["stops"]
-    assert "cannot replace minecraft:clay with minecraft:air" in stop["reason"], stop
+    assert stop["reason"].startswith("This block changed since"), stop
+    assert "captured minecraft:stone" in stop["reason"], stop
     assert stop["box"]["min"] == list(bed), stop
+
+    captured = basin.capture(present)
+    basin.accept(captured)
+    plan = basin.plan_directory(captured)
+    writes = planned_changes(plan)
+    opening = {(x, y, z) for x, z in CROSSING_COLUMNS for y in range(-63, OPENING_TO + 1)}
+    assert writes[bed] == AIR
+    assert not {cell for cell in opening if (present | writes).get(cell, AIR) != AIR}
+
+    snapshot = captured[-1]
+    opened = changed_capture(basin.site, snapshot, writes)
+    assert changed_capture(basin.site, opened, replaced_states(plan)) == snapshot
 
 
 def verify_containment(basin):
@@ -284,7 +312,9 @@ def verify(runtime, target, road_jar):
     with private_site(target) as site:
         verify_removing_channel_at_opening(Basin(runtime / "ae", site.resolve(strict=True), road_jar))
     with private_site(target) as site:
-        verify_guard_refusal(Basin(runtime / "ae", site.resolve(strict=True), road_jar, opening_from=-63))
+        verify_opening_through_clay(
+            Basin(runtime / "ae", site.resolve(strict=True), road_jar, opening_from=-63)
+        )
 
 
 if __name__ == "__main__":
