@@ -696,9 +696,27 @@ to solve either one alone, so run `ae solve --stale` and accept the review set. 
 captured ground, an earthwork whose own rows, openings and claims did not change proposes the
 same terrain edits.
 
-If you split one long earthwork into two, ground that it wrote between their new areas has to
-be [restored](#re-solve-from-saved-ground), and a restoration needs an area over it. Until then
-the solve stops with "No Area covers the terrain change".
+To split one long earthwork that has already written ground, that ground has to go back first.
+One of the two new earthworks is the old one, under its old name. All that it wrote outside its
+new area has to be restored, what lies in the other end's area included, and while the structure
+is in its `fits` the rows hold that ground where it is. An area over the middle does not help:
+the solve stops with "No Area covers the terrain change" or at the edge of that area.
+
+1. If the structure's design has blocks, design it without them, then solve, plan and apply, so
+   that none stand.
+2. Take the structure out of `fits`, then solve, plan and apply. The first ground comes back.
+3. Narrow the old earthwork to its end, add the other one, put the structure in both `fits` and
+   solve both. Plan and apply.
+4. Give the structure its blocks again.
+
+Keep the blocks out of the design until step 3 is accepted. With a block in the design, the old
+earthwork keeps its record of the ground there. The split still solves, and the solve that later
+removes the block can stop with "The work would leave ... without support".
+
+If the blocks have to stay standing, a split works when the structure can publish rows for one
+end alone and none of its blocks past that end stands where the earthwork filled or cut. Publish
+those rows, then solve, plan and apply the old earthwork. Narrow it to that end, add the other
+one, publish all the rows again, solve both, plan and apply. Otherwise keep one earthwork.
 
 ## Landscape work
 
