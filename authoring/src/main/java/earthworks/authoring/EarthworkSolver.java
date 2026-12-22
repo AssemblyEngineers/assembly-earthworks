@@ -100,7 +100,8 @@ final class EarthworkSolver implements Solver {
           placements,
           historyEdits.restorations(),
           historyEdits.sourceGuards());
-      return freeze(element, ground, edits, history, job, ByteBuffer.wrap(bytes.toByteArray()));
+      var frozen = ByteBuffer.wrap(bytes.toByteArray());
+      return freeze(element, ground, edits, history, job, frozen, fitted.outsideReports());
     } catch (Refusal refused) {
       return refused.stopped();
     } catch (IOException impossible) {
@@ -111,8 +112,9 @@ final class EarthworkSolver implements Solver {
     }
   }
 
-  /// What is left of the fits once their formations are installed: the geometry still to shape.
-  private record Fitted(List<FitReader> geometry) {}
+  /// What is left of the fits once their formations are installed: the geometry still to shape, and
+  /// what the solve report says of each formation with rows outside the Areas, in fit order.
+  private record Fitted(List<FitReader> geometry, List<String> outsideReports) {}
 
   /// Installs formation pins in fit order before shaping the rest of the fitted geometry. A
   /// formation whose rows are all outside the Areas stops the solve at its fit. One that has only
@@ -120,6 +122,7 @@ final class EarthworkSolver implements Solver {
   private static Fitted applyFittedFormations(
       List<FitReader.Saved> fits, Ground ground, Grade rules) {
     var geometry = new ArrayList<FitReader>();
+    var outsideReports = new ArrayList<String>();
     for (var saved : fits) {
       var fit = saved.fit();
       var formation = saved.require();
@@ -130,11 +133,16 @@ final class EarthworkSolver implements Solver {
       var decoded = formation.get();
       var subject = fit.subject(ground);
       var outside = rules.formation(decoded.rows(), decoded.openings(), subject);
-      if (outside.isPresent() && outside.get().isWholeFormation()) {
-        throw outside.get().refusal(fit.element().name(), subject);
+      if (outside.isEmpty()) {
+        continue;
       }
+      var name = fit.element().name();
+      if (outside.get().isWholeFormation()) {
+        throw outside.get().refusal(name, subject);
+      }
+      outsideReports.add(outside.get().report(fit.row(), name));
     }
-    return new Fitted(geometry);
+    return new Fitted(geometry, outsideReports);
   }
 
   /// Repairs and smooths intact ground, shapes the land, then pins basin beds to that candidate.
@@ -170,14 +178,16 @@ final class EarthworkSolver implements Solver {
     return candidate;
   }
 
-  /// Pairs the checked payload with its proposed history for review.
+  /// Pairs the checked payload with its proposed history for review. The Engine sets no length on a
+  /// summary, so it names every fit that has rows outside the Areas.
   private static Solution freeze(
       Element element,
       Ground ground,
       TerrainEdits edits,
       SolveHistory history,
       Job job,
-      ByteBuffer payload)
+      ByteBuffer payload,
+      List<String> outsideReports)
       throws IOException {
     long cutVolume = 0;
     long fillVolume = 0;
@@ -201,6 +211,9 @@ final class EarthworkSolver implements Solver {
             + ", retained trees "
             + edits.vegetation().stops().size()
             + ".";
+    for (String report : outsideReports) {
+      summary += " " + report;
+    }
     var storeFile =
         new StoreFile(CapturedStore.ground(element.name()), history.encodeProposal(payload));
     return new Solution(
