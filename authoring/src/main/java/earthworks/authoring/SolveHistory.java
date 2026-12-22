@@ -287,8 +287,9 @@ final class SolveHistory {
         var target = defaults.forWrite(run.material(), new Cell(row.x(), row.z(), run.low()));
         for (long y = run.low(); y <= run.high(); y++) {
           var captured = touch(survey, row.x(), (int) y, row.z(), target);
-          if (!fillAllows(survey, captured.block())) {
-            guardRecorded(survey, new Cell(row.x(), row.z(), (int) y), captured, target);
+          var cell = new Cell(row.x(), row.z(), (int) y);
+          if (needsGuard(survey, cell, captured, fillAllows(survey, captured.block()))) {
+            guardRecorded(survey, cell, captured, target);
           }
         }
       }
@@ -303,9 +304,9 @@ final class SolveHistory {
     for (long y = (long) row.targetY() + 1; y <= row.intactY(); y++) {
       var previous = column == null ? null : column.writes().get((int) y);
       var captured = touch(survey, row.x(), (int) y, row.z(), CLEAR);
-      if (cutAllows(survey, captured.block()) || held(survey, row.x(), (int) y, row.z())) continue;
       var cell = new Cell(row.x(), row.z(), (int) y);
-      if (placementCells.contains(cell)) continue;
+      boolean ordinary = cutAllows(survey, captured.block());
+      if (!needsGuard(survey, cell, captured, ordinary) || placementCells.contains(cell)) continue;
       if (previous != null
           && !captured.equals(column.original(cell.y()))
           && matchesFormerPlanting(cell, captured, previous)) {
@@ -339,7 +340,8 @@ final class SolveHistory {
     for (var clear : clears) {
       var cell = clear.cell();
       var captured = touch(survey, cell.x(), cell.y(), cell.z(), CLEAR);
-      if (!clear.material().block().equals(captured.block())) {
+      boolean ordinary = clear.material().block().equals(captured.block());
+      if (needsGuard(survey, cell, captured, ordinary)) {
         guardRecorded(survey, cell, captured, CLEAR);
       }
     }
@@ -351,7 +353,7 @@ final class SolveHistory {
       var cell = placement.cell();
       var target = defaults.forWrite(placement.material(), cell);
       var captured = touch(survey, cell.x(), cell.y(), cell.z(), target);
-      if (!fillAllows(survey, captured.block())) {
+      if (needsGuard(survey, cell, captured, fillAllows(survey, captured.block()))) {
         guardRecorded(survey, cell, captured, target);
       }
     }
@@ -364,6 +366,25 @@ final class SolveHistory {
 
   static boolean fillAllows(HistoryRules rules, String block) {
     return cutAllows(rules, block) || block.startsWith("minecraft:") && Forest.organism(block);
+  }
+
+  /// Whether a recorded write needs a source guard: the lowerer's ordinary guard does not admit
+  /// what stands there, or a structure is giving the cell back. Such a cell takes a guard for
+  /// whatever stands there, air included, since the plan otherwise lets the structure's yielding
+  /// restoration take the cell from a write of air. No guard can name water that flows. A held cell
+  /// takes no guard.
+  private static boolean needsGuard(
+      HistoryRules rules, Cell cell, BlockState captured, boolean ordinaryAdmits) {
+    var claim = rules.claim(cell.x(), cell.y(), cell.z());
+    if (claim.isEmpty()) {
+      return !ordinaryAdmits;
+    }
+    return claim.get().holding() == Formation.Holding.GIVING_BACK
+        && (!ordinaryAdmits || !flows(captured));
+  }
+
+  private static boolean flows(BlockState state) {
+    return WaterBodies.SOURCE.block().equals(state.block()) && !WaterBodies.SOURCE.equals(state);
   }
 
   /// Collects the source guard that a recorded write needs, if any.
@@ -379,12 +400,16 @@ final class SolveHistory {
   ///
   /// A held cell takes no guard and stops nothing: the structure wins it in the plan, and naming
   /// its block would change the solved payload once it stands. A cell being given back takes a
-  /// guard for whatever stands there, so that the plan replaces the structure's block.
+  /// guard for whatever stands there, even its target, so that the plan replaces the structure's
+  /// block and the structure's restoration does not take the cell.
   private Optional<SourceGuard> requireGuard(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, BlockState target) {
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
     if (held(rules, cell.x(), cell.y(), cell.z())) {
       return Optional.empty();
+    }
+    if (claim.isPresent() && !flows(captured)) {
+      return Optional.of(new SourceGuard(cell, captured, true));
     }
     boolean unchanged = isOriginal(rules, original, captured);
     boolean atTarget = captured.equals(target) || unchanged && original.equals(target);
@@ -394,11 +419,12 @@ final class SolveHistory {
     if (rules.guardsPredecessor(captured) && !unchanged) {
       return Optional.of(new SourceGuard(cell, captured));
     }
-    // Only a water source can guard a cell of water, claimed or not.
-    if (claim.isPresent() && !unchanged && !WaterBodies.SOURCE.block().equals(captured.block())) {
-      return Optional.of(new SourceGuard(cell, captured, true));
-    }
-    throw new Refusal(
+    throw cannotReplace(rules, cell, captured, target);
+  }
+
+  private static Refusal cannotReplace(
+      HistoryRules rules, Cell cell, BlockState captured, BlockState target) {
+    return new Refusal(
             "The planned change cannot replace "
                 + describe(captured)
                 + " with "

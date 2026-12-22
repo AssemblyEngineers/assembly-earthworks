@@ -404,8 +404,9 @@ The earthwork that fits the formation treats them as follows.
   earthwork's fill.
 - It keeps its ordinary writes at held cells. Where the structure's blocks win them, the plan
   skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
-- At a cell being given back it guards its write against the block that stands there, so the
-  same plan replaces it with the earthwork's ground.
+- At a cell being given back it guards its write against the block that stands there, even air
+  or the block it writes, so the same plan replaces it with the earthwork's ground and the
+  structure's restoration does not take the cell.
 - It does not restore its own saved ground over a held cell. At a cell being given back whose
   claim names another original than the saved one, it restores the saved one even where the
   cell already shows it, so that the structure's restoration does not take its place.
@@ -723,9 +724,9 @@ keeps the same cut extent and ordinary guards elsewhere.
 Ordinary unguarded writes keep their existing layouts,
 typically AEWS v3, v4 with openings or v5 with restorations. Water-only guards use v6.
 
-AEWS v8 keeps the v7 layout and admits any predecessor in a source guard, apart from water
-that is not a source. Earthworks writes it only when a cell that a structure is giving back
-needs such a guard.
+AEWS v8 keeps the v7 layout and admits any predecessor in a source guard, air included, apart
+from water that is not a source. Earthworks writes it only for a write at a cell that a
+structure is giving back.
 
 AEFM is the formation file that a structure publishes. Its integers are signed and
 big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each
