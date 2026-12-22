@@ -47,7 +47,7 @@ final class Structure implements Solver {
           .at(pointsSubject);
     }
     var radii = CornerRadii.read(structure, points.size(), "Structure points", problem.bounds());
-    var line = new Line(points, radii);
+    var line = layLine(structure, points, radii, problem.bounds());
     int level = Math.toIntExact(points.getFirst().y());
     var crossing = line.crossing();
     if (crossing.isPresent()) {
@@ -72,6 +72,31 @@ final class Structure implements Solver {
         ByteBuffer.wrap(payload.toByteArray()),
         summary(SiteDefaults.read(problem)),
         List.of());
+  }
+
+  /// Lays the line, or stops at the member to change: `radius` when the points can be laid with
+  /// sharp corners, and `points` when they cannot.
+  private static Line layLine(
+      Element structure, List<Position> points, List<Long> radii, Box where) {
+    try {
+      return new Line(points, radii);
+    } catch (IllegalArgumentException unfit) {
+      if (canBeLaidSharp(points)) {
+        throw new Refusal("The structure's corner radii do not fit its line.", where)
+            .at(new StopSubject(structure.name(), CornerRadii.MEMBER));
+      }
+      throw new Refusal("The structure's points cannot be laid as a line.", where)
+          .at(new StopSubject(structure.name(), POINTS));
+    }
+  }
+
+  private static boolean canBeLaidSharp(List<Position> points) {
+    try {
+      Line.sharp(points);
+      return true;
+    } catch (IllegalArgumentException unfit) {
+      return false;
+    }
   }
 
   /// Names the vegetation policy the structure was laid under, in the words of the site settings.
