@@ -84,11 +84,16 @@ final class Landscape {
         || y > Math.min(before, after) && y <= after + grade.clearanceAbove[column];
   }
 
+  /// Keeps vegetation that Areas, keep and protections put out of reach, and what a fitted column
+  /// holds below both its formation and the intact ground. A raised formation fills the space above
+  /// that ground, so the vegetation there is cleared as in any other filled column.
   boolean exempt(ForestCell position) {
     int column = column(position);
     return column < 0
         || !surveyedGround.writable(column, position.y())
-        || grade.isFittedFormation[column] && position.y() <= grade.pinnedTopY[column];
+        || grade.isFittedFormation[column]
+            && position.y()
+                <= Math.min(grade.pinnedTopY[column], surveyedGround.intactTopY[column]);
   }
 
   /// Plans whole-tree clearance and planting while preserving supported leaves.
