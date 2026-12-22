@@ -62,7 +62,8 @@ final class Payload {
   /// room for the advice stands alone.
   static LoweringRefusal corrupt(String reason) {
     String sentence = "Saved solution is damaged: " + reason + ".";
-    String advised = sentence + " Delete the Saved solution and Saved ground, then solve again.";
+    String advised =
+        sentence + " Restore both files of the last applied plan, or delete both and solve again.";
     return new LoweringRefusal(advised.length() <= MAX_REFUSAL_LENGTH ? advised : sentence);
   }
 

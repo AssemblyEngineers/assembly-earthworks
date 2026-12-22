@@ -1798,7 +1798,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
         solved.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
         assert_stale_plan(ae, site, plan[1:])
         solved.write_bytes(with_extra_byte(data))
-        rejected("AE3003", "Delete the Saved solution and Saved ground, then solve again.")
+        rejected("AE3003", "Restore both files of the last applied plan, or delete both and solve again.")
         solved.unlink()
         verify_terrace(ae, site, plan[1:])
 
