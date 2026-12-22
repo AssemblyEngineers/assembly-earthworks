@@ -276,13 +276,16 @@ modules from `build/api-repository/`. That directory holds no Engine APIs. A bui
 ### Check radii, stop and read site settings
 
 A dependent's solver can use the same radius check, stops and site settings as Earthworks.
-These exports are newer than 0.1.0.
+These exports are new in 0.1.1.
 
 - [`CornerRadii.read`](authoring/src/main/java/earthworks/authoring/CornerRadii.java) reads
-  the `radius` member of a line and returns one radius for each point. Declare
-  `CornerRadii.MEMBER` on your kind as an optional list of integers and label it
-  **Corner radii**, the name the stop uses. A list of the wrong length, or an entry below `0`
-  or above `CornerRadii.MAX_RADIUS`, raises a `Refusal` that names the member.
+  the `radius` member of a line and returns one radius for each point. Declare the member in
+  your engine part as an optional list of integers with `new Name("radius")`, and label it
+  **Corner radii**, the name the stop uses. The engine part cannot see this class, so only your
+  authoring part can use `CornerRadii.MEMBER`. A list of the wrong length, or an entry below
+  `0` or above `CornerRadii.MAX_RADIUS`, raises a `Refusal` that names the member. The read
+  does not know the lengths of the line's legs: `new Line(points, radii)` throws
+  `IllegalArgumentException` for an arc that does not fit them.
 - [`Refusal`](authoring/src/main/java/earthworks/authoring/Refusal.java) holds a reason, an
   inclusive box and, after `at`, the member to change. Catch it in your solver and return
   `stopped()` as the outcome.
@@ -295,15 +298,16 @@ These exports are newer than 0.1.0.
 try {
   var radii = CornerRadii.read(element, points.size(), "Path points", problem.bounds());
   var clearing = SiteDefaults.read(problem).clearPolicy();
-  return propose(points, radii, clearing);
+  return propose(layLine(points, radii), clearing);
 } catch (Refusal refused) {
   return refused.stopped();
 }
 ```
 
-Here `propose` stands for your own solver. The road fixture's
-[structure](tests/road/authoring/src/main/java/fixture/road/authoring/Structure.java) is a
-complete one.
+Here `propose` stands for your own solver, and `layLine` for a method that turns the
+exception of a line that cannot be laid into a `Refusal`. The road fixture's
+[structure](tests/road/authoring/src/main/java/fixture/road/authoring/Structure.java) has
+both.
 
 ### Compatibility
 

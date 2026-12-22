@@ -123,17 +123,31 @@ final class DependentExportsTest {
   class SiteSettings {
     @Test
     void readsTheEarthworksGroupForAnElementOfAnotherComponent() {
+      // Every value differs, so that a setting read under another's name shows.
       settings.put("cut_slope", new Rational(1, 2));
+      settings.put("fill_slope", new Rational(1, 4));
+      settings.put("bench_every", 5L);
+      settings.put("bench_width", 6L);
+      settings.put("shore_hold", 7L);
+      settings.put("shore_blend", 8L);
+      settings.put("edge_smooth", 9L);
       settings.put("clear", 1);
       settings.put("replant", 1);
       settings.put("extra_natural", List.of("minecraft:moss_block"));
 
-      var site = SiteDefaults.read(problem);
-
-      assertEquals(new Rational(1, 2), site.cutSlope());
-      assertEquals(SiteDefaults.ClearPolicy.ALL, site.clearPolicy());
-      assertEquals(SiteDefaults.ReplantPolicy.NONE, site.replantPolicy());
-      assertEquals(List.of("minecraft:moss_block"), site.extraNatural());
+      var expected =
+          new SiteDefaults(
+              new Rational(1, 2),
+              new Rational(1, 4),
+              5,
+              6,
+              7,
+              8,
+              9,
+              SiteDefaults.ClearPolicy.ALL,
+              SiteDefaults.ReplantPolicy.NONE,
+              List.of("minecraft:moss_block"));
+      assertEquals(expected, SiteDefaults.read(problem));
     }
 
     @Test
@@ -169,6 +183,29 @@ final class DependentExportsTest {
           stop.reason());
       assertEquals(SITE, stop.box());
       assertEquals(Optional.of(new StopSubject(GATE, CornerRadii.MEMBER, 0)), stop.subject());
+    }
+  }
+
+  @Nested
+  class Lines {
+    @Test
+    void radiusTooLargeForItsLegsStopsAtTheRadii() {
+      members.put("radius", List.of(7L));
+
+      var stop = onlyStop(solve());
+
+      assertEquals("The structure's corner radii do not fit its line.", stop.reason());
+      assertEquals(Optional.of(new StopSubject(GATE, CornerRadii.MEMBER)), stop.subject());
+    }
+
+    @Test
+    void pointsThatCannotBeLaidSharpStopAtThePoints() {
+      members.put("points", List.of(new Position(2, -61, 2), new Position(2, -50, 2)));
+
+      var stop = onlyStop(solve());
+
+      assertEquals("The structure's points cannot be laid as a line.", stop.reason());
+      assertEquals(Optional.of(new StopSubject(GATE, new Name("points"))), stop.subject());
     }
   }
 
