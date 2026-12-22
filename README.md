@@ -373,7 +373,8 @@ restoration names a cell the new design no longer writes. Put its `original` ove
 `predecessor` the same way. A cell that already shows its original is released instead.
 
 The store binds to your payload by digest and to the height of the site bounds. Keep the two
-together: a solve that finds only one of them, or two that do not match, stops. Every solve
+together: a solve that finds only one of them, or two that do not match, stops unless the
+payload [cannot be read](#when-your-payload-cannot-be-read). Every solve
 must write the whole structure, since a tracked cell that it leaves out is restored. If both
 files are deleted while the structure stands, the original ground is lost: the next solve takes
 the structure's own blocks for it, or stops at one that is not at its target.
@@ -387,6 +388,34 @@ check that the blocks left in place stay supported.
 The road fixture's [pier](tests/road/authoring/src/main/java/fixture/road/authoring/Pier.java)
 and its [lowerer](tests/road/engine/src/main/java/fixture/road/PierLowerer.java) do this, and
 `planTest` moves the pier in the real runtime.
+
+#### When your payload cannot be read
+
+Earthworks cannot tell whether your payload is readable, so your component has to. Make your
+lowerer refuse a payload of another type or version, or with an incomplete or wrong checksum,
+with `new LoweringRefusal("stale_solution")`. The Engine runs no solver while a lowerer
+refuses in other words. In your solver, run the same check and open the history of such a
+payload with `openWithoutDigestCheck`, which takes the arguments of `open`.
+
+```java
+boolean unreadable = element.has(SOLVED) && !readable(element.dataFile(SOLVED));
+var history =
+    unreadable
+        ? GroundHistory.openWithoutDigestCheck(problem, SOLVED, store, replaceable)
+        : GroundHistory.open(problem, SOLVED, store, replaceable);
+```
+
+Here `readable` stands for your own check. `openWithoutDigestCheck` loads the store without
+comparing the digest. It still stops when only one of the two files exists, when the store is
+damaged or from a later version of Earthworks, and at a block that does not fit its record,
+with the [messages that an earthwork gets](#when-a-saved-file-cannot-be-read).
+
+Do not call it for a payload that passes your check. A digest that does not match then means
+that one file was restored without the other, and `open` stops. Do not call it to get past
+another stop of `open` either. Whatever your solver would have read from the payload counts as
+absent, so do not remove a block that only the payload could show to be yours. Nothing shows
+that the store came from the same solve as an unreadable payload, and a cell that an older store
+does not list is taken as never written.
 
 ### Claim the cells a structure holds
 
@@ -698,6 +727,9 @@ earlier work is still present, and preserves the evidence if you accept a new so
 before its plan takes effect. An independent change outside those states stops the solve.
 Re-solving the same design with the same inputs is deterministic.
 
+A solved payload that [cannot be read](#when-a-saved-file-cannot-be-read) is the one case in
+which the ground is used without the digest comparison.
+
 When a new design leaves a tracked cell unwritten, Earthworks releases it if the capture
 already shows its exact original and no fitted structure claims the cell, or if a structure
 that is giving the cell back claims that same original. Otherwise it proposes a restoration,
@@ -856,6 +888,52 @@ accepted solve. In Studio, **Review changes** and **Restore checkpoint** can rec
 from a checkpoint that includes the accepted pair. The automatic checkpoint before
 acceptance contains the earlier files. Recovering the pair preserves the evidence
 needed to restore ground the current design no longer touches.
+
+### When a saved file cannot be read
+
+The messages call `data/solved/<element>.solved` the Saved solution and
+`data/stores/earthworks/<element>/ground.aeground` the Saved ground. A dependent's ground file
+is in its own component's folder under `data/stores`. Do not delete either file unless a
+message says to.
+
+A plan reports `AE3005 stale` for a Saved solution of another file type or version, as after a
+downgrade, or with an incomplete or wrong checksum, as after a bad merge. Solve the element
+again. While a solution is stale the Engine solves one element alone only when every other
+stale element names it, as an earthwork names what it fits, so solve the unreadable one before
+other elements. When two or more are stale, as after a downgrade, run `ae solve --stale`, which
+solves them as one review set.
+
+That solve reads the Saved ground without comparing it with the file it cannot read, and checks
+the blocks against the ground's records as usual. The Saved solution also records which trees
+the earthwork planted and which older restorations are finished. Without it a solve stops
+rather than guess:
+
+- "Restore the Saved solution and Saved ground from version control. The Saved solution cannot
+  be read, so Earthworks cannot tell whether it planted this block." The solve would have
+  removed or replaced a tree that only the Saved solution identifies, such as former planting
+  under `replant = none`, or planting saved by a version that stored no prediction of its
+  applied state. If you have no readable pair to restore, delete both files and solve again.
+  The blocks that stand there then count as original ground.
+- "This block changed since the Saved solution was accepted." This can also name a cell that an
+  older version restored and that other ground has taken since. Put the block that the message
+  expects back, or restore both files.
+
+A plan that reports "Saved solution is damaged" has a file whose checksum is right and whose
+content breaks the format. No solve runs until it is gone. Restore both files from version
+control, or delete the Saved solution and the Saved ground and solve again, after which the
+blocks that stand there now count as original ground. A sentence that leaves no room for the
+advice within 200 characters comes without it.
+
+A solve stops with the following when it cannot use the Saved ground. Each message starts with
+what to do.
+
+| Message starts with | What happened and what to do |
+| --- | --- |
+| Restore the Saved ground paired with the Saved solution, or the reverse | Only one of the two files exists. Recover the pair. |
+| Restore the Saved solution and Saved ground from the same commit | Both can be read and do not belong together, because one was restored or merged without the other. Restore both from one commit. |
+| Restore the Saved solution and Saved ground from version control. If you cannot | The Saved ground is damaged. Restore both. When that is not possible, delete both and solve again. The blocks that stand there then count as original ground, so a later removal does not bring back what the earthwork first replaced. |
+| Update Earthworks | A later version of Earthworks wrote the Saved ground. Update the component that Engine and Studio use, or restore both files from before that version wrote them. |
+| Saved ground could not be loaded, ending in "height interval changed" | The Y range of the site bounds differs from the one saved. Put the bounds back. |
 
 The old-format store at `.ae/stores/earthworks` is shared by all earthworks in the site.
 In Studio, **Show folder** reveals the store and **Open receipt** opens the selected
