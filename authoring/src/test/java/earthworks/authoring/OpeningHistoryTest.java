@@ -716,4 +716,44 @@ final class OpeningHistoryTest {
     assertEquals(firstGround, ground());
     assertRollsBackToTheFirstGround();
   }
+
+  /// One leaf and a vine of the tree are in the opening with the trunk.
+  @Test
+  void openingTakesTheLeafAndTheVineOfAFelledTreeInIt() throws Exception {
+    var tree = plantTree();
+    var vine = new Position(5, 7, 4);
+    put(vine, "minecraft:vine");
+    fit(culvert(5, SURFACE, 7));
+
+    plan();
+
+    assertOpen(5, SURFACE, 7);
+    assertFelled(tree);
+    assertEquals(Ground.AIR, at(vine));
+    assertRollsBackToTheFirstGround();
+  }
+
+  /// The sides are steep enough that the water beside the embankment is not filled.
+  @Test
+  void plantAboveTheSurfaceBesideWaterDoesNotStopTheOpening() throws Exception {
+    world.allowSlopes(5);
+    world.allowShoreChange();
+    var mushroom = new Position(4, SURFACE + 1, 5);
+    put(mushroom, "minecraft:brown_mushroom");
+    put(new Position(3, SURFACE + 1, 5), "minecraft:water");
+    fit(culvert(4, SURFACE, 7));
+
+    plan();
+
+    assertEquals(Ground.AIR, at(mushroom));
+  }
+
+  @Test
+  void airBelowTheSurfaceBesideWaterDoesNotStopTheOpening() throws Exception {
+    put(new Position(5, 3, 5), Ground.AIR);
+    put(new Position(6, 3, 5), "minecraft:water");
+    fit(undercroft(2, 3));
+
+    solve();
+  }
 }
