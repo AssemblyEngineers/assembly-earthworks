@@ -1491,6 +1491,69 @@ PLANTS_UNDER_ROAD = {
 }
 
 
+class RaisedRoad:
+    """A road fixture site whose earthwork fits a road raised over grass, tall grass and a tree."""
+
+    def __init__(self, ae, target, directory, road_jar):
+        self.ae = ae
+        self.site = road_site(ae, target, directory, road_jar)
+        self.registry, untouched = world(
+            self.site,
+            "stone",
+            extra={
+                GRASS_PLANT["block"]: PLANT_FAMILY,
+                TALL_GRASS: TALL_PLANT_FAMILY,
+                OAK_LOG["block"]: tree_block({"axis": ["x", "y", "z"]}, {"axis": "y"}),
+                OAK_LEAF["block"]: tree_block(
+                    {
+                        "distance": [str(value) for value in range(1, 8)],
+                        "persistent": ["false", "true"],
+                        "waterlogged": ["false", "true"],
+                    },
+                    LEAF_DEFAULT,
+                ),
+            },
+        )
+        self.pristine = changed_capture(self.site, untouched, PLANTS_UNDER_ROAD)
+        (self.site / "grade.ae").write_text(
+            "earthwork grade {\n"
+            "  areas = [{ box = { min = [0,-64,0] max = [15,-44,15] } }]\n"
+            "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
+        )
+
+    def publish(self, capture, level, openings=(), opening_to=None):
+        """Solves and accepts the road's formation at this level."""
+        stations = [[x, level, z] for x, z in RAISED_ROAD]
+        opened = ""
+        if openings:
+            opened = f" openings = {json.dumps(openings)} opening_to = {opening_to}"
+        (self.site / "road.ae").write_text(f"fixture_road road {{ stations = {stations}{opened} }}\n")
+        self._accept(capture, "road", "stations", "roadfixture", "formation")
+
+    def earthwork(self, capture, *silent):
+        """Solves the earthwork and plans it, returning the plan.
+
+        `silent` names the elements besides the road, which builds no blocks of its own, that
+        write nothing.
+        """
+        self._accept(capture, "grade", "earthwork", "earthworks", "solved")
+        inputs = "--registry", self.registry, "--snapshot", capture
+        event = run(self.ae, self.site, "plan", *inputs)[-1]
+        found = [(f["code"], f["name"]) for f in event["findings"]]
+        assert event["event"] == "finished", event
+        assert found == [("AE5007", name) for name in (*silent, "road")], event
+        return self.site / event["path"]
+
+    def _accept(self, capture, element, solver, component, member):
+        inputs = "--registry", self.registry, "--snapshot", capture
+        result = run(
+            self.ae, self.site, "solve", element, "--component", component, "--solver", solver,
+            *inputs,
+        )[-1]["result"]
+        assert result["outcome"] == "done" and not result["report"]["stops"], result
+        accept_fixture(self.site, result, element, member, component)
+
+
 def verify_raised_formation(runtime, target, road_jar):
     """A road raised over grass, tall grass and a tree clears them, and rolls back to them.
 
@@ -1499,60 +1562,9 @@ def verify_raised_formation(runtime, target, road_jar):
     """
     for level in (-60, -58):
         with tempfile.TemporaryDirectory() as tmp:
-            ae = runtime / "ae"
-            site = road_site(ae, target, Path(tmp), road_jar)
-            registry, untouched = world(
-                site,
-                "stone",
-                extra={
-                    GRASS_PLANT["block"]: PLANT_FAMILY,
-                    TALL_GRASS: TALL_PLANT_FAMILY,
-                    OAK_LOG["block"]: tree_block({"axis": ["x", "y", "z"]}, {"axis": "y"}),
-                    OAK_LEAF["block"]: tree_block(
-                        {
-                            "distance": [str(value) for value in range(1, 8)],
-                            "persistent": ["false", "true"],
-                            "waterlogged": ["false", "true"],
-                        },
-                        LEAF_DEFAULT,
-                    ),
-                },
-            )
-            pristine = changed_capture(site, untouched, PLANTS_UNDER_ROAD)
-            stations = [[x, level, z] for x, z in RAISED_ROAD]
-            (site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
-            (site / "grade.ae").write_text(
-                "earthwork grade {\n"
-                "  areas = [{ box = { min = [0,-64,0] max = [15,-44,15] } }]\n"
-                "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
-            )
-
-            def plan(capture, element, solver, component, member):
-                """Solves and accepts one element, the road's formation or the earthwork."""
-                inputs = "--registry", registry, "--snapshot", capture
-                result = run(
-                    ae, site, "solve", element, "--component", component, "--solver", solver,
-                    *inputs,
-                )[-1]["result"]
-                assert result["outcome"] == "done" and not result["report"]["stops"], result
-                accept_fixture(site, result, element, member, component)
-
-            def earthwork(capture, *silent):
-                """Solves the earthwork and plans it, returning the plan.
-
-                `silent` names the elements besides the road, which builds no blocks of its own,
-                that write nothing.
-                """
-                plan(capture, "grade", "earthwork", "earthworks", "solved")
-                inputs = "--registry", registry, "--snapshot", capture
-                event = run(ae, site, "plan", *inputs)[-1]
-                found = [(f["code"], f["name"]) for f in event["findings"]]
-                assert event["event"] == "finished", event
-                assert found == [("AE5007", name) for name in (*silent, "road")], event
-                return site / event["path"]
-
-            plan(pristine, "road", "stations", "roadfixture", "formation")
-            raised = earthwork(pristine)
+            road = RaisedRoad(runtime / "ae", target, Path(tmp), road_jar)
+            road.publish(road.pristine, level)
+            raised = road.earthwork(road.pristine)
             changes = planned_changes(raised)
             under = replaced_states(raised)
             expected = {
@@ -1561,12 +1573,48 @@ def verify_raised_formation(runtime, target, road_jar):
             }
             assert {cell: changes[cell] for cell in PLANTS_UNDER_ROAD} == expected, changes
 
-            applied = changed_capture(site, pristine, changes)
-            assert planned_changes(earthwork(applied, "grade")) == {}
-            assert changed_capture(site, applied, under) == pristine
+            applied = changed_capture(road.site, road.pristine, changes)
+            assert planned_changes(road.earthwork(applied, "grade")) == {}
+            assert changed_capture(road.site, applied, under) == road.pristine
             print(
                 "raised formation: road raised", level + 61, "block(s),", len(changes),
                 "cells changed, plants and tree restored",
+            )
+
+
+def verify_opening_after_build(runtime, target, road_jar):
+    """A road on an embankment gets a culvert after it is built.
+
+    The embankment is planned over grass, tall grass and a tree, and then an opening goes through
+    two of the road's columns, from the surface up in one run and from below it in the other. The
+    opening takes the earthwork's own fill. Rolling back needs a server, so writing each plan's
+    recorded states back, newest first, stands in for it.
+    """
+    level, opening_to = -56, -58
+    for opening_from in (-61, -62):
+        with tempfile.TemporaryDirectory() as tmp:
+            road = RaisedRoad(runtime / "ae", target, Path(tmp), road_jar)
+            road.publish(road.pristine, level)
+            raised = road.earthwork(road.pristine)
+            built = changed_capture(road.site, road.pristine, planned_changes(raised))
+
+            culvert = [[x, opening_from, z] for x, z in RAISED_ROAD if x in (7, 8)]
+            road.publish(built, level, culvert, opening_to)
+            opened = road.earthwork(built)
+            changes = planned_changes(opened)
+            cells = {
+                (x, y, z) for x, _, z in culvert for y in range(opening_from, opening_to + 1)
+            }
+            assert {cell: changes[cell] for cell in cells} == {c: AIR for c in cells}, changes
+
+            applied = changed_capture(road.site, built, changes)
+            assert planned_changes(road.earthwork(applied, "grade")) == {}
+            unrolled = changed_capture(road.site, applied, replaced_states(opened))
+            assert unrolled == built, "rolling back the opening should give the embankment back"
+            assert changed_capture(road.site, unrolled, replaced_states(raised)) == road.pristine
+            print(
+                "opening after build: from Y", opening_from, len(changes),
+                "cells changed, embankment and first ground restored",
             )
 
 
@@ -1736,6 +1784,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_staged_pier(runtime, site, road_jar)
             verify_claimed_cells(runtime, site, road_jar)
             verify_raised_formation(runtime, site, road_jar)
+            verify_opening_after_build(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
