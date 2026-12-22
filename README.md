@@ -648,6 +648,13 @@ a captured donor box and `replant_slope` to limit destination grade. With `clear
 set `replant = match` on the element to enable matching. Vegetation recognition uses
 the pinned vanilla traits. Keep unrecognized vegetation in `keep` to protect it.
 
+Under a fitted formation the earthwork leaves vegetation alone only up to the lower of the
+formation's top and the intact ground. Where a formation is raised, the plants in the space it
+fills are removed and the trees there are felled whole, as in any other filled column, and a
+tree that cannot be taken whole stops the solve with the usual reason. Nothing is replanted on
+a formation. Logs, leaves and plants that someone placed there without a claim are treated the
+same way. A structure keeps its own through [claims](#claim-the-cells-a-structure-holds).
+
 ### Re-solve from saved ground
 
 Keep `data/solved/<element>.solved` paired with

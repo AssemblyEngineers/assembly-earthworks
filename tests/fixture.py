@@ -1303,6 +1303,110 @@ def verify_platform_moved_down(runtime, target):
         print("platform moved down:", len(cut), "cells cut over its own fill, plants restored")
 
 
+def tree_block(properties, default):
+    return {
+        "mod": "minecraft",
+        "states": {"default": default, "properties": properties},
+        "traits": {"block_entity": False},
+    }
+
+
+OAK_LOG = {"block": "minecraft:oak_log", "properties": {"axis": "y"}}
+LEAF_DEFAULT = {"distance": "7", "persistent": "false", "waterlogged": "false"}
+OAK_LEAF = {"block": "minecraft:oak_leaves", "properties": {**LEAF_DEFAULT, "distance": "1"}}
+# The road's columns and, above the dirt that ends at Y -61, the plants that stand on them. One
+# leaf of the tree hangs beside the road.
+RAISED_ROAD = [(x, z) for x in range(6, 10) for z in range(6, 9)]
+PLANTS_UNDER_ROAD = {
+    (7, -60, 7): GRASS_PLANT,
+    (8, -60, 6): {"block": TALL_GRASS, "properties": {"half": "lower"}},
+    (8, -59, 6): {"block": TALL_GRASS, "properties": {"half": "upper"}},
+    **{(7, y, 8): OAK_LOG for y in (-60, -59, -58)},
+    (7, -57, 8): OAK_LEAF,
+    (6, -58, 8): OAK_LEAF,
+    (5, -58, 8): {**OAK_LEAF, "properties": {**LEAF_DEFAULT, "distance": "2"}},
+}
+
+
+def verify_raised_formation(runtime, target, road_jar):
+    """A road raised over grass, tall grass and a tree clears them, and rolls back to them.
+
+    The road is raised one block and then three. It solves again over its own fill. Rolling back
+    needs a server, so writing the plan's recorded states back stands in for it.
+    """
+    for level in (-60, -58):
+        with tempfile.TemporaryDirectory() as tmp:
+            ae = runtime / "ae"
+            site = road_site(ae, target, Path(tmp), road_jar)
+            registry, untouched = world(
+                site,
+                "stone",
+                extra={
+                    GRASS_PLANT["block"]: PLANT_FAMILY,
+                    TALL_GRASS: TALL_PLANT_FAMILY,
+                    OAK_LOG["block"]: tree_block({"axis": ["x", "y", "z"]}, {"axis": "y"}),
+                    OAK_LEAF["block"]: tree_block(
+                        {
+                            "distance": [str(value) for value in range(1, 8)],
+                            "persistent": ["false", "true"],
+                            "waterlogged": ["false", "true"],
+                        },
+                        LEAF_DEFAULT,
+                    ),
+                },
+            )
+            pristine = changed_capture(site, untouched, PLANTS_UNDER_ROAD)
+            stations = [[x, level, z] for x, z in RAISED_ROAD]
+            (site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
+            (site / "grade.ae").write_text(
+                "earthwork grade {\n"
+                "  areas = [{ box = { min = [0,-64,0] max = [15,-44,15] } }]\n"
+                "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
+            )
+
+            def plan(capture, element, solver, component, member):
+                """Solves and accepts one element, the road's formation or the earthwork."""
+                inputs = "--registry", registry, "--snapshot", capture
+                result = run(
+                    ae, site, "solve", element, "--component", component, "--solver", solver,
+                    *inputs,
+                )[-1]["result"]
+                assert result["outcome"] == "done" and not result["report"]["stops"], result
+                accept_fixture(site, result, element, member, component)
+
+            def earthwork(capture, *silent):
+                """Solves the earthwork and plans it, returning the plan.
+
+                `silent` names the elements besides the road, which builds no blocks of its own,
+                that write nothing.
+                """
+                plan(capture, "grade", "earthwork", "earthworks", "solved")
+                inputs = "--registry", registry, "--snapshot", capture
+                event = run(ae, site, "plan", *inputs)[-1]
+                found = [(f["code"], f["name"]) for f in event["findings"]]
+                assert event["event"] == "finished", event
+                assert found == [("AE5007", name) for name in (*silent, "road")], event
+                return site / event["path"]
+
+            plan(pristine, "road", "stations", "roadfixture", "formation")
+            raised = earthwork(pristine)
+            changes = planned_changes(raised)
+            under = replaced_states(raised)
+            expected = {
+                (x, y, z): DIRT if (x, z) in RAISED_ROAD and y <= level else AIR
+                for x, y, z in PLANTS_UNDER_ROAD
+            }
+            assert {cell: changes[cell] for cell in PLANTS_UNDER_ROAD} == expected, changes
+
+            applied = changed_capture(site, pristine, changes)
+            assert planned_changes(earthwork(applied, "grade")) == {}
+            assert changed_capture(site, applied, under) == pristine
+            print(
+                "raised formation: road raised", level + 61, "block(s),", len(changes),
+                "cells changed, plants and tree restored",
+            )
+
+
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
 CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
@@ -1468,6 +1572,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_dependent_history(runtime, site, road_jar)
             verify_staged_pier(runtime, site, road_jar)
             verify_claimed_cells(runtime, site, road_jar)
+            verify_raised_formation(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
