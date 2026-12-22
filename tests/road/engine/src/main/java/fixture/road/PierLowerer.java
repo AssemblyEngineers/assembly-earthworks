@@ -20,13 +20,26 @@ import org.assemblyengine.extension.api.space.Position;
 /// changed cell, new or vacated, the cell, the state to put there and the ID of the one block it
 /// may replace. A state is a block ID, a property count and each property's name and value.
 /// Integers are big-endian and a token is a length byte with that many ASCII characters.
+///
+/// Version 2 is an abutment's. Each cell starts with a byte that is 1 for a vacated one. Its blocks
+/// are structure parts, which win the cells that an earthwork shares. A vacated cell is yielding
+/// earth, so that the earthwork's ground replaces the block there.
 final class PierLowerer implements Lowerer {
   private static final Name SOLVED = new Name("solved");
-  private static final int VERSION = 1;
+  private static final int EARTH_VERSION = 1;
+  private static final int BODY_VERSION = 2;
 
+  private final Role body;
   private final Role earth;
 
+  /// A pier, whose blocks are firm earth.
   PierLowerer(Role earth) {
+    this(null, earth);
+  }
+
+  /// An abutment, whose blocks are parts of `body`.
+  PierLowerer(Role body, Role earth) {
+    this.body = body;
     this.earth = earth;
   }
 
@@ -35,10 +48,11 @@ final class PierLowerer implements Lowerer {
     var forms = new ArrayList<Form>();
     if (!element.has(SOLVED)) return forms;
     var payload = new Payload(element.dataFile(SOLVED));
-    if (payload.octet() != VERSION) {
+    if (payload.octet() != (body == null ? EARTH_VERSION : BODY_VERSION)) {
       throw new LoweringRefusal("The pier's saved solution has an unsupported version.");
     }
     for (int remaining = payload.integer(); remaining > 0; remaining--) {
+      boolean vacated = body != null && payload.octet() == 1;
       var at = new Position(payload.integer(), payload.integer(), payload.integer());
       var cell = new Box(at, at);
       var state = payload.state();
@@ -46,11 +60,16 @@ final class PierLowerer implements Lowerer {
       if ("minecraft:air".equals(state.block())) {
         forms.add(new Form.Removal(cell, over));
       } else {
-        var part = Part.earth(earth, "ground", state, Firmness.FIRM);
-        forms.add(new Form.GuardedSolid(cell, part, over));
+        forms.add(new Form.GuardedSolid(cell, part(state, vacated), over));
       }
     }
     return forms;
+  }
+
+  private Part part(BlockState state, boolean vacated) {
+    if (body == null) return Part.earth(earth, "ground", state, Firmness.FIRM);
+    if (vacated) return Part.earth(earth, "ground", state, Firmness.YIELDING);
+    return Part.of(body, "abutment", state);
   }
 
   /// A cursor over the solved bytes. The fixture trusts its own solver, so it checks no lengths.
