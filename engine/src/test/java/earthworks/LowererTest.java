@@ -58,7 +58,7 @@ final class LowererTest {
   private static final int UNKNOWN_FACE_BIT = 16;
   private static final int AEWS_MAGIC = 0x41455753;
   private static final String CLEAR_ADVICE =
-      " Delete the Saved solution and Saved ground, then solve again.";
+      " Restore both files of the last applied plan, or delete both and solve again.";
   private static final Design SITE =
       new Design(
           Fingerprints.CURRENT,
