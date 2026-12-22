@@ -577,6 +577,18 @@ final class Ground implements HistoryRules {
     }
   }
 
+  /// The state that stands at a cell now, which the intact survey can differ from.
+  BlockState standing(int x, int y, int z) {
+    try {
+      return capturedWorld.blockState(x, y, z);
+    } catch (IllegalStateException unknown) {
+      throw new Refusal(
+          "The ground capture is missing a block needed to remove a whole plant. "
+              + unknown.getMessage(),
+          cell(x, y, z));
+    }
+  }
+
   /// Records the exact captured state for plan preflight, including when the intact survey replayed
   /// an original here. The Engine does not record the survey's block ID reads.
   void observeCapturedState(int column, int y) {

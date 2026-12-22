@@ -29,15 +29,17 @@ record TerrainEdits(
   record Vegetation(
       boolean clearAll,
       Set<ForestCell> displaced,
+      Set<ForestCell> beyondOpenings,
       List<Placement> clears,
       List<Placement> plantings,
       Set<ForestCell> retainedAttachedData,
       List<Stop> stops) {
     static final Vegetation NONE =
-        new Vegetation(false, Set.of(), List.of(), List.of(), Set.of(), List.of());
+        new Vegetation(false, Set.of(), Set.of(), List.of(), List.of(), Set.of(), List.of());
 
     Vegetation {
       displaced = Collections.unmodifiableSet(new TreeSet<>(displaced));
+      beyondOpenings = Set.copyOf(beyondOpenings);
       clears = List.copyOf(clears);
       plantings = List.copyOf(plantings);
       retainedAttachedData = Set.copyOf(retainedAttachedData);
@@ -57,6 +59,7 @@ record TerrainEdits(
         new Vegetation(
             land.clearAll,
             land.displacedVegetation,
+            land.beyondOpenings,
             Landscape.toExactCellEdits(land.exactClears),
             Landscape.toExactCellEdits(land.planted),
             retained,

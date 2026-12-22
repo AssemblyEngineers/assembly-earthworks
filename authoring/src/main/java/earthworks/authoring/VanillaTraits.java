@@ -197,6 +197,19 @@ final class VanillaTraits {
           spruce_sapling sugar_cane sunflower sweet_berry_bush tall_grass torchflower white_tulip
           """);
 
+  /// The [#FOLIAGE] IDs that stand or hang as a column of any height, where the game can break the
+  /// rest once one cell goes. Each maps to the plant that its column grows. Two-block plants are
+  /// not listed, since a state's `half` names their other cell. This is a curated list.
+  static final Map<String, String> COLUMN_PLANTS =
+      Map.of(
+          "bamboo", "bamboo",
+          "big_dripleaf", "big_dripleaf",
+          "big_dripleaf_stem", "big_dripleaf",
+          "cactus", "cactus",
+          "cave_vines", "cave_vines",
+          "cave_vines_plant", "cave_vines",
+          "sugar_cane", "sugar_cane");
+
   /// Single-cell planting donors with propertyless states in the pinned capture.
   static final Set<String> SIMPLE_PLANTS =
       ids(

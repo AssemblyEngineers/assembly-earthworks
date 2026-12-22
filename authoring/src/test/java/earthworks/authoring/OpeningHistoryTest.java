@@ -15,6 +15,7 @@ import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.Stopped;
 import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,11 +70,14 @@ final class OpeningHistoryTest {
   }
 
   private void plant() {
-    var tallGrass = originalState("minecraft:tall_grass");
     put(GRASS, "minecraft:grass");
-    world.captureState(TALL_GRASS, tallGrass);
-    world.captureState(TALL_GRASS_TOP, new BlockState(tallGrass.block(), Map.of("half", "upper")));
+    world.captureState(TALL_GRASS, half("tall_grass", "lower"));
+    world.captureState(TALL_GRASS_TOP, half("tall_grass", "upper"));
     put(POPPY, "minecraft:poppy");
+  }
+
+  private static BlockState half(String plant, String half) {
+    return new BlockState("minecraft:" + plant, Map.of("half", half));
   }
 
   private void put(Position cell, String block) {
@@ -526,5 +530,190 @@ final class OpeningHistoryTest {
 
     assertTrue(stop.reason().contains("The opening touches water"), stop::reason);
     assertEquals(Ground.cell(5, 3, 5), stop.box());
+  }
+
+  /// A formation level with the ground, with one opening in the column at (5, 5) under it.
+  private static Formation.Builder undercroft(int fromY, int toY) {
+    return Formation.builder().column(5, 5, SURFACE, 0).opening(5, 5, fromY, toY);
+  }
+
+  /// Stands the blocks in the column at (5, 5), the first at `base`, and returns their cells.
+  private List<Position> stack(int base, List<BlockState> blocks) {
+    var cells = new ArrayList<Position>();
+    for (var block : blocks) {
+      var cell = new Position(5, base + cells.size(), 5);
+      world.captureState(cell, block);
+      cells.add(cell);
+    }
+    return cells;
+  }
+
+  /// The plant's cells are named from the bottom, and the opening holds only some of them.
+  @ParameterizedTest
+  @CsvSource({
+    "tall_grass:lower tall_grass:upper, 1, 2, 3",
+    "tall_grass:lower tall_grass:upper, 2, 1, 2",
+    "large_fern:lower large_fern:upper, 1, 2, 3",
+    "sunflower:lower sunflower:upper, 1, 2, 3",
+    "small_dripleaf:lower small_dripleaf:upper, 2, 1, 2",
+    "big_dripleaf_stem big_dripleaf_stem big_dripleaf, 1, 0, 1",
+    "big_dripleaf_stem big_dripleaf_stem big_dripleaf, 0, 2, 3",
+    "sugar_cane sugar_cane sugar_cane, 1, 0, 1",
+    "sugar_cane sugar_cane sugar_cane, 0, 2, 3",
+    "bamboo bamboo bamboo, 1, 0, 1",
+    "cactus cactus cactus, 0, 2, 3",
+    "cave_vines cave_vines_plant cave_vines_plant, 1, 0, 1"
+  })
+  void openingTakesAPlantWhole(String plant, int base, int fromY, int toY) throws Exception {
+    var blocks = new ArrayList<BlockState>();
+    for (var part : plant.split(" ")) {
+      var named = part.split(":");
+      blocks.add(
+          named.length == 2 ? half(named[0], named[1]) : originalState("minecraft:" + named[0]));
+    }
+    var cells = stack(base, blocks);
+    fit(undercroft(fromY, toY));
+
+    plan();
+
+    cells.forEach(cell -> assertEquals(Ground.AIR, at(cell), cell::toString));
+    assertSettled();
+    assertRollsBackToTheFirstGround();
+  }
+
+  /// A plant of another kind that stands on the one in the opening is not part of it.
+  @Test
+  void openingLeavesThePlantThatOnlyStandsOnAnother() throws Exception {
+    var cells =
+        stack(1, List.of(originalState("minecraft:sugar_cane"), originalState("minecraft:poppy")));
+    fit(undercroft(0, 1));
+
+    plan();
+
+    assertEquals("minecraft:poppy", at(cells.getLast()));
+  }
+
+  /// Tall grass at Y 1 and 2 under an opening that holds only its upper half.
+  private Position tallGrassUnderAnOpening() throws Exception {
+    var cells = stack(1, List.of(half("tall_grass", "lower"), half("tall_grass", "upper")));
+    fit(undercroft(2, 3));
+    return cells.getFirst();
+  }
+
+  private static void assertNamesThePlant(Stop stop, Position cell, String reason) {
+    assertTrue(
+        stop.reason().startsWith("The opening takes minecraft:tall_grass whole"), stop::reason);
+    assertTrue(stop.reason().contains(reason), stop::reason);
+    assertEquals(new Box(cell, cell), stop.box());
+  }
+
+  @Test
+  void keepOverTheOtherHalfStopsTheOpening() throws Exception {
+    var lower = tallGrassUnderAnOpening();
+    world.keep(new Box(lower, lower));
+
+    assertNamesThePlant(stop(), lower, "Keep area 1");
+  }
+
+  @Test
+  void protectionOverTheOtherHalfStopsTheOpening() throws Exception {
+    var lower = tallGrassUnderAnOpening();
+    world.protect(new Box(lower, lower));
+
+    assertNamesThePlant(stop(), lower, "Site protection");
+  }
+
+  @Test
+  void otherHalfBelowTheAreaStopsTheOpening() throws Exception {
+    var lower = tallGrassUnderAnOpening();
+    world.limitAreaTo(new Box(new Position(0, 2, 0), new Position(10, 12, 10)));
+
+    assertNamesThePlant(stop(), lower, "below Area 1");
+  }
+
+  @Test
+  void otherHalfThatAStructureClaimsStopsTheOpening() throws Exception {
+    var cells = stack(1, List.of(half("tall_grass", "lower"), half("tall_grass", "upper")));
+    world.setDefaultState(half("tall_grass", "lower"));
+    var pier = Formation.builder().hold(5, 5, 1, 1, half("tall_grass", "lower"));
+    world.fitFormations(
+        world.registerFormation("pier", undercroft(2, 3)),
+        world.registerFormation("abutment", pier));
+
+    assertNamesThePlant(stop(), cells.getFirst(), "A structure claims this cell.");
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void waterloggedOtherHalfStopsTheOpening(boolean waterBeside) throws Exception {
+    var waterlogged = Map.of("half", "lower", "waterlogged", Boolean.toString(!waterBeside));
+    var cells =
+        stack(
+            1,
+            List.of(
+                new BlockState("minecraft:small_dripleaf", waterlogged),
+                half("small_dripleaf", "upper")));
+    if (waterBeside) {
+      put(new Position(6, 1, 5), "minecraft:water");
+    }
+    fit(undercroft(2, 3));
+
+    var stop = stop();
+
+    assertTrue(stop.reason().contains("It holds or touches water."), stop::reason);
+    assertEquals(new Box(cells.getFirst(), cells.getFirst()), stop.box());
+  }
+
+  /// The first plan records stone at Y 0 and 1, and tall grass stands at Y 1 and 2 by the second.
+  @Test
+  void otherHalfWhereTheSavedGroundHoldsAnotherBlockStopsTheOpening() throws Exception {
+    fit(undercroft(0, 1));
+    plan();
+    var cells = stack(1, List.of(half("tall_grass", "lower"), half("tall_grass", "upper")));
+    fit(undercroft(2, 3));
+
+    assertNamesThePlant(stop(), cells.getFirst(), "The Saved ground holds another block here.");
+  }
+
+  /// The half outside the opening is beside water, and the opening's own cells are not.
+  @Test
+  void otherHalfBelowTheSurfaceBesideWaterStopsTheOpening() throws Exception {
+    var lower = tallGrassUnderAnOpening();
+    put(new Position(6, 1, 5), "minecraft:water");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().contains("The opening touches water"), stop::reason);
+    assertEquals(new Box(lower, lower), stop.box());
+  }
+
+  /// The embankment has filled both halves, and the opening holds only the lower one.
+  @Test
+  void openingUnderTheUpperHalfOfAPlantInTheFillLeavesTheFillAboveIt() throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    fit(culvert(5, SURFACE, 6));
+
+    plan();
+
+    assertOpen(5, SURFACE, 6);
+    assertTrue(isGround(TALL_GRASS_TOP), () -> at(TALL_GRASS_TOP));
+    assertSettled();
+    assertRollsBackToTheFirstGround();
+  }
+
+  /// The half outside the opening stays removed while the opening stands, and comes back with it.
+  @Test
+  void droppingTheDesignGivesBackTheHalfOutsideTheOpening() throws Exception {
+    tallGrassUnderAnOpening();
+    plan();
+    plan();
+    world.fitNothing();
+
+    plan();
+
+    assertEquals(firstGround, ground());
+    assertRollsBackToTheFirstGround();
   }
 }

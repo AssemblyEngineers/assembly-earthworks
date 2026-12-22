@@ -4,6 +4,7 @@ import static earthworks.authoring.Forest.crown;
 import static earthworks.authoring.Ground.cell;
 import static earthworks.authoring.Ground.key;
 import static earthworks.authoring.Ground.name;
+import static earthworks.authoring.Ground.shortId;
 
 import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.Forest.Tree;
@@ -20,6 +21,8 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.Function;
 import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
@@ -52,6 +55,9 @@ final class Landscape {
   /// Final before coalescing clears, so verification can reconstruct the surface before placement.
   final Set<ForestCell> displacedVegetation = new HashSet<>();
 
+  /// The cells outside their column's opening that it takes with the rest of a plant in it.
+  final Set<ForestCell> beyondOpenings = new HashSet<>();
+
   private final Set<Tree> felled = new HashSet<>();
   boolean clearAll;
 
@@ -74,7 +80,7 @@ final class Landscape {
       return false;
     }
     int y = position.y();
-    if (inOpening(column, y)) {
+    if (openingTakes(column, position)) {
       return true;
     }
     int before = surveyedGround.intactTopY[column];
@@ -89,9 +95,9 @@ final class Landscape {
   }
 
   /// Keeps vegetation that Areas, keep and protections put out of reach, and what a fitted column
-  /// holds below both its formation and the intact ground, outside its opening. A raised formation
-  /// fills the space above that ground, so the vegetation there is cleared as in any other filled
-  /// column.
+  /// holds below both its formation and the intact ground, unless its opening takes it. A raised
+  /// formation fills the space above that ground, so the vegetation there is cleared as in any
+  /// other filled column.
   boolean exempt(ForestCell position) {
     int column = column(position);
     if (column < 0 || !surveyedGround.writable(column, position.y())) {
@@ -99,7 +105,11 @@ final class Landscape {
     }
     return grade.isFittedFormation[column]
         && position.y() <= Math.min(grade.pinnedTopY[column], surveyedGround.intactTopY[column])
-        && !inOpening(column, position.y());
+        && !openingTakes(column, position);
+  }
+
+  private boolean openingTakes(int column, ForestCell position) {
+    return inOpening(column, position.y()) || beyondOpenings.contains(position);
   }
 
   /// Whether an opening takes the vegetation at this height. A block that the site counts as ground
@@ -111,8 +121,9 @@ final class Landscape {
         && !surveyedGround.natural.contains(surveyedGround.block(column, y));
   }
 
-  /// Plans whole-tree clearance and planting while preserving supported leaves.
-  void plan(Element element, List<Layered> terrain) {
+  /// Plans whole-tree clearance and planting while preserving supported leaves. `saved` gives the
+  /// state that the ground held at a cell before this earthwork wrote there.
+  void plan(Element element, List<Layered> terrain, Function<Cell, BlockState> saved) {
     var replant = name("replant");
     clearAll = ClearPolicy.fromSchemaChoice(element.choiceOrSetting(CLEAR)) == ClearPolicy.ALL;
     // Clear-all suppresses only the site setting, not an explicit request to match vegetation.
@@ -124,6 +135,7 @@ final class Landscape {
                     == ReplantPolicy.MATCH;
 
     captureForest();
+    takeWholePlants(saved);
     var obstructionColumnsByTree = selectTrees();
     var supported = retainUnsafeTrees(obstructionColumnsByTree);
     clearFelledTrees(supported);
@@ -145,6 +157,103 @@ final class Landscape {
       }
     }
     forest.partition();
+  }
+
+  /// Extends each opening over the whole of a plant that has a cell in it, so that no half is left
+  /// standing and the game breaks nothing that no write names. Trees are taken whole below.
+  ///
+  /// The plant is read both as the saved ground holds it, which a later solve would otherwise put
+  /// back, and as it stands, which can be another one.
+  private void takeWholePlants(Function<Cell, BlockState> saved) {
+    Function<ForestCell, BlockState> before =
+        at ->
+            surveyedGround
+                .claim(at.x(), at.y(), at.z())
+                .map(ClaimColumn.Span::original)
+                .orElseGet(() -> saved.apply(new Cell(at.x(), at.z(), at.y())));
+    Function<ForestCell, BlockState> now = at -> surveyedGround.standing(at.x(), at.y(), at.z());
+    for (var entry : forest.capturedVegetation.entrySet()) {
+      int column = column(entry.getKey());
+      if (!inOpening(column, entry.getKey().y())) {
+        continue;
+      }
+      // A structure's door has two halves too, and is no plant.
+      var standing =
+          Forest.organism(now.apply(entry.getKey()).block())
+              ? restOfPlant(entry.getKey(), now)
+              : List.<ForestCell>of();
+      var parts = new TreeSet<>(restOfPlant(entry.getKey(), before));
+      parts.addAll(standing);
+      for (ForestCell part : parts) {
+        if (!inOpening(column, part.y())) {
+          requireRemovable(part, column, entry.getValue(), standing.contains(part));
+          beyondOpenings.add(part);
+        }
+      }
+    }
+  }
+
+  /// The other cells of the plant at a cell: the other half of a two-block plant, or the rest of
+  /// its column.
+  private static List<ForestCell> restOfPlant(
+      ForestCell position, Function<ForestCell, BlockState> states) {
+    BlockState state = states.apply(position);
+    String plant = VanillaTraits.COLUMN_PLANTS.get(shortId(state.block()));
+    if (plant != null) {
+      var parts = new ArrayList<ForestCell>();
+      addColumn(parts, position, -1, plant, states);
+      addColumn(parts, position, 1, plant, states);
+      return parts;
+    }
+
+    var at = new Cell(position.x(), position.z(), position.y());
+    return GroundHistory.otherHalf(at, state)
+        .map(other -> new ForestCell(other.x(), other.y(), other.z()))
+        .filter(other -> GroundHistory.completes(at, state, states.apply(other)))
+        .map(List::of)
+        .orElse(List.of());
+  }
+
+  private static void addColumn(
+      List<ForestCell> parts,
+      ForestCell from,
+      int step,
+      String plant,
+      Function<ForestCell, BlockState> states) {
+    ForestCell next = from.shift(0, step, 0);
+    while (plant.equals(VanillaTraits.COLUMN_PLANTS.get(shortId(states.apply(next).block())))) {
+      parts.add(next);
+      next = next.shift(0, step, 0);
+    }
+  }
+
+  /// Refuses a part of a plant outside its opening that cannot be removed with the rest.
+  private void requireRemovable(ForestCell part, int column, String plant, boolean standing) {
+    String reason = "The opening takes " + plant + " whole, and cannot remove this part of it. ";
+    if (!surveyedGround.writable(column, part.y())) {
+      Refusal refused = surveyedGround.refusedWrite(column, part.y());
+      throw refused.withReason(reason + refused.getMessage());
+    }
+    String obstacle = obstacle(part, column, standing);
+    if (obstacle != null) {
+      throw surveyedGround.stop(reason + obstacle, column, part.y());
+    }
+  }
+
+  /// Why a cell that may be written still cannot lose its part of a plant, or null.
+  private String obstacle(ForestCell part, int column, boolean standing) {
+    int y = part.y();
+    if (surveyedGround.claim(part.x(), y, part.z()).isPresent()) {
+      return "A structure claims this cell.";
+    }
+    BlockState there = surveyedGround.standing(part.x(), y, part.z());
+    if (standing && !surveyedGround.block(column, y).equals(there.block())) {
+      return "The Saved ground holds another block here.";
+    }
+    boolean wet =
+        "true".equals(there.properties().get("waterlogged"))
+            || surveyedGround.waterAt(part.x(), y, part.z());
+    return wet ? "It holds or touches water." : null;
   }
 
   /// Selects trees to fell, storing obstruction columns only for mandatory removals.
