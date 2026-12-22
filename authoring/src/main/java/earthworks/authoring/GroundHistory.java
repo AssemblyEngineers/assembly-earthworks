@@ -200,7 +200,7 @@ public final class GroundHistory {
   /// @throws Refusal if the capture does not cover an untracked cell
   public String originalBlock(Position cell) {
     var at = cellAt(cell);
-    return located(() -> history.originalState(at).block());
+    return located(() -> history.originalState(rules, at).block());
   }
 
   /// Whether the block rule lets a write of air remove this block: it is air or natural ground.
@@ -314,7 +314,7 @@ public final class GroundHistory {
       throw new IllegalStateException("Finish the ground history before claiming its cells.");
     }
     for (var cell : history.trackedCells()) {
-      var original = history.originalState(cell);
+      var original = history.originalState(rules, cell);
       if (writes.containsKey(cell)) {
         formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
       } else {

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -631,11 +632,36 @@ final class OpeningHistoryTest {
     assertNamesThePlant(stop(), lower, "below Area 1");
   }
 
-  @Test
-  void otherHalfThatAStructureClaimsStopsTheOpening() throws Exception {
+  /// A claim stops the opening where it can still strand a half: where that half stands now, or
+  /// where the claim says that the structure found it, and so will put it back.
+  @ParameterizedTest
+  @CsvSource({"true, true", "false, true", "true, false"})
+  void claimOnTheOtherHalfStopsTheOpening(boolean claimsThePlant, boolean standing)
+      throws Exception {
     var cells = stack(1, List.of(half("tall_grass", "lower"), half("tall_grass", "upper")));
+    if (!standing) {
+      world.captureState(cells.getFirst(), originalState("minecraft:stone_bricks"));
+    }
     world.setDefaultState(half("tall_grass", "lower"));
-    var pier = Formation.builder().hold(5, 5, 1, 1, half("tall_grass", "lower"));
+    var original = claimsThePlant ? half("tall_grass", "lower") : originalState(Ground.AIR);
+    var pier = Formation.builder().hold(5, 5, 1, 1, original);
+    world.fitFormations(
+        world.registerFormation("pier", undercroft(2, 3)),
+        world.registerFormation("abutment", pier));
+
+    assertNamesThePlant(stop(), cells.getFirst(), "A structure claims this cell.");
+  }
+
+  /// Someone has stood the plant again where the opening cleared it, and a structure then claims a
+  /// half with the air that it found there before.
+  @Test
+  void claimOnAHalfThatStandsAgainStopsTheOpening() throws Exception {
+    var tallGrass = List.of(half("tall_grass", "lower"), half("tall_grass", "upper"));
+    var cells = stack(1, tallGrass);
+    fit(undercroft(2, 3));
+    plan();
+    stack(1, tallGrass);
+    var pier = Formation.builder().hold(5, 5, 1, 1, originalState(Ground.AIR));
     world.fitFormations(
         world.registerFormation("pier", undercroft(2, 3)),
         world.registerFormation("abutment", pier));
@@ -715,6 +741,93 @@ final class OpeningHistoryTest {
 
     assertEquals(firstGround, ground());
     assertRollsBackToTheFirstGround();
+  }
+
+  private void assertAir(List<Position> cells) {
+    cells.forEach(cell -> assertEquals(Ground.AIR, at(cell), cell::toString));
+  }
+
+  /// Clears the plant in `cells` with an opening, then has a structure claim the cell at Y `brick`
+  /// with the air it found there, build in it, give it back and go.
+  private void assertAStructureBringsNothingBack(
+      List<Position> cells, int fromY, int toY, int brick) throws Exception {
+    fit(undercroft(fromY, toY));
+    plan();
+    assertAir(cells);
+    var road = world.registerFormation("road", undercroft(fromY, toY));
+    var air = originalState(Ground.AIR);
+    var built = new Position(5, brick, 5);
+
+    var holding = Formation.builder().hold(5, 5, brick, brick, air);
+    world.fitFormations(road, world.registerFormation("pier", holding));
+    plan();
+    assertAir(cells);
+    world.captureState(built, originalState("minecraft:stone_bricks"));
+    plan();
+    assertEquals("minecraft:stone_bricks", at(built));
+    assertAir(cells.stream().filter(cell -> !cell.equals(built)).toList());
+
+    var givingBack = Formation.builder().giveBack(5, 5, brick, brick, air);
+    world.fitFormations(road, world.registerFormation("pier", givingBack));
+    plan();
+    assertAir(cells);
+    world.fitFormations(road);
+    plan();
+    assertAir(cells);
+    assertSettled();
+    assertRollsBackToTheFirstGround();
+  }
+
+  /// Tall grass at Y 1 and 2. The opening holds the lower half from Y 0 or the upper from Y 2, and
+  /// the brick goes into that half's cell or into the other one.
+  @ParameterizedTest
+  @CsvSource({"0, 1, 1", "2, 3, 2", "0, 1, 2", "2, 3, 1"})
+  void structureWhereAnOpeningClearedTallGrassBringsNoHalfBack(int fromY, int toY, int brick)
+      throws Exception {
+    var cells = stack(1, List.of(half("tall_grass", "lower"), half("tall_grass", "upper")));
+
+    assertAStructureBringsNothingBack(cells, fromY, toY, brick);
+  }
+
+  /// The brick is between the opening and the far end of the plant, or at that end.
+  @ParameterizedTest
+  @CsvSource({
+    "sugar_cane sugar_cane sugar_cane, 1, 0, 1, 2",
+    "big_dripleaf_stem big_dripleaf_stem big_dripleaf, 0, 2, 3, 1",
+    "cave_vines cave_vines_plant cave_vines_plant, 1, 0, 1, 3"
+  })
+  void structureBesideAnOpeningThatClearedAColumnPlantBringsNoneOfItBack(
+      String plant, int base, int fromY, int toY, int brick) throws Exception {
+    var blocks =
+        Arrays.stream(plant.split(" ")).map(name -> originalState("minecraft:" + name)).toList();
+
+    assertAStructureBringsNothingBack(stack(base, blocks), fromY, toY, brick);
+  }
+
+  /// The embankment has filled both halves before the culvert opens the lower one's cell, and a
+  /// structure holds the upper one's cell for its slab, which may be built already.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void structureInTheFillWhereAHalfStoodDoesNotStopTheOpening(boolean built) throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var fill = world.state(TALL_GRASS_TOP);
+    var slab =
+        new BlockState(
+            "minecraft:stone_brick_slab", Map.of("type", "bottom", "waterlogged", "true"));
+    if (built) {
+      world.captureState(TALL_GRASS_TOP, slab);
+    }
+    var pier = Formation.builder().hold(5, 5, 7, 7, fill);
+    world.fitFormations(
+        world.registerFormation("road", culvert(5, SURFACE, 6)),
+        world.registerFormation("pier", pier));
+
+    plan();
+
+    assertOpen(5, SURFACE, 6);
+    assertEquals(built ? slab : fill, world.state(TALL_GRASS_TOP));
   }
 
   /// One leaf and a vine of the tree are in the opening with the trunk.

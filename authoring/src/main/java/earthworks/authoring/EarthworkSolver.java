@@ -68,7 +68,7 @@ final class EarthworkSolver implements Solver {
 
       var rows = Materials.choose(ground, target, rules);
       var landscape = new Landscape(ground, rules, target);
-      landscape.plan(element, rows, history::originalState);
+      landscape.plan(element, rows, cell -> history.originalState(ground, cell));
       var edits = TerrainEdits.capture(ground, rules, rows, landscape);
       var placements = edits.placementsForFreeze();
       WaterBodies.Biomes surfaceClimate =
