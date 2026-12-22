@@ -300,6 +300,11 @@ final class CapturedWorld {
     capturedStates.put(cell, state);
   }
 
+  /// The exact state that a capture of this cell holds.
+  BlockState state(Position cell) {
+    return capturedStates.getOrDefault(cell, originalState(block(cell.x(), cell.y(), cell.z())));
+  }
+
   void forgetBlock(String block) {
     unregistered.add(block);
   }
