@@ -199,18 +199,23 @@ version set in [`build.gradle`](build.gradle).
 ### Publish a release
 
 GitHub Packages accepts each version once, so set a new `version` in `build.gradle` and
-merge it to `main` first. The workflow has no Engine runtime, so it cannot run the full
-check. With the [pinned runtime](#offline-integration-checks) selected, run it on the
-commit you will release.
+merge it to `main` first. With the [pinned runtime](#offline-integration-checks) selected,
+run the full check on the commit you will release.
 
 ```sh
 ./gradlew build
 ```
 
 Then run the [Publish API workflow](.github/workflows/publish-api.yml) on `main` from the
-repository's Actions page. It runs the checks that need only the published APIs, stages
-both packages, compares the staged jars with the assembled ones byte for byte and
-publishes them.
+repository's Actions page. It has no Engine runtime, so it stops unless Verify has passed
+on the same commit. It then runs the checks that need only the published APIs, stages both
+packages, compares the staged jars with the assembled ones byte for byte and publishes
+them.
+
+If one package uploads and the other fails, choose Re-run failed jobs on the same run, which
+keeps both packages on one commit. The rerun uploads the missing package and still ends
+in failure, because GitHub Packages refuses the one it already has. Check that both packages
+list the version.
 
 To stage the packages without publishing them, run the following. The result is a Maven
 repository in `build/api-repository/`.
