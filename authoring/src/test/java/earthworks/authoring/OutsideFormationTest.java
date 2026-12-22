@@ -5,6 +5,7 @@ import static earthworks.authoring.CapturedWorld.originalState;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -238,6 +239,70 @@ final class OutsideFormationTest {
     }
   }
 
+  @Nested
+  class Report {
+    /// Two columns inside the Area with no work to do, so the whole report is the count.
+    private static Formation.Builder road() {
+      return Formation.builder().column(5, 5, GRASS_TOP, 0).column(8, 5, GRASS_TOP, 0);
+    }
+
+    private static final String WITHOUT_OUTSIDE_ROWS =
+        "Independent terrain checks passed for 49 columns; cut 0, fill 0, vegetation removed 0,"
+            + " planted 0, retained trees 0.";
+
+    private String summaryOf(Formation.Builder... roads) throws IOException {
+      var names = new Name[roads.length];
+      for (int i = 0; i < roads.length; i++) {
+        names[i] = world.registerFormation("road" + i, roads[i]);
+      }
+      world.fitFormations(names);
+      return solved(world.solve()).summary();
+    }
+
+    @Test
+    void aFitWithEveryRowInsideAddsNothing() throws Exception {
+      assertEquals(WITHOUT_OUTSIDE_ROWS, summaryOf(road()));
+    }
+
+    @Test
+    void aFitWithRowsOutsideIsNamedWithTheirCountAndBox() throws Exception {
+      var summary =
+          summaryOf(
+              road(),
+              road().column(9, 7, 4, 0).column(10, 1, 8, 0).column(1, 9, 6, 0),
+              road(),
+              road().column(9, 5, 7, 0));
+
+      assertEquals(
+          WITHOUT_OUTSIDE_ROWS
+              + " Fit 2, road1: 3 of 5 rows are outside the Areas, from 1 4 1 to 10 8 9."
+              + " Fit 4, road3: 1 of 3 rows is outside the Areas, from 9 7 5 to 9 7 5.",
+          summary);
+    }
+
+    @Test
+    void everyFitWithRowsOutsideIsNamedHoweverManyThereAre() throws Exception {
+      var roads = new Formation.Builder[200];
+      for (int i = 0; i < roads.length; i++) {
+        roads[i] = road().column(9, 5, 7, 0);
+      }
+
+      var summary = summaryOf(roads);
+
+      var expected = new StringBuilder(WITHOUT_OUTSIDE_ROWS);
+      for (int i = 0; i < roads.length; i++) {
+        expected.append(
+            " Fit "
+                + (i + 1)
+                + ", road"
+                + i
+                + ": 1 of 3 rows is outside the Areas, from 9 7 5 to"
+                + " 9 7 5.");
+      }
+      assertEquals(expected.toString(), summary);
+    }
+  }
+
   /// A deck along X 1 to 37 at Z 4 to 6, raised a block at each end and high over the middle, with
   /// a pier there that both earthworks would refuse.
   @Nested
@@ -272,11 +337,19 @@ final class OutsideFormationTest {
     void theEarthworkAtEachEndShapesItsOwnGroundAlone() throws Exception {
       fitRoad(bridge(11));
 
-      var west = solveEnd(WEST);
+      world.limitAreaTo(WEST);
+      var westSolution = solved(world.solve());
+      var west = world.apply(westSolution);
       var east = solveEnd(EAST);
 
       assertEquals(abutmentColumns(3), columns(west));
       assertEquals(abutmentColumns(34), columns(east));
+      assertTrue(
+          westSolution
+              .summary()
+              .endsWith(
+                  " Fit 1, road: 87 of 111 rows are outside the Areas, from 9 5 4 to 37 11 6."),
+          westSolution::summary);
     }
 
     private static Set<String> abutmentColumns(int x) {

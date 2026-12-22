@@ -42,6 +42,22 @@ record OutsideRows(int count, int total, Box box) {
     return count == total;
   }
 
+  /// What the solve report says of the fit at `row` in Landforms to fit, counted from zero.
+  String report(int row, Name element) {
+    return "Fit "
+        + (row + 1)
+        + ", "
+        + element.text()
+        + ": "
+        + count
+        + " of "
+        + total
+        + (count == 1 ? " rows is" : " rows are")
+        + " outside the Areas, "
+        + span()
+        + ".";
+  }
+
   /// The stop for a formation with no row inside the Areas. Fitting it would change nothing, which
   /// is more likely a misplaced Area or a wrong name in Landforms to fit than a design.
   Refusal refusal(Name element, StopSubject subject) {
