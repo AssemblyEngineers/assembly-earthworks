@@ -1753,6 +1753,82 @@ def verify_structure_where_a_plant_was_cleared(runtime, target, road_jar):
             print("cleared plant: stays gone under a structure with its brick at Y", brick[1])
 
 
+def verify_plant_a_structure_splits(runtime, target, road_jar):
+    """An earthwork that goes while a structure holds part of a plant puts back no part that needs it.
+
+    A road is raised over tall grass, or opens a cave under itself where tall grass and sugar cane
+    stand. A structure is built where part of a plant was, and the road is dropped. The part that
+    cannot stand without the held one stays out. Once the structure goes too, the plant comes back
+    whole and the ground is as it first was. The pinned Engine refuses a plan that leaves half of a
+    two-block plant.
+    """
+    # Each case names the structure's cells and the cell that has to stay empty. A post beside the
+    # tall grass under the fill holds up the brick in the upper half's cell once the fill has gone.
+    lower, upper = (8, -60, 6), (8, -59, 6)
+    post = [(9, -60, 6), (9, -59, 6)]
+    culvert = [[x, -62, z] for x, z in RAISED_ROAD if x in (7, 8)]
+    filled = (PLANTS_UNDER_ROAD, -61, ())
+    opened = (PLANTS_BESIDE_AN_OPENING, -57, culvert)
+    cases = (
+        ("tall grass under fill, upper held", filled, [upper, *post], lower),
+        ("tall grass under fill, lower held", filled, [lower], upper),
+        ("tall grass in an opening, upper held", opened, [(7, -62, 7)], (7, -63, 7)),
+        ("tall grass in an opening, lower held", opened, [(7, -63, 7)], (7, -62, 7)),
+        ("sugar cane in an opening, base held", opened, [(8, -60, 7)], (8, -59, 7)),
+    )
+    for label, (plants, ground_y, openings), cells, emptied in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            road = RaisedRoad(runtime / "ae", target, Path(tmp), road_jar, plants, ground_y)
+            road.publish(road.pristine, -57, openings, -60 if openings else None)
+            _plan_split_plant(road, cells, emptied)
+            print("split plant:", label, "comes back whole once the structure goes")
+
+
+def _plan_split_plant(road, cells, emptied):
+    """Builds a structure in `cells` over a road's earthwork, drops the road and then removes it."""
+    grade = road.site / "grade.ae"
+    structure = [list(cell) for cell in cells]
+
+    def fit(names):
+        grade.write_text(re.sub(r"fits = \[.*?\]", f"fits = [{names}]", grade.read_text()))
+
+    def build(capture, wanted):
+        (road.site / "abutment.ae").write_text(
+            f"fixture_abutment abutment {{ cells = {wanted} stations = [] }}\n"
+        )
+        for solver, member in (("abutment", "solved"), ("abutment_formation", "formation")):
+            road._accept(capture, "abutment", solver, "roadfixture", member)
+
+    def plan(capture):
+        """Solves the earthwork and returns what its plan changes, finding only idle elements."""
+        road._accept(capture, "grade", "earthwork", "earthworks", "solved")
+        inputs = "--registry", road.registry, "--snapshot", capture
+        event = run(road.ae, road.site, "plan", *inputs)[-1]
+        assert event["event"] == "finished", event
+        assert {f["code"] for f in event["findings"]} <= {"AE5007"}, event["findings"]
+        return planned_changes(road.site / event["path"])
+
+    done = changed_capture(road.site, road.pristine, plan(road.pristine))
+
+    fit("road, abutment")
+    build(done, structure)
+    changes = plan(done)
+    assert changes == {cell: BRICKS for cell in cells}, changes
+    built = changed_capture(road.site, done, changes)
+
+    fit("abutment")
+    build(built, structure)
+    changes = plan(built)
+    assert changes.get(emptied, AIR) == AIR and not set(cells) & set(changes), changes
+    dropped = changed_capture(road.site, built, changes)
+    build(dropped, structure)
+    assert plan(dropped) == {}
+
+    build(dropped, [])
+    changes = plan(dropped)
+    assert changed_capture(road.site, dropped, changes) == road.pristine, changes
+
+
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
 CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
@@ -2114,6 +2190,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_opening_after_build(runtime, site, road_jar)
             verify_opening_through_cave_plants(runtime, site, road_jar)
             verify_structure_where_a_plant_was_cleared(runtime, site, road_jar)
+            verify_plant_a_structure_splits(runtime, site, road_jar)
             verify_long_road(runtime, site, road_jar)
             verify_given_up_end(runtime, site, road_jar)
         verify_presentation(ae, site)
