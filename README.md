@@ -467,13 +467,39 @@ the structure is built, the earthwork's solution is the same except for the Engi
 fingerprint of the fitted structure, which changes when the structure is solved against a new
 capture.
 
-`GroundHistory` does not read claims or an earthwork's saved ground. After a plan moves a
-structure, the cells that it left hold the earthwork's ground. Where that ground differs from
-the block that the structure saved, the structure's next solve stops because the block
-changed since its saved solution. `ae plan` then refuses the site and the earthwork cannot be
-solved either, until a later version fixes this. To get out, roll that plan back with
-`ae rollback`. The world then holds what the structure's saved record expects, so both solve
-again. Applying the moved structure again leads to the same stop.
+### Move or remove a built structure
+
+After a plan has moved a structure, solve it and the earthwork again as before.
+`GroundHistory.open` first sorts out the cells that the accepted solution only gave back.
+Such a cell leaves the history when the capture shows its original, or a block that the
+accepted solve did not see there, such as the earthwork's ground. A cell that still shows
+what that solve saw leaves only if the plan was applied. The history can tell that it was
+when the solution changes at least one block with a write and every block it changes that
+way stands. Otherwise the cell is given back again, so solving again before you apply gives
+the same bytes. A later write at a cell that has left saves the block standing there as its
+original. A block that someone changes at a cell the accepted solution writes still stops
+the solve. The air that stands in for one half of a plant counts as such a write, so a
+solve stops once the earthwork's ground is at that cell. Roll that plan back to get out.
+
+The store records the saved original written over the structure's own block, such as dirt
+over bricks where dirt was, as it records a cell given back, so a natural block that a
+player puts there before the next solve does not stop it. A block that is not natural still
+does where the design writes, and the plan shows any change.
+
+A structure whose accepted solve only gives cells back cannot tell whether its plan was
+applied where the ground put there is the block the structure had, air included. It then
+keeps giving that cell back. If the earthwork stops fitting it, the next plan puts the
+saved original there, even where that is fill the earthwork has since removed. So once the
+plan that removes a structure is applied, take it out of `fits` and delete the element with
+its solved files and store. Until then they must stay. A structure that only shrank keeps
+such a cell until an applied plan changes one of its blocks.
+
+`ae rollback` of the newest plan needs nothing more if you have accepted no solve since.
+After a later solve, also put back every solved file and store as it was when you made that
+plan, for example from version control. The structure's old blocks return at cells that its
+history has let go. With the newer files, a solve takes such a block for the ground and
+never removes it, and can stop at a block that the plan had changed in a cell that the
+history still tracks.
 
 ### Compatibility
 

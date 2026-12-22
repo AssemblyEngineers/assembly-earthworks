@@ -645,6 +645,24 @@ final class GroundHistoryExportTest {
           claims(movedBack).stream().filter(claim -> claim.x() == WEST.x()).toList());
       assertEquals(List.of(new Restoration(WEST, BRICKS, DIRT)), putBack.restorations());
     }
+
+    @Test
+    void rollbackPastALaterSolveStopsAtABlockThatThePlanHadChanged() {
+      apply(accept(ANDESITE, WEST), ANDESITE);
+      var built = new HashMap<>(world);
+      apply(accept(BRICKS, WEST), BRICKS);
+      accept(BRICKS, WEST);
+      world.clear();
+      world.putAll(built);
+      var history = open();
+
+      var stop = refusal(() -> history.write(WEST, BRICKS));
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+      assertTrue(
+          stop.reason().startsWith("This block changed since the Saved solution was accepted."),
+          stop.reason());
+    }
   }
 
   @Nested
