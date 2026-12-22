@@ -402,17 +402,27 @@ The earthwork that fits the formation treats them as follows.
 - It surveys a claimed cell as its original block. Where its own saved ground already has an
   original for the cell it uses that one, since the structure may have been solved over the
   earthwork's fill.
-- It keeps its ordinary writes at held cells. The structure wins them in the plan, and once
-  its blocks stand the plan skips the earthwork's guarded writes there and reports `AE5008`.
+- It keeps its ordinary writes at held cells. Where the structure's blocks win them, the plan
+  skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
 - At a cell being given back it guards its write against the block that stands there, so the
   same plan replaces it with the earthwork's ground.
-- It does not restore its own saved ground over a held cell.
-- It stops at a claimed cell whose block stores data, and at a built block that nothing
-  claims.
+- It does not restore its own saved ground over a held cell. At a cell being given back whose
+  claim names another original than the saved one, it restores the saved one even where the
+  cell already shows it, so that the structure's restoration does not take its place.
+- It stops at a claimed cell whose block stores data, unless the cell is outside every Area
+  or inside a Keep box, and at a built block that nothing claims. If you accept a solve that
+  gives a cell back and remove the fit before applying the plan, the next solve still restores
+  that cell, since the accepted solution already took it back.
+
+A structure's blocks win only as `STRUCTURE` or `ENVELOPE` parts that are not air. A
+`STRUCTURE` part is one of a role of class `BODY`, `SURFACE`, `OVERLAY`, `EDGE` or `FIXTURE`.
+Firm earth outranks air in the plan, so the earthwork fills a cell that the structure holds
+as air. A cell that the structure keeps clear needs an `opening` or clearance in its
+formation, since a claim alone does not keep earth out of it.
 
 A claim needs no column in the formation, and one in a column that no area covers has no
-effect.
-Two claims on one cell must name the same original, and a cell claimed both ways is held.
+effect. Properties that a claim's original leaves out take the registry's defaults. Two
+claims on one cell must then name the same original, and a cell claimed both ways is held.
 
 A structure that keeps its ground in `GroundHistory` declares every claim at once, after
 `finish`. Its formation solver opens the history, tells it the same cells as the solver that
@@ -449,7 +459,10 @@ capture.
 `GroundHistory` does not read claims or an earthwork's saved ground. After a plan moves a
 structure, the cells that it left hold the earthwork's ground. Where that ground differs from
 the block that the structure saved, the structure's next solve stops because the block
-changed since its saved solution.
+changed since its saved solution. `ae plan` then refuses the site and the earthwork cannot be
+solved either, until a later version fixes this. To get out, roll that plan back with
+`ae rollback`. The world then holds what the structure's saved record expects, so both solve
+again. Applying the moved structure again leads to the same stop.
 
 ### Compatibility
 
@@ -614,9 +627,10 @@ earlier work is still present, and preserves the evidence if you accept a new so
 before its plan takes effect. An independent change outside those states stops the solve.
 Re-solving the same design with the same inputs is deterministic.
 
-When a new design leaves a tracked cell unclaimed, Earthworks either releases it if the
-capture already shows its exact original or proposes a restoration. A restoration must
-fit the current areas and protection rules and have no other write at that cell.
+When a new design leaves a tracked cell unwritten, Earthworks releases it if the capture
+already shows its exact original and no fitted structure claims another block for it.
+Otherwise it proposes a restoration, unless a structure holds the cell. A restoration must fit
+the current areas and protection rules and have no other write at that cell.
 The solver refuses a captured block entity or an original known to hold block entity data.
 Its exact original state is the target, including properties. If that state is air, the
 lowerer emits a guarded removal. The restoration guard admits the verified predecessor's
