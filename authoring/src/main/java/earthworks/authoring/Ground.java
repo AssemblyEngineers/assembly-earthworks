@@ -480,6 +480,12 @@ final class Ground implements HistoryRules {
     return WaterBodies.SOURCE.equals(captured);
   }
 
+  /// An earthwork writes no block that connects to its neighbors, and history predicts its leaves.
+  @Override
+  public boolean isPlacedForm(BlockState target, BlockState captured) {
+    return false;
+  }
+
   @Override
   public String acceptedWork() {
     return "earthwork";

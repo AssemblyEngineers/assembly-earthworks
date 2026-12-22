@@ -52,12 +52,38 @@ final class GroundHistoryExportTest {
   private static final BlockState GRASS =
       new BlockState("minecraft:grass_block", Map.of("snowy", "true"));
 
+  private static final BlockState WALL =
+      new BlockState(
+          "minecraft:stone_brick_wall",
+          Map.of(
+              "north",
+              "none",
+              "east",
+              "none",
+              "south",
+              "none",
+              "west",
+              "none",
+              "up",
+              "true",
+              "waterlogged",
+              "false"));
+  private static final BlockState STAIRS =
+      new BlockState(
+          "minecraft:oak_stairs",
+          Map.of("facing", "north", "half", "bottom", "shape", "straight", "waterlogged", "false"));
+  private static final Map<String, BlockState> DEFAULTS =
+      Map.of(WALL.block(), WALL, STAIRS.block(), STAIRS);
+
   private static final Position WEST = new Position(5, -61, 6);
   private static final Position MIDDLE = new Position(6, -61, 6);
   private static final Position EAST = new Position(7, -61, 6);
 
   /// Flat dirt up to Y -61 under air, except where a test puts something else.
   private final Map<Position, BlockState> world = new HashMap<>();
+
+  /// Cells read with `blockState`. The Engine does not count a read with `block` as an input.
+  private final Set<Position> trackedReads = new HashSet<>();
 
   private final Set<Position> data = new HashSet<>();
   private final List<Box> protections = new ArrayList<>();
@@ -77,6 +103,17 @@ final class GroundHistoryExportTest {
             (_, method, arguments) -> answers.apply(method.getName(), arguments)));
   }
 
+  /// The state with one property changed, as a neighbor or a builder leaves it.
+  private static BlockState with(BlockState state, String property, String value) {
+    var properties = new HashMap<>(state.properties());
+    properties.put(property, value);
+    return new BlockState(state.block(), properties);
+  }
+
+  private static BlockState tallGrass(String half) {
+    return new BlockState("minecraft:tall_grass", Map.of("half", half));
+  }
+
   private BlockState captured(Position at) {
     return world.getOrDefault(at, at.y() <= -61 ? DIRT : AIR);
   }
@@ -85,7 +122,10 @@ final class GroundHistoryExportTest {
     var at = new Position((int) arguments[0], (int) arguments[1], (int) arguments[2]);
     return switch (method) {
       case "block" -> captured(at).block();
-      case "blockState" -> captured(at);
+      case "blockState" -> {
+        trackedReads.add(at);
+        yield captured(at);
+      }
       case "hasBlockEntity" -> data.contains(at);
       default -> throw new AssertionError("Unexpected world read: " + method);
     };
@@ -121,7 +161,8 @@ final class GroundHistoryExportTest {
               case "protections" -> List.copyOf(protections);
               case "world" -> snapshot;
               case "setting" -> fake(Setting.class, this::readSetting);
-              case "defaultBlockState" -> Optional.of(state((String) arguments[0]));
+              case "defaultBlockState" ->
+                  Optional.of(DEFAULTS.getOrDefault(arguments[0], state((String) arguments[0])));
               case "storeFile" -> {
                 assertEquals(STORE, arguments[0]);
                 yield Optional.ofNullable(acceptedStore).map(ByteBuffer::duplicate);
@@ -226,6 +267,7 @@ final class GroundHistoryExportTest {
 
       assertEquals("minecraft:dirt", history.originalBlock(WEST));
       assertEquals("minecraft:oak_planks", history.originalBlock(EAST));
+      assertTrue(trackedReads.contains(EAST), "the survey must make the solution stale");
     }
 
     @Test
@@ -234,6 +276,107 @@ final class GroundHistoryExportTest {
 
       // The survey count follows the magic, version, digest and height range.
       assertEquals(0, acceptedStore.getInt(4 + 1 + 32 + 4 + 4));
+    }
+  }
+
+  @Nested
+  class PropertyStates {
+    @Test
+    void wallThatConnectedToItsNeighborsCanBeSolvedAgainAndVacated() {
+      var bare = state(WALL.block());
+      accept(bare, WEST, MIDDLE);
+      world.put(WEST, with(WALL, "east", "low"));
+      world.put(MIDDLE, with(WALL, "west", "low"));
+
+      var again = accept(bare, WEST, MIDDLE);
+      var moved = accept(bare, MIDDLE);
+
+      assertEquals(List.of(), again.restorations());
+      assertEquals(
+          List.of(new Restoration(WEST, with(WALL, "east", "low"), DIRT)), moved.restorations());
+    }
+
+    @Test
+    void wallThatChangedInAnotherWayStops() {
+      accept(state(WALL.block()), WEST);
+      world.put(WEST, with(WALL, "waterlogged", "true"));
+      var history = open();
+
+      var stop = refusal(history::finish);
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+    }
+
+    @Test
+    void targetThatNamesSomePropertiesIsRecordedWithTheOthersAtTheirDefaults() {
+      var authored = new BlockState(STAIRS.block(), Map.of("facing", "south"));
+      accept(authored, WEST);
+      world.put(WEST, with(with(STAIRS, "facing", "south"), "shape", "outer_left"));
+
+      var changes = accept(authored, WEST);
+
+      assertEquals(1, changes.sourceGuards().size());
+    }
+
+    @Test
+    void stairTurnedByHandStops() {
+      accept(state(STAIRS.block()), WEST);
+      world.put(WEST, with(STAIRS, "facing", "south"));
+      var history = open();
+
+      var stop = refusal(history::finish);
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+    }
+
+    @Test
+    void propertyTheBlockDoesNotHaveStops() {
+      var history = open();
+
+      var stop =
+          refusal(
+              () -> history.write(WEST, new BlockState(WALL.block(), Map.of("facing", "north"))));
+
+      assertEquals(
+          stopAt("The block minecraft:stone_brick_wall has no property facing.", WEST), stop);
+    }
+
+    @Test
+    void targetThatCanHoldDataStops() {
+      var history = open();
+
+      var stop = refusal(() -> history.write(WEST, state("minecraft:oak_sign")));
+
+      assertEquals(
+          stopAt(
+              "A structure cannot place minecraft:oak_sign here, because a block that can hold data"
+                  + " cannot be replaced later.",
+              WEST),
+          stop);
+    }
+
+    @Test
+    void halfOfAPlantCanBeNeitherCoveredNorPutBackAlone() {
+      var lower = new Position(5, -60, 6);
+      var upper = new Position(5, -59, 6);
+      world.put(lower, tallGrass("lower"));
+      world.put(upper, tallGrass("upper"));
+      var covering = open();
+      covering.write(lower, BRICKS);
+
+      var covered = refusal(covering::finish);
+      apply(accept(BRICKS, lower, upper), BRICKS);
+      var shrinking = open();
+      shrinking.write(lower, BRICKS);
+      var restored = refusal(shrinking::finish);
+      var whole = accept(BRICKS, EAST);
+
+      String reason =
+          "The structure would leave half of minecraft:tall_grass. Cover both of its blocks or"
+              + " neither.";
+      assertEquals(stopAt(reason, lower), covered);
+      assertEquals(stopAt(reason, upper), restored);
+      assertEquals(2, whole.restorations().size());
     }
   }
 

@@ -6,8 +6,12 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
@@ -67,6 +71,11 @@ public final class GroundHistory {
     }
   }
 
+  /// Properties the plan or the game sets from the neighbors of a wall, fence, pane, gate or stair.
+  /// No solver can predict them, so they are no evidence that something else changed the block.
+  private static final Set<String> NEIGHBOR_PROPERTIES =
+      Set.of("north", "east", "south", "west", "up", "in_wall", "shape");
+
   private final Problem problem;
   private final StoreName store;
   private final SolveHistory history;
@@ -111,22 +120,15 @@ public final class GroundHistory {
   }
 
   /// The block at a cell before this structure ever wrote there: the saved original at a tracked
-  /// cell and the current capture elsewhere.
+  /// cell and the current capture elsewhere. A read of the capture counts as an input of the solve,
+  /// so the solution goes stale when that block changes.
   ///
   /// @param cell the cell to read
   /// @return the block ID
   /// @throws Refusal if the capture does not cover an untracked cell
   public String originalBlock(Position cell) {
     var at = cellAt(cell);
-    try {
-      return history.originalBlock(at.x(), at.y(), at.z(), problem.world());
-    } catch (IllegalStateException unknown) {
-      throw new Refusal(
-              "The ground capture is missing a block needed to solve. Details: "
-                  + unknown.getMessage(),
-              new Box(cell, cell))
-          .at(rules.subject);
-    }
+    return located(() -> history.originalState(at).block());
   }
 
   /// Whether the block rule lets a write of air remove this block: it is air or natural ground.
@@ -177,15 +179,19 @@ public final class GroundHistory {
   public SourceGuard requireGuard(Position cell, BlockState target) {
     requireOpen();
     rules.verifyPermission(cell);
+    rules.verifyTarget(cell, target);
     var at = cellAt(cell);
-    return located(
-        () -> new SourceGuard(cell, history.checkWrite(rules, at, history.targetFor(target, at))));
+    return located(() ->
+        new SourceGuard(
+            cell, history.checkWrite(rules, at, history.completeTargetFor(target, at))));
   }
 
   /// Claims a cell for this solve. A later write at the same cell replaces the target.
   ///
-  /// The store records a target without properties as the registry's default state for that block.
-  /// Keep the authored state in the payload.
+  /// The store records the target with every property it leaves out set to the registry's default.
+  /// Keep the authored state in the payload. Connections to neighbors need no value: a later solve
+  /// accepts whatever the plan or the game gave them. A target that can hold data is refused,
+  /// because no later solve could replace it.
   ///
   /// @param cell the cell to write
   /// @param target the block state to write there
@@ -194,7 +200,7 @@ public final class GroundHistory {
   public void write(Position cell, BlockState target) {
     requireGuard(cell, target);
     var at = cellAt(cell);
-    writes.put(at, located(() -> history.targetFor(target, at)));
+    writes.put(at, located(() -> history.completeTargetFor(target, at)));
   }
 
   /// Records the writes and plans a restoration for every tracked cell that none of them claimed. A
@@ -202,7 +208,7 @@ public final class GroundHistory {
   ///
   /// @return the restorations and source guards for the solved payload
   /// @throws Refusal if a vacated cell may not be restored, or changed since the saved solution was
-  ///   accepted
+  ///   accepted, or if the change would leave half of a two-block plant
   /// @throws IllegalStateException if called twice
   public Changes finish() {
     requireOpen();
@@ -244,7 +250,47 @@ public final class GroundHistory {
       restorations.add(
           new Restoration(position(retired.cell()), retired.predecessor(), retired.original()));
     }
+    verifyWholeBlocks(guards, restorations);
     return new Changes(restorations, guards);
+  }
+
+  /// A plan refuses a block that needs its other half and loses it. Covering one half must take the
+  /// other as well, and one half can be put back only when no write still covers the other.
+  private void verifyWholeBlocks(List<SourceGuard> guards, List<Restoration> restorations) {
+    var restored = new HashSet<Position>();
+    for (var restoration : restorations) {
+      restored.add(restoration.cell());
+      var other = otherHalf(restoration.cell(), restoration.original());
+      if (other.isPresent() && writes.containsKey(cellAt(other.get()))) {
+        throw halfLeft(restoration.cell(), restoration.original());
+      }
+    }
+    for (var guard : guards) {
+      var other = otherHalf(guard.cell(), guard.predecessor());
+      if (other.isPresent()
+          && !restored.contains(other.get())
+          && !writes.containsKey(cellAt(other.get()))) {
+        throw halfLeft(guard.cell(), guard.predecessor());
+      }
+    }
+  }
+
+  /// Stairs and trapdoors have a half too, but theirs is top or bottom and stands by itself.
+  private static Optional<Position> otherHalf(Position at, BlockState state) {
+    return switch (state.properties().getOrDefault("half", "")) {
+      case "lower" -> Optional.of(new Position(at.x(), at.y() + 1, at.z()));
+      case "upper" -> Optional.of(new Position(at.x(), at.y() - 1, at.z()));
+      default -> Optional.empty();
+    };
+  }
+
+  private Refusal halfLeft(Position cell, BlockState state) {
+    return new Refusal(
+            "The structure would leave half of "
+                + state.block()
+                + ". Cover both of its blocks or neither.",
+            new Box(cell, cell))
+        .at(rules.subject);
   }
 
   private void requireOpen() {
@@ -322,6 +368,17 @@ public final class GroundHistory {
       }
     }
 
+    void verifyTarget(Position at, BlockState target) {
+      if (VanillaTraits.BLOCK_ENTITY.contains(Ground.shortId(target.block()))) {
+        throw new Refusal(
+                "A structure cannot place "
+                    + target.block()
+                    + " here, because a block that can hold data cannot be replaced later.",
+                new Box(at, at))
+            .at(subject);
+      }
+    }
+
     @Override
     public boolean isNatural(String block) {
       return natural.contains(block);
@@ -330,6 +387,18 @@ public final class GroundHistory {
     @Override
     public boolean guardsPredecessor(BlockState captured) {
       return true;
+    }
+
+    @Override
+    public boolean isPlacedForm(BlockState target, BlockState captured) {
+      return target.block().equals(captured.block())
+          && ownProperties(target).equals(ownProperties(captured));
+    }
+
+    private static Map<String, String> ownProperties(BlockState state) {
+      var own = new HashMap<>(state.properties());
+      own.keySet().removeAll(NEIGHBOR_PROPERTIES);
+      return own;
     }
 
     @Override
