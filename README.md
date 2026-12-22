@@ -406,6 +406,15 @@ The earthwork that fits the formation treats them as follows.
   cell already shows it, so that the structure's restoration does not take its place. Where the
   claim names the saved original, the structure's restoration puts that block back, so the
   earthwork plans none and drops the cell from its saved ground.
+- Nor does it restore a part of a plant that could not stand while another part is in a held
+  cell. Either half of a two-block plant such as tall grass waits for the other. In a column
+  plant, what stands above a held cell of bamboo, cactus or sugar cane waits, and so does
+  what hangs below a held cell of cave vines. A big dripleaf waits both ways, since its
+  stems need the leaf above them and its leaf needs the stems below. A waiting cell becomes
+  air and keeps its saved original, so the plant comes back whole once the structure goes.
+  Nothing waits for a structure that is given back in the same solve. Only the plant itself
+  is judged, so a plant whose soil or ceiling is in a held cell is put back against the
+  structure's block.
 - A block that the support check would strand in a held cell, or directly on one, does not stop
   the solve. The structure's block will be there, and the plan checks support again with it.
 - It stops at a claimed cell whose block stores data, unless the cell is outside every Area
@@ -780,15 +789,17 @@ is the one case in which the ground is used without the digest comparison.
 When a new design leaves a tracked cell unwritten, Earthworks releases it if the capture
 already shows its exact original and no fitted structure claims the cell, or if a structure
 that is giving the cell back claims that same original. Otherwise it proposes a restoration,
-unless a structure holds the cell. A restoration must fit the current areas and protection
-rules and have no other write at that cell. It stops over water that flows.
-The solver refuses a captured block entity or an original known to hold block entity data.
-Its exact original state is the target, including properties. If that state is air, the
-lowerer emits a guarded removal. The restoration guard admits the verified predecessor's
-block ID at that cell alone. The saved ground retains the witness while restoration is
-pending. Once a later capture shows the original and the cell is unclaimed, a re-solve
-releases the history. When both recorded states already equal the original, the paired
-solution's authored footprint distinguishes an active no-op from a completed restoration.
+unless a structure holds the cell. Where a structure holds part of a plant that the cell's
+original [cannot stand without](#claim-the-cells-a-structure-holds), it empties the cell
+instead. A restoration must fit the current areas and protection rules and have no other
+write at that cell. It stops over water that flows. The solver refuses a captured block
+entity or an original known to hold block entity data. Its exact original state is the
+target, including properties. If that state is air, the lowerer emits a guarded removal. The
+restoration guard admits the verified predecessor's block ID at that cell alone. The saved
+ground retains the witness while restoration is pending. Once a later capture shows the
+original and the cell is unclaimed, a re-solve releases the history. When both recorded
+states already equal the original, the paired solution's authored footprint distinguishes an
+active no-op from a completed restoration.
 
 A new design can also remove a plant or ground that the saved ground holds from a cell that
 now holds this earthwork's own fill or lining. That happens when a platform built over grass is
