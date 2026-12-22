@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -267,8 +268,27 @@ final class ReplacedPlantTest {
 
     var cut = solve(2);
 
-    assertEquals(6, bytes(cut)[4]);
+    // One record removes the planted cell and another guards it on the exact source.
+    assertEquals(2, records(cut, planted));
     assertEquals(Ground.AIR, world.apply(cut).get(planted));
+  }
+
+  /// Counts the exact cell records of a solved payload that name this cell, in wire order x, z, y.
+  private static int records(Solution solution, Position cell) {
+    var record =
+        ByteBuffer.allocate(3 * Integer.BYTES)
+            .putInt((int) cell.x())
+            .putInt((int) cell.z())
+            .putInt((int) cell.y())
+            .flip();
+    var payload = ByteBuffer.wrap(bytes(solution));
+    int found = 0;
+    for (int at = 0; at + record.limit() <= payload.limit(); at++) {
+      if (payload.slice(at, record.limit()).equals(record)) {
+        found++;
+      }
+    }
+    return found;
   }
 
   private static byte[] bytes(Solution solution) {
