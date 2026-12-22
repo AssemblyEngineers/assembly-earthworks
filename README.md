@@ -388,6 +388,69 @@ The road fixture's [pier](tests/road/authoring/src/main/java/fixture/road/author
 and its [lowerer](tests/road/engine/src/main/java/fixture/road/PierLowerer.java) do this, and
 `planTest` moves the pier in the real runtime.
 
+### Claim the cells a structure holds
+
+A pier, wall or lining that an earthwork lists in `fits` builds blocks inside that
+earthwork's ground. For the earthwork to be solved again once they stand, the structure's
+formation has to claim them. A claim names a run of cells in one column, the block each cell
+held before the structure was built, and whether the structure holds the cells or is giving
+them back. Cells are given back when the structure has moved or shrunk and no longer writes
+them, while its blocks still stand there. Claims are new in 0.1.1.
+
+The earthwork that fits the formation treats them as follows.
+
+- It surveys a claimed cell as its original block. Where its own saved ground already has an
+  original for the cell it uses that one, since the structure may have been solved over the
+  earthwork's fill.
+- It keeps its ordinary writes at held cells. The structure wins them in the plan, and once
+  its blocks stand the plan skips the earthwork's guarded writes there and reports `AE5008`.
+- At a cell being given back it guards its write against the block that stands there, so the
+  same plan replaces it with the earthwork's ground.
+- It does not restore its own saved ground over a held cell.
+- It stops at a claimed cell whose block stores data, and at a built block that nothing
+  claims.
+
+A claim needs no column in the formation, and one in a column that no area covers has no
+effect.
+Two claims on one cell must name the same original, and a cell claimed both ways is held.
+
+A structure that keeps its ground in `GroundHistory` declares every claim at once, after
+`finish`. Its formation solver opens the history, tells it the same cells as the solver that
+places the blocks, and adds the claims to the formation that it publishes. It returns no
+payload or store from that history.
+
+```java
+var history = GroundHistory.open(problem, SOLVED, store, List.of());
+for (var block : design) {
+  history.write(block.at(), block.state());
+}
+history.finish();
+var formation = Formation.builder().column(x, z, topY, clearAbove);
+history.addClaimsTo(formation);
+```
+
+A structure with another record of the ground calls `Formation.Builder.hold` for the cells
+it writes and `giveBack` for the cells it vacates.
+
+Restorations must be yielding. A cell given back is written twice in one plan: your
+restoration puts the original there and the earthwork puts its ground. Emit each restoration
+as an earth part with `Firmness.YIELDING`, since two firm earth parts with different blocks
+conflict (`AE3004`). Only a part of an `EARTH` role has a firmness, so a structure whose
+blocks are `BODY` parts needs an `EARTH` role for its restorations. The road fixture's
+abutment does this in its
+[lowerer](tests/road/engine/src/main/java/fixture/road/PierLowerer.java) and its
+[formation solver](tests/road/authoring/src/main/java/fixture/road/authoring/Road.java).
+
+Solve and accept the structure's blocks and formation, then the earthwork, then plan. After
+the structure is built, the earthwork's solution is the same except for the Engine's
+fingerprint of the fitted structure, which changes when the structure is solved against a new
+capture.
+
+`GroundHistory` does not read claims or an earthwork's saved ground. After a plan moves a
+structure, the cells that it left hold the earthwork's ground. Where that ground differs from
+the block that the structure saved, the structure's next solve stops because the block
+changed since its saved solution.
+
 ### Compatibility
 
 The public API is the exported package `earthworks.authoring`. Below 1.0, a patch release
@@ -517,7 +580,8 @@ Earthworks requires the `vanilla_1_20_1` physics pack. To install into a site, s
 "$AE_RUNTIME/ae" component add --file "$AE_VANILLA_PACK" --file "$EARTHWORKS_JAR"
 ```
 
-Put hand-built structures and planted gardens in `keep`. Cuts and vegetation removals
+Put hand-built structures and planted gardens in `keep`. A structure whose formation the
+earthwork fits can [claim its cells](#claim-the-cells-a-structure-holds) instead. Cuts and vegetation removals
 use block ID allowlists. Material runs and plant placements use `Form.GuardedSolid`,
 whose guard also compares block IDs. The [guarded-fill probe](tests/solid_guard.py)
 checks that new brickwork survives while an unrelated natural cut still plans. Surface
@@ -642,6 +706,30 @@ keeps the same cut extent and ordinary guards elsewhere.
 Ordinary unguarded writes keep their existing layouts,
 typically AEWS v3, v4 with openings or v5 with restorations. Water-only guards use v6.
 
+AEWS v8 keeps the v7 layout and admits any predecessor in a source guard, apart from water
+that is not a source. Earthworks writes it only when a cell that a structure is giving back
+needs such a guard.
+
+AEFM is the formation file that a structure publishes. Its integers are signed and
+big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each
+row holds `x`, `z`, the top Y, the clearance and the face mask. Version 2 adds an opening
+count and, for each opening, `x`, `z`, `fromY` and `toY`. Version 3 keeps both sections,
+where the opening count may be zero, and adds the claims:
+
+1. A palette count and that many block states. A state is a block ID, a property count and
+   each property's name and value in name order. A token is a length byte followed by 1 to
+   255 characters from `a` to `z`, `0` to `9` and `_./:-`.
+2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
+   and a palette index, then a byte that is 0 for held and 1 for given back.
+
+Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
+state and holding are one claim. The palette holds each state once, in the order the claims
+first use them. Nothing follows the last claim, so one set of claims has one encoding.
+`Formation.Builder` writes version 3 only for a formation with a claim, and otherwise
+version 1 or 2 as before. `Formation.decode` reads all three, and `Formation.read` refuses a
+file that holds openings or claims.
+[`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example.
+
 AEGS is the companion ground file and has its own version. A dependent's ground file from
 `GroundHistory` uses the same layouts with no surveyed columns. AEGS v5 keeps the v4
 survey and original runs. Each tracked Y has two big-endian palette references for
@@ -653,10 +741,11 @@ evidence, and v5 when exact targets or witnesses suffice. The ground file pairs 
 the AEWS payload by digest, independently of either version number.
 
 Existing supported pairs can be opened directly after upgrading Earthworks. Before
-accepting a solve that writes AEWS v7 or AEGS v6, keep a backup of the matching pair
-and update the Earthworks component used by Engine and Studio. An older component may
-fail to plan an AEWS v7 payload or re-solve and show the saved survey from AEGS v6.
-To return to an older component, restore an accepted pair that it can read.
+accepting a solve that writes AEWS v7, AEWS v8 or AEGS v6, keep a backup of the matching
+pair and update the Earthworks component used by Engine and Studio. An older component may
+fail to plan an AEWS v7 or v8 payload, or to re-solve and show the saved survey from AEGS
+v6. To return to an older component, restore an accepted pair that it can read. An older
+component cannot read a version 3 formation either.
 
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them
