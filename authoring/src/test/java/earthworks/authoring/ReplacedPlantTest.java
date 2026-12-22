@@ -273,6 +273,16 @@ final class ReplacedPlantTest {
     assertEquals(Ground.AIR, world.apply(cut).get(planted));
   }
 
+  @Test
+  void fillingOverACutWhereAPlantStoodStaysSolvable() throws Exception {
+    world.captureBlock(PLANT, "minecraft:grass");
+    plan(solve(CUT));
+
+    plan(solve(FILL));
+
+    assertEquals("minecraft:stone", at(PLANT));
+  }
+
   /// Counts the exact cell records of a solved payload that name this cell, in wire order x, z, y.
   private static int records(Solution solution, Position cell) {
     var record =
