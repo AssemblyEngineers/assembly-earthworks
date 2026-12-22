@@ -210,6 +210,14 @@ final class VanillaTraits {
           "cave_vines_plant", "cave_vines",
           "sugar_cane", "sugar_cane");
 
+  /// The [#COLUMN_PLANTS] IDs that the game breaks without the cell of their column below them.
+  static final Set<String> NEEDS_COLUMN_BELOW =
+      Set.of("bamboo", "big_dripleaf", "big_dripleaf_stem", "cactus", "sugar_cane");
+
+  /// Those that it breaks without the one above them. A big dripleaf's stem needs both.
+  static final Set<String> NEEDS_COLUMN_ABOVE =
+      Set.of("big_dripleaf_stem", "cave_vines", "cave_vines_plant");
+
   /// Single-cell planting donors with propertyless states in the pinned capture.
   static final Set<String> SIMPLE_PLANTS =
       ids(

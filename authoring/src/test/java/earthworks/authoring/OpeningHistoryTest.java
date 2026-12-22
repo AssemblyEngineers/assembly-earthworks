@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
@@ -25,7 +26,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// An embankment is built over plants and trees, and an opening then goes through it, as when a
-/// road gets a culvert.
+/// road gets a culvert. The last cases take the earthwork or its opening away again while a
+/// structure holds part of a plant.
 ///
 /// The ground is the control plain: grass at Y 5 over dirt at Y 4 over stone. The embankment's top
 /// is at Y 9 over nine columns around (5, 5), and a culvert is an opening in one row of three of
@@ -868,5 +870,321 @@ final class OpeningHistoryTest {
     fit(undercroft(2, 3));
 
     solve();
+  }
+
+  private static final String BRICKS = "minecraft:stone_bricks";
+
+  /// Publishes a structure's claim on one cell of the column at (5, 5), which found `found` there.
+  private Name holding(int y, BlockState found) throws Exception {
+    return world.registerFormation("abutment", Formation.builder().hold(5, 5, y, y, found));
+  }
+
+  private Name givingBack(int y, BlockState found) throws Exception {
+    return world.registerFormation("abutment", Formation.builder().giveBack(5, 5, y, y, found));
+  }
+
+  private Name road(Formation.Builder formation) throws Exception {
+    return world.registerFormation("pier", formation);
+  }
+
+  /// Claims a cell of the road for a structure and builds a brick there. Returns what it found.
+  private BlockState build(Formation.Builder road, int y) throws Exception {
+    var cell = new Position(5, y, 5);
+    var found = world.state(cell);
+    world.fitFormations(road(road), holding(y, found));
+    plan();
+    world.captureState(cell, originalState(BRICKS));
+    plan();
+    assertEquals(BRICKS, at(cell));
+    return found;
+  }
+
+  /// Another plan changes no block, and keeps the history for the steps that follow.
+  private void assertNothingNew() throws Exception {
+    var before = ground();
+    plan();
+    assertEquals(before, ground());
+  }
+
+  /// A brick high in the fill stands as a step on the plain once the road has gone.
+  private BlockState buildInTheFill(int y) throws Exception {
+    world.allowSlopes(5);
+    return build(embankment(), y);
+  }
+
+  private void assertFirstGroundAgain() throws Exception {
+    assertEquals(firstGround, ground());
+    assertSettled();
+    assertRollsBackToTheFirstGround();
+  }
+
+  /// The brick goes into one half of the tall grass under the embankment, and the road is dropped.
+  /// Neither half is put back until the structure has gone too.
+  @ParameterizedTest
+  @ValueSource(ints = {6, 7})
+  void droppedFillBesideAStructurePutsBackNeitherHalf(int brick) throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var found = buildInTheFill(brick);
+    var other = new Position(5, 13 - brick, 5);
+    var structure = holding(brick, found);
+
+    world.fitFormations(structure);
+    plan();
+
+    assertEquals(BRICKS, at(new Position(5, brick, 5)));
+    assertEquals(Ground.AIR, at(other));
+    assertEquals("minecraft:poppy", at(POPPY));
+    assertNothingNew();
+
+    world.fitFormations(givingBack(brick, found));
+    plan();
+
+    assertFirstGroundAgain();
+  }
+
+  /// The opening cleared both halves of the tall grass at Y 1 and 2. The structure holds one of
+  /// them, in the opening or beside it, when the road is dropped or its opening moves away.
+  @ParameterizedTest
+  @CsvSource({
+    "0, 1, 1, false",
+    "2, 3, 2, false",
+    "0, 1, 2, false",
+    "2, 3, 1, false",
+    "0, 1, 1, true",
+    "2, 3, 1, true"
+  })
+  void openingThatGoesBesideAStructurePutsBackNeitherHalf(
+      int fromY, int toY, int brick, boolean moves) throws Exception {
+    stack(1, List.of(half("tall_grass", "lower"), half("tall_grass", "upper")));
+    fit(undercroft(fromY, toY));
+    plan();
+    var found = build(undercroft(fromY, toY), brick);
+    var other = new Position(5, 3 - brick, 5);
+    var elsewhere =
+        Formation.builder()
+            .column(5, 5, SURFACE, 0)
+            .column(6, 5, SURFACE, 0)
+            .opening(6, 5, fromY, toY);
+    var structure = holding(brick, found);
+
+    if (moves) {
+      world.fitFormations(road(elsewhere), structure);
+    } else {
+      world.fitFormations(structure);
+    }
+    plan();
+
+    assertEquals(BRICKS, at(new Position(5, brick, 5)));
+    assertEquals(Ground.AIR, at(other));
+    assertNothingNew();
+
+    var gone = givingBack(brick, found);
+    if (moves) {
+      world.fitFormations(road(elsewhere), gone);
+    } else {
+      world.fitFormations(gone);
+    }
+    plan();
+
+    assertEquals("minecraft:tall_grass", at(new Position(5, 1, 5)));
+    assertEquals("minecraft:tall_grass", at(new Position(5, 2, 5)));
+    if (moves) {
+      assertRollsBackToTheFirstGround();
+    } else {
+      assertFirstGroundAgain();
+    }
+  }
+
+  /// Each letter is a cell of the column, from Y 6 upwards: the brick's, one that gets its part of
+  /// the plant back beside the structure, or one that has to wait for it to go.
+  @ParameterizedTest
+  @CsvSource({
+    "sugar_cane sugar_cane sugar_cane, brick wait wait",
+    "sugar_cane sugar_cane sugar_cane, back brick wait",
+    "sugar_cane sugar_cane sugar_cane, back back brick",
+    "bamboo bamboo bamboo, back brick wait",
+    "cactus cactus cactus, brick wait wait",
+    "cave_vines cave_vines_plant cave_vines_plant, brick back back",
+    "cave_vines cave_vines_plant cave_vines_plant, wait brick back",
+    "cave_vines cave_vines_plant cave_vines_plant, wait wait brick",
+    "big_dripleaf_stem big_dripleaf_stem big_dripleaf, brick wait wait",
+    "big_dripleaf_stem big_dripleaf_stem big_dripleaf, wait brick wait",
+    "big_dripleaf_stem big_dripleaf_stem big_dripleaf, wait wait brick"
+  })
+  void droppedFillBesideAStructurePutsBackOnlyWhatStandsWithoutIt(String plant, String fates)
+      throws Exception {
+    var names = plant.split(" ");
+    var cells =
+        stack(6, Arrays.stream(names).map(name -> originalState("minecraft:" + name)).toList());
+    fit(embankment());
+    plan();
+    var fate = List.of(fates.split(" "));
+    int brick = 6 + fate.indexOf("brick");
+    var found = buildInTheFill(brick);
+
+    world.fitFormations(holding(brick, found));
+    plan();
+
+    for (int i = 0; i < cells.size(); i++) {
+      var expected =
+          switch (fate.get(i)) {
+            case "back" -> "minecraft:" + names[i];
+            case "brick" -> BRICKS;
+            default -> Ground.AIR;
+          };
+      assertEquals(expected, at(cells.get(i)), cells.get(i)::toString);
+    }
+    assertNothingNew();
+
+    world.fitFormations(givingBack(brick, found));
+    plan();
+
+    assertFirstGroundAgain();
+  }
+
+  /// The structure's cell is in the ground, with soil between it and the cane.
+  @Test
+  void structureUnderTheSoilLeavesTheColumnPlantAlone() throws Exception {
+    var cane = originalState("minecraft:sugar_cane");
+    var cells = stack(6, List.of(cane, cane));
+    fit(embankment());
+    plan();
+    var found = build(embankment(), 3);
+
+    world.fitFormations(holding(3, found));
+    plan();
+
+    cells.forEach(cell -> assertEquals("minecraft:sugar_cane", at(cell), cell::toString));
+  }
+
+  /// The structure is given back in the review set that drops the road, so nothing has to wait.
+  @ParameterizedTest
+  @ValueSource(ints = {6, 7})
+  void structureThatGoesWithTheFillLeavesTheWholePlant(int brick) throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var found = buildInTheFill(brick);
+
+    world.fitFormations(givingBack(brick, found));
+    plan();
+
+    assertFirstGroundAgain();
+  }
+
+  /// The plant still waits after the road has come back over it, filled the other half's cell and
+  /// gone again.
+  @Test
+  void roadThatReturnsBesideTheStructureKeepsThePlantForLater() throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var found = buildInTheFill(7);
+    var structure = holding(7, found);
+    world.fitFormations(structure);
+    plan();
+    world.fitFormations(road(embankment()), structure);
+    plan();
+    assertTrue(isGround(TALL_GRASS), () -> at(TALL_GRASS));
+    world.fitFormations(structure);
+    plan();
+    assertEquals(Ground.AIR, at(TALL_GRASS));
+
+    world.fitFormations(givingBack(7, found));
+    plan();
+
+    assertFirstGroundAgain();
+  }
+
+  /// A structure that moved off the emptied cell would put back the fill that it found there.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void emptiedCellThatIsGivenBackIsRemovedOnlyWhereSomethingWouldReturn(boolean foundAir)
+      throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var found = buildInTheFill(7);
+    world.fitFormations(holding(7, found));
+    plan();
+    var claims =
+        Formation.builder()
+            .hold(5, 5, 7, 7, found)
+            .giveBack(5, 5, 6, 6, foundAir ? originalState(Ground.AIR) : found);
+    world.fitFormations(world.registerFormation("abutment", claims));
+
+    world.acceptSolution(solve());
+
+    var emptied = Ground.cell(5, 6, 5);
+    boolean removed =
+        world.lowerSolved().stream()
+            .anyMatch(
+                form -> form instanceof Form.Removal removal && removal.box().equals(emptied));
+    assertEquals(!foundAir, removed);
+  }
+
+  @Test
+  void blockPutInAnEmptiedCellStopsTheNextSolve() throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var found = buildInTheFill(7);
+    world.fitFormations(holding(7, found));
+    plan();
+    put(TALL_GRASS, "minecraft:granite");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    assertEquals(new Box(TALL_GRASS, TALL_GRASS), stop.box());
+  }
+
+  /// The plan that emptied the cell is rolled back, wholly or at that cell only, and solved again.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void rolledBackEmptyingIsPlannedAgain(boolean whole) throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var found = buildInTheFill(7);
+    world.fitFormations(holding(7, found));
+    plan();
+    var rolledBack = plans.removeLast();
+    if (whole) {
+      rolledBack.forEach(world::captureState);
+    } else {
+      world.captureState(TALL_GRASS, rolledBack.get(TALL_GRASS));
+    }
+
+    plan();
+
+    assertEquals(Ground.AIR, at(TALL_GRASS));
+    world.fitFormations(givingBack(7, found));
+    plan();
+    assertEquals(firstGround, ground());
+  }
+
+  /// An earlier version proposed to put back the lower half alone, and the Engine refused that
+  /// plan. Its accepted history reads the same as one that proposed both halves and was never
+  /// applied.
+  @Test
+  void historyThatAlreadyProposedTheHalfStillLeavesItOut() throws Exception {
+    plant();
+    fit(embankment());
+    plan();
+    var found = world.state(TALL_GRASS_TOP);
+    world.fitNothing();
+    world.acceptProposal(solve());
+    world.captureState(TALL_GRASS_TOP, originalState(BRICKS));
+    world.fitFormations(holding(7, found));
+
+    plan();
+
+    assertEquals(Ground.AIR, at(TALL_GRASS));
+    world.fitFormations(givingBack(7, found));
+    plan();
+    assertFirstGroundAgain();
   }
 }

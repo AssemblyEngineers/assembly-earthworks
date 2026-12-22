@@ -133,15 +133,18 @@ final class TerrainCheck {
       Set<Cell> sources) {}
 
   /// Restorations must be disjoint from every terrain edit. The replay already incorporates their
-  /// original terrain, so applying them again would leave the reconstructed terrain intact.
-  void verifyRestorations(WriteFootprint footprint, List<Restoration> restorations) {
+  /// original terrain, so applying them again would leave the reconstructed terrain intact. A cell
+  /// in `heldBack` is emptied instead, and gets its original back in a later solve.
+  void verifyRestorations(
+      WriteFootprint footprint, List<Restoration> restorations, Set<Cell> heldBack) {
     for (var restoration : restorations) {
       var cell = restoration.cell();
       claim(footprint.claimed(), footprint.rows(), cell, false);
-      if (!restoration
-          .original()
-          .block()
-          .equals(surveyedGround.read(cell.x(), cell.y(), cell.z()))) {
+      if (!heldBack.contains(cell)
+          && !restoration
+              .original()
+              .block()
+              .equals(surveyedGround.read(cell.x(), cell.y(), cell.z()))) {
         throw stopped(cell, "A restoration does not match the original ground.");
       }
     }
