@@ -95,7 +95,7 @@ final class EarthworkSolver implements Solver {
           bytes,
           element,
           rows,
-          clears,
+          historyEdits.clears(),
           placements,
           historyEdits.restorations(),
           historyEdits.sourceGuards());
