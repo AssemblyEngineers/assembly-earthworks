@@ -688,9 +688,9 @@ height is raised there. Logs of one kind that touch face to face are one tree, s
 of oak logs is felled whole, past the formation's columns too.
 
 At and below the lower of a fitted column's top and its intact ground, the earthwork removes no
-vegetation. A log or leaf there keeps its tree from being felled: the tree stays, or the solve
-stops where the tree has to go or the work needs that cell. In a cut, vegetation buried in the
-ground between the top and the intact ground stops the solve.
+vegetation outside an opening. A log or leaf there keeps its tree from being felled: the tree
+stays, or the solve stops where the tree has to go or the work needs that cell. In a cut,
+vegetation buried in the ground between the top and the intact ground stops the solve.
 
 Where the top is above the intact ground (a raised column) or below it (a cut), every plant
 such as grass, a flower or a sapling that stands above the intact ground is removed, at any
@@ -703,13 +703,17 @@ grass on that ground stays. `clear = all` adds nothing in a fitted column: it cl
 there and no tree rooted there. It can still clear a tree rooted elsewhere whose crown hangs
 over the formation.
 
+An opening also clears what grows in its own cells, above and below the intact ground and
+whatever `clear` says. Every plant there is removed, and a tree with a log or leaf there is
+felled whole. A log on its own is a tree of one block, so it goes too.
+
 Leaves and vines whose trunk the survey did not capture are never removed by themselves, and
 one in the space that has to be cleared stops the solve. Leaves that a standing trunk still
-supports stay too, and stop the solve where the fill would take one. So does a tree that has
-to go and cannot be taken whole, and an opening above the intact ground that holds a plant.
-Nothing is replanted on a formation. Logs, leaves and plants that someone placed there without
-a claim are treated in these same ways. A structure keeps its own through
-[claims](#claim-the-cells-a-structure-holds).
+supports stay too, and stop the solve where the fill or an opening would take one. So does a
+tree that has to go and cannot be taken whole. In an opening, a Keep area or protection over a
+plant stops the solve, and so does a waterlogged plant. Nothing is replanted on a formation.
+Logs, leaves and plants that someone placed there without a claim are treated in these same
+ways. A structure keeps its own through [claims](#claim-the-cells-a-structure-holds).
 
 ### Re-solve from saved ground
 
@@ -746,23 +750,22 @@ pending. Once a later capture shows the original and the cell is unclaimed, a re
 releases the history. When both recorded states already equal the original, the paired
 solution's authored footprint distinguishes an active no-op from a completed restoration.
 
-A new design can also remove a plant that the saved ground still holds from a cell that now
-holds this earthwork's own fill, as when a platform built over grass is moved down into a cut.
-The removal then takes the block that stands there, guarded by its ID at that cell as a
-restoration is, and the saved original stays the plant. That block has to be natural ground,
-which is all that a fill writes: rock, soil and the site's `extra_natural` blocks. A block that
-is not natural ground is never taken this way, even where the history has recorded it, as it
-can record a structure's block that stood while its cell was given back. The solve stops and
-names it. A plant that this earthwork replanted where a taller plant stood stops the solve in
-the same way. The check against the recorded states comes first, so a block that they do not
-hold stops the solve too. A block that someone else put there in a recorded state cannot be
-told from the earthwork's own and is removed with it, as it is replaced when one fill changes
-to another. That goes for the same dirt put back into a dirt fill, and for the stone or clay of
-a structure that stood there while its cell was given back. A removal at a claimed cell keeps
-the name the survey gave it, and a removal over water keeps the exact source guard described
-under [Move or retire a channel](#move-or-retire-a-channel). The removals of a formation's
-opening take ground rather than plants, so they keep the survey's name too: an opening stops
-the solve where this earthwork left ground of another kind than the saved ground had.
+A new design can also remove a plant or ground that the saved ground holds from a cell that
+now holds this earthwork's own fill or lining. That happens when a platform built over grass is
+moved down into a cut, and when an opening goes through an embankment or a clay bed that the
+earthwork built. The removal then takes the block that stands there, guarded by its ID at that
+cell as a restoration is, and the saved original stays. That block has to be natural ground,
+which is all that a fill or a lining puts there apart from water: rock, soil and the site's
+`extra_natural` blocks. A block that is not natural ground is never taken this way, even where
+the history has recorded it, as it can record a structure's block that stood while its cell was
+given back. The solve stops and names it. A plant that this earthwork replanted where a taller
+plant stood stops the solve in the same way. The check against the recorded states comes first,
+so a block that they do not hold stops the solve too. A block that someone else put there in a
+recorded state cannot be told from the earthwork's own and is removed with it, as it is
+replaced when one fill changes to another. That goes for the same dirt put back into a dirt
+fill, and for the stone or clay of a structure that stood there while its cell was given back.
+A removal at a claimed cell keeps the name the survey gave it, and a removal over water keeps
+the exact source guard described under [Move or retire a channel](#move-or-retire-a-channel).
 
 To remove former planting while keeping a valley, keep the cut in the design and
 set `replant = none` before re-solving. A guarded cut needs a paired placement with
@@ -1081,6 +1084,13 @@ the radius list. Update it if the number of inner corners changes.
 Each fitted column can have one opening beneath its surface. Formations that share an
 opening must agree on both Y limits. If two openings differ, the solve points to the
 later fit and reports both ranges.
+
+An opening can go into the design before or after the ground over it is built. It takes
+natural ground at or below the intact ground, including ground that this earthwork has since
+[rewritten](#re-solve-from-saved-ground), and it clears plants and trees as described under
+[Landscape work](#landscape-work). Any other block there, such as planks or a fluid, stops the
+solve, and so does water against a cell that it opens below the intact ground. A water source
+of a channel that crosses the opening takes its cell as before.
 
 ### Water bodies
 
