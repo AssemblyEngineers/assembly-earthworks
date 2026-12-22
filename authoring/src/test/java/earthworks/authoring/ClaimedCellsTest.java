@@ -322,6 +322,31 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void cellGivenBackWithTheSavedOriginalIsLeftToTheStructuresRestoration() throws Exception {
+      // Filled together with the structure, then retired while it stands, then the structure leaves
+      // behind a Keep box, where the earthwork may not write.
+      var held = List.of(FILLED, new Position(5, 7, 5));
+      fit(platform(7).hold(5, 5, 6, 7, AIR));
+      var built = solved(world.solve());
+      world.apply(built).forEach(world::captureBlock);
+      held.forEach(cell -> world.captureBlock(cell, BRICKS));
+      world.acceptProposal(built);
+      fit(Formation.builder().hold(5, 5, 6, 7, AIR));
+      world.keep(new Box(FILLED, new Position(5, 12, 5)));
+      var retired = solved(world.solve());
+      world.apply(retired).forEach(world::captureBlock);
+      world.acceptProposal(retired);
+
+      fit(Formation.builder().giveBack(5, 5, 6, 7, AIR));
+      var left = solved(world.solve());
+
+      assertEquals(Optional.empty(), over(left, FILLED));
+      assertFalse(tracked(left, FILLED));
+      world.acceptProposal(left);
+      assertArrayEquals(bytes(left), bytes(solved(world.solve())));
+    }
+
+    @Test
     void cellThatTheEarthworkLeavesAloneTakesNoWrite() throws Exception {
       var above = new Position(5, 9, 5);
       fit(platform(7).giveBack(5, 5, 9, 9, AIR));

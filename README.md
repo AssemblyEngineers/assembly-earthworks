@@ -409,13 +409,18 @@ The earthwork that fits the formation treats them as follows.
   structure's restoration does not take the cell.
 - It does not restore its own saved ground over a held cell. At a cell being given back whose
   claim names another original than the saved one, it restores the saved one even where the
-  cell already shows it, so that the structure's restoration does not take its place.
+  cell already shows it, so that the structure's restoration does not take its place. Where the
+  claim names the saved original, the structure's restoration puts that block back, so the
+  earthwork plans none and drops the cell from its saved ground.
 - A block that the support check would strand in a held cell, or directly on one, does not stop
   the solve. The structure's block will be there, and the plan checks support again with it.
 - It stops at a claimed cell whose block stores data, unless the cell is outside every Area
-  or inside a Keep box, and at a built block that nothing claims. If you accept a solve that
-  gives a cell back and remove the fit before applying the plan, the next solve still restores
-  that cell, since the accepted solution already took it back.
+  or inside a Keep box, and at a built block that nothing claims.
+
+If you accept a solve that restores a cell being given back and remove the fit before applying
+the plan, the next solve still restores that cell, since the accepted solution already took it
+back. It does not restore a cell that it had left to the structure's restoration. Without its
+claim a block still standing there is read like any other, so a built one stops the solve.
 
 A structure's blocks win only as `STRUCTURE` or `ENVELOPE` parts that are not air. A
 `STRUCTURE` part is one of a role of class `BODY`, `SURFACE`, `OVERLAY`, `EDGE` or `FIXTURE`.
@@ -632,9 +637,10 @@ before its plan takes effect. An independent change outside those states stops t
 Re-solving the same design with the same inputs is deterministic.
 
 When a new design leaves a tracked cell unwritten, Earthworks releases it if the capture
-already shows its exact original and no fitted structure claims another block for it.
-Otherwise it proposes a restoration, unless a structure holds the cell. A restoration must fit
-the current areas and protection rules and have no other write at that cell.
+already shows its exact original and no fitted structure claims the cell, or if a structure
+that is giving the cell back claims that same original. Otherwise it proposes a restoration,
+unless a structure holds the cell. A restoration must fit the current areas and protection
+rules and have no other write at that cell.
 The solver refuses a captured block entity or an original known to hold block entity data.
 Its exact original state is the target, including properties. If that state is air, the
 lowerer emits a guarded removal. The restoration guard admits the verified predecessor's

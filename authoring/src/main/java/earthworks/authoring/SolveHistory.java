@@ -434,9 +434,10 @@ final class SolveHistory {
         .at(rules.solvedSubject());
   }
 
-  /// An unwritten cell that already equals its original needs no write permission or history,
-  /// unless a claim names another block for it. For a pending restoration, retain the exact
-  /// predecessor that this solve witnessed there.
+  /// An unwritten cell that already equals its original needs no write permission or history. A
+  /// claim decides instead at a claimed cell: a held one keeps its entry, and one being given back
+  /// needs no restoration here when the structure's restores the same original. For a pending
+  /// restoration, retain the exact predecessor that this solve witnessed there.
   private List<Restoration> planRestorations(HistoryRules rules) {
     var restorations = new ArrayList<Restoration>();
     var columns = acceptedOriginals.columns.entrySet().iterator();
@@ -463,9 +464,15 @@ final class SolveHistory {
         }
         var original = column.original(y);
         var captured = state(x, y, z);
-        // A structure that gives the cell back restores the block it claims. Where that is not this
-        // element's original, only a restoration here puts the original back in the same plan.
-        if (isOriginal(rules, original, captured) && !claimsAnother(rules, x, y, z, original)) {
+        // A structure that gives the cell back restores the block it claims, in the plan that
+        // replaces its own block. Where that is not this element's original, only a restoration
+        // here puts the original back, even over a cell that shows it now.
+        var claim = rules.claim(x, y, z);
+        boolean released =
+            claim.isPresent()
+                ? claim.get().original().equals(original)
+                : isOriginal(rules, original, captured);
+        if (released) {
           writes.remove();
           continue;
         }
