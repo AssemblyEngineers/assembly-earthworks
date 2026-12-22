@@ -423,6 +423,10 @@ final class CapturedWorld {
     return ((Name) arguments[0]).text();
   }
 
+  Problem problem() {
+    return problem;
+  }
+
   Outcome solve() {
     return solve(new EarthworkSolver());
   }

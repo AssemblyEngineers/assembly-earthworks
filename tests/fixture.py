@@ -408,10 +408,25 @@ def damaged_solution(solution, damage):
     return solution[:start] + bytes(payload)
 
 
+def saved_for(ground, solution):
+    """Saved ground with the digest of a solved file, as the version that wrote that file saves it."""
+    start = 13 + struct.unpack_from(">I", solution, 9)[0]
+    body = ground[:5] + hashlib.sha256(solution[start:]).digest() + ground[37:-4]
+    return body + struct.pack(">I", zlib.crc32(body))
+
+
+def supersede(solution, store):
+    """Leaves the pair that a later version would, as after a downgrade."""
+    later = damaged_solution(solution.read_bytes(), "later version")
+    store.write_bytes(saved_for(store.read_bytes(), later))
+    solution.write_bytes(later)
+
+
 def verify_unreadable_solution(ae, source):
     """A solved file that cannot be read is stale, so a solve replaces it and no file is deleted.
 
-    A second earthwork solves once the damaged one has, and the plan comes out as it did before the
+    A file of a later version is whole, so beside the ground of another solve it stops. A second
+    earthwork solves once the damaged one has, and the plan comes out as it did before the
     damage. When both files are unreadable, as after a downgrade, the Engine solves neither alone
     and solves both as its stale review set. The ground saved with a file is still read, and stops
     the solve when it is damaged too.
@@ -460,6 +475,33 @@ def verify_unreadable_solution(ae, source):
 
         solve_and_accept("grade", inputs[-1])
         solve_and_accept("yard", inputs[-1])
+
+        first = store.read_bytes()
+        design = site / "grade.ae"
+        text = design.read_text()
+        design.write_text(
+            text.replace(
+                "level = -60 }\n",
+                "level = -60 },\n    { box = { min = [9, -64, 9] max = [9, -56, 9] } level = -60 }\n",
+            )
+        )
+        assert design.read_text() != text, text
+        solve_and_accept("grade", inputs[-1])
+        solution.write_bytes(damaged_solution(solution.read_bytes(), "later version"))
+        store.write_bytes(first)
+        assert_stale_plan(ae, site, inputs)
+        stopped = solve("grade", inputs[-1], expect=1)
+        assert stopped["outcome"] == "stopped" and not stopped["edit"], stopped
+        (stop,) = stopped["report"]["stops"]
+        assert stop["reason"].startswith(
+            "Restore the Saved solution and Saved ground from the same commit"
+        ), stop
+        print("unreadable solution: a later version beside the ground of an earlier solve stops")
+        design.write_text(text)
+        solution.unlink()
+        store.unlink()
+        solve_and_accept("grade", inputs[-1])
+
         changes, _ = planned(inputs[-1])
         assert changes, "the example must have a plan to compare"
         applied = changed_capture(site, inputs[-1], changes)
@@ -470,7 +512,10 @@ def verify_unreadable_solution(ae, source):
             solve_stale(capture)
             expected = planned(capture)
             for damage in ("later version", "changed byte"):
-                solution.write_bytes(damaged_solution(solution.read_bytes(), damage))
+                if damage == "later version":
+                    supersede(solution, store)
+                else:
+                    solution.write_bytes(damaged_solution(solution.read_bytes(), damage))
                 assert_stale_plan(ae, site, (*inputs[:-1], capture))
                 solve_and_accept("grade", capture)
                 solve_and_accept("yard", capture)
@@ -480,13 +525,16 @@ def verify_unreadable_solution(ae, source):
                     f" {len(expected[0])} changes, findings {expected[1]}"
                 )
 
-            for path in (solution, site / "data/solved/yard.solved"):
-                path.write_bytes(damaged_solution(path.read_bytes(), "later version"))
+            supersede(solution, store)
+            supersede(
+                site / "data/solved/yard.solved",
+                site / "data/stores/earthworks/yard/ground.aeground",
+            )
             assert solve_stale(capture) == ["grade", "yard"]
             assert planned(capture) == expected
             print(f"unreadable solution: two of a later version {when} solve as the stale set")
 
-        solution.write_bytes(damaged_solution(solution.read_bytes(), "later version"))
+        supersede(solution, store)
         ground = store.read_bytes()
         store.write_bytes(ground[:-1] + bytes([ground[-1] ^ 1]))
         stopped = solve("grade", applied, expect=1)
