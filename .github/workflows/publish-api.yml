@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   packages: write
 
@@ -19,7 +20,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      # The full check needs an Engine runtime. Run it on this commit before starting the workflow.
+      # Only Verify has the Engine runtime that loads the component as a site would.
+      - name: Require a successful Verify run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow verify.yml \
+            --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
+          if [ "$passed" -eq 0 ]; then
+            echo "Verify has not passed on $GITHUB_SHA." >&2
+            exit 1
+          fi
       - name: Check what the published APIs allow and stage the packages
         env:
           ORG_GRADLE_PROJECT_githubPackagesUsername: ${{ github.actor }}
@@ -31,4 +42,6 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_githubPackagesUsername: ${{ github.actor }}
           ORG_GRADLE_PROJECT_githubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew publishAllPublicationsToGithubPackagesRepository
+        # A rerun after a failed upload is refused the package that is already there. It must still
+        # reach the other one.
+        run: ./gradlew --continue publishAllPublicationsToGithubPackagesRepository
