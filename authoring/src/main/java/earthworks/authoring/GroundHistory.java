@@ -122,6 +122,9 @@ public final class GroundHistory {
   /// The height range of the site bounds is part of the store. A store saved under another range
   /// cannot be loaded.
   ///
+  /// When the solved payload fails your own check, so that your lowerer refuses it as stale, call
+  /// [#openWithoutDigestCheck] instead.
+  ///
   /// @param problem the dependent's solve
   /// @param solved the dependent's solved data-file member, whose payload the store binds to
   /// @param store the dependent's own store file
@@ -129,13 +132,55 @@ public final class GroundHistory {
   ///   built-in rock and soil and the site's `extra_natural` blocks
   /// @return the history of this solve
   /// @throws Refusal if only one of the pair exists, the two do not match, the store is damaged or
-  ///   the capture misses a cell being given back, which would stop [#finish()] too
+  ///   from a later version of Earthworks, or the capture misses a cell being given back, which
+  ///   would stop [#finish()] too
   public static GroundHistory open(
       Problem problem, Name solved, StoreName store, Collection<String> replaceable) {
+    return load(problem, solved, store, replaceable, SolveHistory.SavedSolution.DEPENDENT);
+  }
+
+  /// Loads the accepted history as [#open] does, without comparing the digest that binds the store
+  /// to the solved payload. It lets a solve replace a payload that the dependent can no longer
+  /// read.
+  ///
+  /// Call it only when the payload at `solved` fails your own check of its type, its version, its
+  /// completeness or its checksum. Your lowerer refuses the same payloads as `stale_solution`,
+  /// since the Engine runs no solver while a lowerer refuses in other words. Earthworks cannot read
+  /// your payload and takes your answer on trust.
+  ///
+  /// Do not call it for a payload that passes your check. A digest that does not match then means
+  /// that one of the two files was restored without the other, and [#open] stops. Do not call it to
+  /// get past another stop of [#open] either, which this gives too.
+  ///
+  /// The store is the only record left of what the structure replaced. A block that does not fit
+  /// its cell there stops the solve, but nothing shows that the store came from the same solve as
+  /// the payload: a cell that an older store does not list is taken as never written. Whatever you
+  /// would have read from the payload counts as absent, so do not remove a block that only the
+  /// payload could show to be yours.
+  ///
+  /// @param problem the dependent's solve
+  /// @param solved the dependent's solved data-file member, whose payload cannot be read
+  /// @param store the dependent's own store file
+  /// @param replaceable block IDs this structure may replace beyond natural ground
+  /// @return the history of this solve
+  /// @throws Refusal if only one of the pair exists, the store is damaged or from a later version
+  ///   of Earthworks, or the capture misses a cell being given back
+  public static GroundHistory openWithoutDigestCheck(
+      Problem problem, Name solved, StoreName store, Collection<String> replaceable) {
+    return load(
+        problem, solved, store, replaceable, SolveHistory.SavedSolution.UNREADABLE_DEPENDENT);
+  }
+
+  private static GroundHistory load(
+      Problem problem,
+      Name solved,
+      StoreName store,
+      Collection<String> replaceable,
+      SolveHistory.SavedSolution kind) {
     var subject = new StopSubject(problem.element().name(), solved);
     try {
       var job = new CapturedStore(problem, store);
-      var history = SolveHistory.open(problem, job, solved, false, List.of());
+      var history = SolveHistory.open(problem, job, solved, kind, List.of());
       var natural = Ground.naturalGround(SiteDefaults.extraNatural(problem));
       natural.addAll(replaceable);
       var rules = new Rules(problem, natural, subject);

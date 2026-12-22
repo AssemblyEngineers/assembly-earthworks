@@ -176,6 +176,24 @@ final class IntactGround {
     return new IllegalArgumentException("intact-ground store: " + reason);
   }
 
+  /// A store that passes its checksum and still cannot be loaded here. Every other failure to
+  /// decode one is damage. Each cause asks something different of the builder.
+  static final class Unusable extends IllegalArgumentException {
+    enum Cause {
+      LATER_VERSION,
+      OTHER_PAYLOAD,
+      OTHER_HEIGHTS
+    }
+
+    private static final long serialVersionUID = 1L;
+    final Cause cause;
+
+    private Unusable(Cause cause, String reason) {
+      super(invalid(reason).getMessage());
+      this.cause = cause;
+    }
+  }
+
   /// Hashes the remaining solved payload bytes without changing the buffer position.
   static byte[] digest(ByteBuffer payload) {
     try {
@@ -338,6 +356,17 @@ final class IntactGround {
 
   /// Reads history only after checking its checksum, payload digest and height interval.
   static IntactGround decode(ByteBuffer input, ByteBuffer solved, int minY, int maxY) {
+    return decode(input, Optional.of(solved), minY, maxY);
+  }
+
+  /// Reads history beside a payload that cannot be read, so the digest that binds the two is not
+  /// compared. The checksum, the version and the height interval still are.
+  static IntactGround decodeWithoutDigest(ByteBuffer input, int minY, int maxY) {
+    return decode(input, Optional.empty(), minY, maxY);
+  }
+
+  private static IntactGround decode(
+      ByteBuffer input, Optional<ByteBuffer> solved, int minY, int maxY) {
     var data = verifiedPayload(input);
     try {
       int version = readHeader(data, solved, minY, maxY);
@@ -378,22 +407,25 @@ final class IntactGround {
   }
 
   /// The directory owns the file. Its contents bind only to the accepted payload and height range.
-  private static int readHeader(ByteBuffer data, ByteBuffer solved, int minY, int maxY) {
+  private static int readHeader(ByteBuffer data, Optional<ByteBuffer> solved, int minY, int maxY) {
     if (data.getInt() != MAGIC) {
       throw invalid("unsupported header");
     }
-    byte version = data.get();
-    if (version < SURVEYLESS_VERSION || version > APPLIED_WRITES_VERSION) {
+    int version = Byte.toUnsignedInt(data.get());
+    if (version > APPLIED_WRITES_VERSION) {
+      throw new Unusable(Unusable.Cause.LATER_VERSION, "version " + version);
+    }
+    if (version < SURVEYLESS_VERSION) {
       throw invalid("unsupported header");
     }
 
     var hash = new byte[DIGEST_BYTES];
     data.get(hash);
-    if (!Arrays.equals(hash, digest(solved))) {
-      throw invalid("does not match solved file");
+    if (solved.isPresent() && !Arrays.equals(hash, digest(solved.get()))) {
+      throw new Unusable(Unusable.Cause.OTHER_PAYLOAD, "does not match solved file");
     }
     if (data.getInt() != minY || data.getInt() != maxY) {
-      throw invalid("height interval changed");
+      throw new Unusable(Unusable.Cause.OTHER_HEIGHTS, "height interval changed");
     }
     return version;
   }
