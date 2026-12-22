@@ -552,6 +552,46 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void ownEarlierFillUnderAHeldCellIsWhatStoodThereLast() throws Exception {
+      var top = new Position(5, 7, 5);
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      // The structure builds on the fill, and the platform is raised under it. The raise is never
+      // planned and the structure's own plan is rolled back.
+      fit(platform(7).hold(5, 5, 7, 7, GRASS));
+      world.captureBlock(top, BRICKS);
+      fit(platform(8).hold(5, 5, 7, 7, GRASS));
+      world.acceptProposal(solved(world.solve()));
+      world.captureBlock(top, GRASS.block());
+      fit(platform(8));
+
+      var raised = solved(world.solve());
+
+      assertEquals("minecraft:dirt", world.apply(raised).get(top));
+    }
+
+    @Test
+    void claimOriginalThatHistoryCannotAccountForIsNotWitnessed() throws Exception {
+      var top = new Position(5, 7, 5);
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      // Stone never stood here as far as this earthwork knows, whatever the structure says.
+      fit(platform(7).hold(5, 5, 7, 7, STONE));
+      world.captureBlock(top, BRICKS);
+      world.acceptProposal(solved(world.solve()));
+      world.captureBlock(top, STONE.block());
+      fit(platform(7));
+
+      var stop = stop(world.solve());
+
+      assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    }
+
+    @Test
     void heldCellWhoseOriginalNoWriteMayReplaceNeedsNoGuard() throws Exception {
       world.allowShoreChange();
       world.captureBlock(5, 5, 5, "minecraft:kelp");
