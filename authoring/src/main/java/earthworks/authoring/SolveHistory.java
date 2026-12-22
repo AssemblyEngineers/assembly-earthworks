@@ -29,6 +29,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
@@ -282,18 +283,30 @@ final class SolveHistory {
     return previous.target().equals(original) && !isOriginal(rules, original, previous.witnessed());
   }
 
-  /// Reads accepted originals at prior writes and current ground at unowned elevations.
+  /// Reads accepted originals at prior writes and current ground at unowned elevations. The survey
+  /// passes a `current` view that shows claims over the capture, so that it follows the order of
+  /// [#originalState].
   String originalBlock(int x, int y, int z, WorldView current) {
     return acceptedOriginals.block(x, y, z, current);
   }
 
-  /// The saved original of a tracked cell, or the captured state elsewhere. Both are inputs of the
-  /// solve, unlike the read of [#originalBlock].
-  BlockState originalState(Cell cell) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    return column != null && column.writes().containsKey(cell.y())
-        ? column.original(cell.y())
-        : state(cell.x(), cell.y(), cell.z());
+  /// What a cell held before this element first wrote there. Both the saved state and the captured
+  /// one are inputs of the solve, unlike the read of [#originalBlock].
+  BlockState originalState(HistoryRules rules, Cell cell) {
+    return originalState(rules, cell, () -> state(cell.x(), cell.y(), cell.z()));
+  }
+
+  /// The saved original of a tracked cell comes first. A cell without one may hold a structure's
+  /// block already, so its original then comes from the claim on it, and only an unclaimed cell
+  /// takes what it holds now.
+  private BlockState originalState(HistoryRules rules, Cell cell, Supplier<BlockState> captured) {
+    return acceptedOriginals
+        .saved(cell.x(), cell.y(), cell.z())
+        .orElseGet(() ->
+            rules
+                .claim(cell.x(), cell.y(), cell.z())
+                .map(ClaimColumn.Span::original)
+                .orElseGet(captured));
   }
 
   /// The state that this solve captured at a cell.
@@ -431,7 +444,7 @@ final class SolveHistory {
             ? cutAllows(rules, captured.block())
             : fillAllows(rules, captured.block());
     if (!allowed) {
-      requireGuard(rules, cell, savedOriginal(cell, captured), captured, target);
+      requireGuard(rules, cell, originalState(rules, cell, () -> captured), captured, target);
     }
     return captured;
   }
@@ -441,16 +454,9 @@ final class SolveHistory {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
     var previous = column == null ? null : column.writes().get(cell.y());
     var captured = state(cell.x(), cell.y(), cell.z());
-    var original = savedOriginal(cell, captured);
+    var original = originalState(rules, cell, () -> captured);
     verifyPredecessor(rules, cell.x(), cell.y(), cell.z(), original, captured, previous);
     return captured;
-  }
-
-  /// The saved original of a tracked cell. An untracked cell's original is what it holds now.
-  private BlockState savedOriginal(Cell cell, BlockState captured) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    boolean tracked = column != null && column.writes().containsKey(cell.y());
-    return tracked ? column.original(cell.y()) : captured;
   }
 
   /// Claims a cell for this solve and returns the captured state that its write replaces. This
@@ -743,11 +749,7 @@ final class SolveHistory {
 
     rules.verifyPermission(x, y, z);
     var captured = state(x, y, z);
-    // A claimed cell may hold the structure's block already, so its original comes from the claim.
-    var original =
-        previous != null
-            ? column.original(y)
-            : rules.claim(x, y, z).map(ClaimColumn.Span::original).orElse(captured);
+    var original = originalState(rules, new Cell(x, z, y), () -> captured);
     verifyPredecessor(rules, x, y, z, original, captured, previous);
     if (previous == null) {
       column = column.withOriginal(rules.minY(), y, original);
@@ -783,8 +785,7 @@ final class SolveHistory {
     var runs = new ArrayList<IntactGround.Run>();
     BlockState previous = null;
     for (long y = rules.minY(); y <= rules.maxY(); y++) {
-      var claim = rules.claim(x, (int) y, z);
-      var captured = claim.isPresent() ? claim.get().original() : state(x, (int) y, z);
+      var captured = originalState(rules, new Cell(x, z, (int) y));
       if (previous != null && !previous.equals(captured)) {
         runs.add(new IntactGround.Run((int) (y - 1), previous));
       }

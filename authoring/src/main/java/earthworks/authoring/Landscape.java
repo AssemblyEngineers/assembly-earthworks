@@ -121,9 +121,9 @@ final class Landscape {
         && !surveyedGround.natural.contains(surveyedGround.block(column, y));
   }
 
-  /// Plans whole-tree clearance and planting while preserving supported leaves. `saved` gives the
-  /// state that the ground held at a cell before this earthwork wrote there.
-  void plan(Element element, List<Layered> terrain, Function<Cell, BlockState> saved) {
+  /// Plans whole-tree clearance and planting while preserving supported leaves. `original` gives
+  /// the state that the ground held at a cell before this earthwork wrote there.
+  void plan(Element element, List<Layered> terrain, Function<Cell, BlockState> original) {
     var replant = name("replant");
     clearAll = ClearPolicy.fromSchemaChoice(element.choiceOrSetting(CLEAR)) == ClearPolicy.ALL;
     // Clear-all suppresses only the site setting, not an explicit request to match vegetation.
@@ -135,7 +135,7 @@ final class Landscape {
                     == ReplantPolicy.MATCH;
 
     captureForest();
-    takeWholePlants(saved);
+    takeWholePlants(original);
     var obstructionColumnsByTree = selectTrees();
     var supported = retainUnsafeTrees(obstructionColumnsByTree);
     clearFelledTrees(supported);
@@ -164,13 +164,9 @@ final class Landscape {
   ///
   /// The plant is read both as the saved ground holds it, which a later solve would otherwise put
   /// back, and as it stands, which can be another one.
-  private void takeWholePlants(Function<Cell, BlockState> saved) {
+  private void takeWholePlants(Function<Cell, BlockState> original) {
     Function<ForestCell, BlockState> before =
-        at ->
-            surveyedGround
-                .claim(at.x(), at.y(), at.z())
-                .map(ClaimColumn.Span::original)
-                .orElseGet(() -> saved.apply(new Cell(at.x(), at.z(), at.y())));
+        at -> original.apply(new Cell(at.x(), at.z(), at.y()));
     Function<ForestCell, BlockState> now = at -> surveyedGround.standing(at.x(), at.y(), at.z());
     for (var entry : forest.capturedVegetation.entrySet()) {
       int column = column(entry.getKey());
@@ -241,17 +237,23 @@ final class Landscape {
   }
 
   /// Why a cell that may be written still cannot lose its part of a plant, or null.
+  ///
+  /// A claim counts only where it can strand a half: where this part of the plant stands now, or
+  /// where the structure found it and will put it back.
   private String obstacle(ForestCell part, int column, boolean standing) {
     int y = part.y();
-    if (surveyedGround.claim(part.x(), y, part.z()).isPresent()) {
+    BlockState there = surveyedGround.standing(part.x(), y, part.z());
+    String surveyed = surveyedGround.block(column, y);
+    boolean stands = standing || there.block().equals(surveyed);
+    var claim = surveyedGround.claim(part.x(), y, part.z());
+    if (claim.isPresent() && (stands || claim.get().original().block().equals(surveyed))) {
       return "A structure claims this cell.";
     }
-    BlockState there = surveyedGround.standing(part.x(), y, part.z());
-    if (standing && !surveyedGround.block(column, y).equals(there.block())) {
+    if (standing && !there.block().equals(surveyed)) {
       return "The Saved ground holds another block here.";
     }
     boolean wet =
-        "true".equals(there.properties().get("waterlogged"))
+        stands && "true".equals(there.properties().get("waterlogged"))
             || surveyedGround.waterAt(part.x(), y, part.z());
     return wet ? "It holds or touches water." : null;
   }

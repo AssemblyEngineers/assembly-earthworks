@@ -207,10 +207,15 @@ final class IntactGround {
 
   /// Replays only previously authored elevations; other cells must come from the current capture.
   String block(int x, int y, int z, WorldView current) {
+    return saved(x, y, z).map(BlockState::block).orElseGet(() -> current.block(x, y, z));
+  }
+
+  /// The saved original of a tracked cell.
+  Optional<BlockState> saved(int x, int y, int z) {
     var column = columns.get(Ground.key(x, z));
     return column != null && column.writes().containsKey(y)
-        ? column.original(y).block()
-        : current.block(x, y, z);
+        ? Optional.of(column.original(y))
+        : Optional.empty();
   }
 
   /// Replaces the stored survey with the complete column inputs to this solve's final grading.
