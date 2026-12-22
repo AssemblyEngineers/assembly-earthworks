@@ -1,5 +1,32 @@
+// Dependents compile against this jar, so it is published with its sources and documentation.
+apply plugin: 'java-library'
+apply from: rootProject.file('gradle/api-publication.gradle')
+
+version = rootProject.version
+java.withSourcesJar()
+java.withJavadocJar()
+
+// Extension authors get the same documentation that passed verification. Broken references and
+// malformed comments fail the build. A member without its own tag or comment does not.
+tasks.named('javadoc', Javadoc) {
+    options.addBooleanOption('Werror', true)
+    options.addBooleanOption('Xdoclint:all,-missing', true)
+}
+tasks.named('check') { dependsOn tasks.named('javadoc') }
+
+publishing {
+    publications {
+        apiLibrary(MavenPublication) {
+            artifactId = 'earthworks-authoring'
+            from components.java
+            pom { description = 'Earthworks authoring API for solvers that fit earthworks.' }
+        }
+    }
+}
+
 dependencies {
-    compileOnly rootProject.authoringApi, rootProject.extensionApi
+    // Exported types mention Engine types. The host supplies both, so neither is a runtime need.
+    compileOnlyApi rootProject.authoringApi, rootProject.extensionApi
     testImplementation rootProject.authoringApi, rootProject.extensionApi
     testImplementation project(':engine')
     testImplementation platform("org.junit:junit-bom:${rootProject.junitVersion}")
@@ -7,7 +34,10 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-tasks.jar { archiveFileName = 'authoring.jar' }
+tasks.jar {
+    archiveFileName = 'authoring.jar'
+    manifest { attributes('Implementation-Version': rootProject.version) }
+}
 
 tasks.test {
     useJUnitPlatform()

@@ -6,7 +6,8 @@ part lowers the saved solution to guarded forms. Only `earthwork` emits forms.
 `landform`, `water_body` and `terrace_edge` supply geometry to the solver.
 
 - **Builders** can start with [Design inputs](#design-inputs).
-- **Extension developers** can [build and check](#build-and-check) the component or
+- **Extension developers** can [build and check](#build-and-check) the component,
+  [depend on its packages](#depend-on-earthworks) or
   [publish a formation](#publish-a-formation-from-another-component).
 - **Maintainers** can trace [saved-ground replay](#re-solve-from-saved-ground) and
   [format and recovery rules](#saved-formats-and-recovery).
@@ -107,8 +108,8 @@ before running `planTest`.
 ./gradlew fixtureSite planTest
 ```
 
-Both `build` and `check` run `fixtureSite` and `planTest`. The fixture installs the
-assembled component with `ae component add --file` to exercise the engine loader's
+Both `build` and `check` run `fixtureSite`, `planTest` and `publicationTest`. The fixture
+installs the assembled component with `ae component add --file` to exercise the engine loader's
 allow-list, checks the lock, installed bytes and packaged Studio entry, then solves and
 plans [`grade.ae`](fixture/example/grade.ae) against a synthetic stone-backed snapshot.
 Successful installation publishes the site with its saved solution and ground in
@@ -121,6 +122,7 @@ The individual checks can run on their own.
 | --- | --- |
 | `./gradlew fixtureTests` | Python tests for runtime selection, fixture publication, acceptance and session framing |
 | `./gradlew :engine:test :authoring:test` | Payloads, forms, grading, formations, openings, water and saved history without an installed runtime |
+| `./gradlew publicationTest` | [Stages the packages](#publish-a-release) and compares their jars with the assembled ones byte for byte, without an installed runtime |
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
 | `./gradlew planTest` | Runs the formation and legacy road examples, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
@@ -183,6 +185,115 @@ checks using the local Maven repository.
 ./gradlew --offline -PapiRepository=/absolute/path/to/maven fixtureSite planTest
 ```
 
+## Packages
+
+Earthworks publishes two artifacts in the `org.assemblyengine` group to
+`https://maven.pkg.github.com/assemblyengineers/assembly-earthworks`. They share the
+version set in [`build.gradle`](build.gradle).
+
+| Artifact | Contents | Use |
+| --- | --- | --- |
+| `earthworks-authoring` | The authoring jar, with sources and Javadoc jars | Compile a solver that uses `earthworks.authoring` |
+| `earthworks` | The component jar, `build/libs/earthworks.jar` | Install Earthworks in a site |
+
+### Publish a release
+
+GitHub Packages accepts each version once, so set a new `version` in `build.gradle` and
+merge it to `main` first. The workflow has no Engine runtime, so it cannot run the full
+check. With the [pinned runtime](#offline-integration-checks) selected, run it on the
+commit you will release.
+
+```sh
+./gradlew build
+```
+
+Then run the [Publish API workflow](.github/workflows/publish-api.yml) on `main` from the
+repository's Actions page. It runs the checks that need only the published APIs, stages
+both packages, compares the staged jars with the assembled ones byte for byte and
+publishes them.
+
+To stage the packages without publishing them, run the following. The result is a Maven
+repository in `build/api-repository/`.
+
+```sh
+./gradlew publishAllPublicationsToStagingRepository
+```
+
+### Depend on Earthworks
+
+Reading from GitHub Packages needs `githubPackagesUsername` and `githubPackagesPassword`,
+set as described in [Assemble Earthworks](#assemble-earthworks). The token needs read
+access to the Earthworks and Engine packages.
+
+```groovy
+repositories {
+    ['assembly-engine': ['extension-api', 'authoring-api'],
+     'assembly-earthworks': ['earthworks', 'earthworks-authoring']].each { repository, modules ->
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri("https://maven.pkg.github.com/assemblyengineers/$repository")
+                    credentials {
+                        username = providers.gradleProperty('githubPackagesUsername').orNull
+                        password = providers.gradleProperty('githubPackagesPassword').orNull
+                    }
+                }
+            }
+            filter { modules.each { includeModule('org.assemblyengine', it) } }
+        }
+    }
+}
+
+// The component jar a fixture site installs: configurations.earthworksComponent.singleFile
+configurations {
+    earthworksComponent { transitive = false }
+}
+
+dependencies {
+    compileOnly('org.assemblyengine:earthworks-authoring:0.1.0') { transitive = false }
+    compileOnly('org.assemblyengine:extension-api:0.5.23') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.3') { transitive = false }
+    earthworksComponent 'org.assemblyengine:earthworks:0.1.0'
+}
+```
+
+Declare the Engine API levels your `component.json` names and keep the dependencies
+nontransitive. The `earthworks-authoring` POM lists the levels Earthworks compiled
+against, and a transitive dependency would raise yours to them. Add `"earthworks"` to the
+descriptor's `requires`.
+
+To build against unreleased Earthworks, stage it as above and take the two Earthworks
+modules from `build/api-repository/`. That directory holds no Engine APIs. A build whose
+`-PapiRepository` names one directory for every API needs the `earthworks` and
+`earthworks-authoring` directories from `org/assemblyengine/` copied into it.
+
+### Compatibility
+
+The public API is the exported package `earthworks.authoring`. Below 1.0, a patch release
+only adds to it and a minor release may break it. A break is any of the following.
+
+- Removing a public type or member, or changing its signature.
+- Narrowing what a public method accepts.
+- Changing the bytes a public writer produces for the same input.
+
+A change to solver results or to package-private code does not break the API. The release
+notes record it.
+
+### Check the installed version
+
+The version in your compile coordinate is the minimum your component needs. Both jars
+record their version as `Implementation-Version` in `META-INF/MANIFEST.MF`, since
+`component.json` has no field for it. A site's `ae.lock` names the installed component's
+digest, which locates the jar.
+
+```sh
+digest=$(python3 -c 'import json; print(json.load(open("ae.lock"))["components"]["earthworks"][7:])')
+unzip -p ".ae/components/$digest.jar" META-INF/MANIFEST.MF
+```
+
+Below 1.0, a component compiled against 0.1.0 should accept a 0.1 patch at or above it
+and refuse other minor versions.
+
 ## Solve against captured ground
 
 Run the following from the site directory with `AE_RUNTIME` set to the Engine installation
@@ -230,11 +341,13 @@ through a solved data-file member named `formation`.
   proposes the formation with zero clearance above each station.
 
 Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.22`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.3`, and
-`META-INF/assembly/authoring.jar` extracted from the assembled Earthworks component.
-In Gradle, use nontransitive `compileOnly` dependencies so the engine and authoring
-parts each compile against the declared API versions. Package the descriptor as
-`component.json` alongside `markers/MarkerKind.class` in the component jar.
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.3` and
+`org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` takes the last from the
+[staging repository](#publish-a-release) and refuses it unless it matches the authoring
+jar inside the installed component. In Gradle, use nontransitive `compileOnly`
+dependencies so the engine and authoring parts each compile against the declared API
+versions. Package the descriptor as `component.json` alongside `markers/MarkerKind.class`
+in the component jar.
 Put `markers/authoring/MarkerAuthor.class` in its nested
 `META-INF/assembly/authoring.jar`. The solver uses
 `Formation.builder().column(x, z, topY, clearAbove)` and writes the bytes with

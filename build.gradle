@@ -3,6 +3,9 @@ plugins {
     id 'com.diffplug.spotless' version '8.12.0'
 }
 
+// The one version of both published packages.
+version = '0.1.0'
+
 def apiRepository = providers.gradleProperty('apiRepository')
 if (apiRepository.isPresent()) {
     def directory = new File(apiRepository.get())
@@ -66,6 +69,7 @@ allprojects {
     }
 }
 apply from: 'gradle/java-quality.gradle'
+apply from: 'gradle/api-publication.gradle'
 
 def enginePin = new groovy.json.JsonSlurper().parse(file('gradle/engine-runtime.json'))
 def defaultRuntime = new File(System.getProperty('user.home'), enginePin.path)
@@ -124,13 +128,42 @@ def studioJar = project(':studio').tasks.named('jar', Jar).flatMap { it.archiveF
 // Only the distribution includes host-specific modules. Java dependencies get the plain Engine jar.
 def earthworksJar = engine.tasks.register('earthworksJar', Jar) {
     archiveFileName = 'earthworks.jar'
+    // component.json has a closed schema, so a dependent reads the version from the manifest.
+    manifest { attributes('Implementation-Version': rootProject.version) }
     from engine.sourceSets.main.output
     from rootProject.file('component.json')
+    from(rootProject.file('LICENSE')) { into 'META-INF' }
     from(studioJar) { into 'META-INF/assembly' }
     from(authoringJar) { into 'META-INF/assembly' }
 }
 ext.componentJar = earthworksJar.flatMap { it.archiveFile }
 engine.tasks.named('assemble') { dependsOn earthworksJar }
+
+publishing {
+    publications {
+        component(MavenPublication) {
+            artifactId = 'earthworks'
+            artifact(earthworksJar)
+            pom { description = 'Earthworks component jar for an Assembly Engine site.' }
+        }
+    }
+}
+
+def stagePackages = [
+    'publishAllPublicationsToStagingRepository',
+    ':authoring:publishAllPublicationsToStagingRepository'
+]
+def apiStaging = layout.buildDirectory.dir('api-repository')
+def stagedAuthoringJar = apiStaging.map {
+    it.file("org/assemblyengine/earthworks-authoring/${version}/earthworks-authoring-${version}.jar")
+}
+tasks.register('publicationTest', Exec) {
+    group = 'verification'
+    description = 'Checks that the staged packages hold the assembled jars byte for byte.'
+    dependsOn stagePackages
+    commandLine 'python3', '-B', 'tests/publication.py', apiStaging.get().asFile, version,
+        componentJar.get().asFile, authoringJar.get().asFile
+}
 
 def formationExample = layout.projectDirectory.dir('fixtures/grade-markers')
 def formationFiles = formationExample.asFileTree.matching { include 'component.json', '**/*.java' }
@@ -165,12 +198,13 @@ dependencies {
 // The plan fixture fits a channel through an opening contributed by the road component.
 def roadJar = layout.buildDirectory.file('libs/roadfixture.jar')
 tasks.register('planTest', Exec) {
-    dependsOn 'fixtureSite', ':roadEngine:roadJar'
-    inputs.files(formationFiles, formationExtensionApi, formationAuthoringApi)
+    dependsOn 'fixtureSite', ':roadEngine:roadJar', ':authoring:publishAllPublicationsToStagingRepository'
+    inputs.files(formationFiles, formationExtensionApi, formationAuthoringApi, stagedAuthoringJar)
     commandLine 'python3', 'tests/fixture.py', 'verify', runtime, fixtureDirectory.get().asFile
     argumentProviders.add({
         [formationExtensionApi.get().singleFile.absolutePath,
          formationAuthoringApi.get().singleFile.absolutePath,
+         stagedAuthoringJar.get().asFile.absolutePath,
          roadJar.get().asFile.absolutePath]
     } as CommandLineArgumentProvider)
 }
@@ -215,6 +249,6 @@ tasks.assemble { dependsOn earthworksJar, ':roadEngine:roadJar' }
 tasks.check {
     dependsOn 'fixtureTests', 'planTest', 'basinHistoryTest', 'restorationSchemaTest',
         'plantingHistoryTest', 'retainedValleyTest', 'wetContactTest', 'overlapTest',
-        ':roadEngine:roadJar'
+        ':roadEngine:roadJar', 'publicationTest'
     dependsOn subprojects.collect { it.tasks.named('check') }
 }

@@ -1,0 +1,37 @@
+// Publish the packages a dependent builds or tests against. The host supplies the Engine APIs.
+apply plugin: 'maven-publish'
+
+group = 'org.assemblyengine'
+
+tasks.withType(Jar).configureEach {
+    from(rootProject.file('LICENSE')) {
+        into 'META-INF'
+    }
+}
+
+publishing {
+    publications.withType(MavenPublication).configureEach {
+        pom {
+            // The publication names its artifact after this block runs.
+            name = providers.provider { artifactId }
+            url = "https://github.com/AssemblyEngineers/${rootProject.name}"
+            licenses {
+                license {
+                    name = 'Apache License, Version 2.0'
+                    url = 'https://www.apache.org/licenses/LICENSE-2.0'
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = 'githubPackages'
+            url = uri("https://maven.pkg.github.com/assemblyengineers/${rootProject.name}")
+            credentials(PasswordCredentials)
+        }
+        maven {
+            name = 'staging'
+            url = rootProject.layout.buildDirectory.dir('api-repository')
+        }
+    }
+}
