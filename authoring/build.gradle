@@ -47,4 +47,6 @@ tasks.test {
     workingDir rootProject.projectDir
     inputs.files(rootProject.file('tests/soil/native-berm.txt'), rootProject.file('tests/store/v2.hex'),
             rootProject.file('tests/store/v3.hex'), rootProject.file('tests/store/v4.hex'))
+    // FormationClaimsTest reads the formation format's committed version 3 file.
+    inputs.file(rootProject.file('tests/store/formation-v3.hex'))
 }

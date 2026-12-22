@@ -133,7 +133,7 @@ class SurfaceReviewTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {6, 7})
+  @ValueSource(ints = {6, 7, 8})
   void sourceGuardRefinesAnExistingCutWithoutChangingItsVolume(int version) throws Exception {
     var guarded = FrozenSurface.read(LayeredFixture.guarded(version, 1, 5, 5, -60, 1));
 

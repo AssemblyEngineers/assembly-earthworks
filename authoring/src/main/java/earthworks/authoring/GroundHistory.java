@@ -238,6 +238,30 @@ public final class GroundHistory {
     return changes;
   }
 
+  /// Declares this structure's cells in a formation that the earthwork under it fits, so that the
+  /// earthwork can be solved again once they are built. Each cell written in this solve is held,
+  /// and each vacated cell that the history still tracks is given back. Either carries the block
+  /// saved from before the structure first wrote there.
+  ///
+  /// A vacated cell that already shows its original is released, so nothing claims it.
+  ///
+  /// @param formation the formation that the structure publishes
+  /// @throws IllegalArgumentException if the formation already claims a cell with another original
+  /// @throws IllegalStateException unless [#finish()] returned
+  public void addClaimsTo(Formation.Builder formation) {
+    if (!finished) {
+      throw new IllegalStateException("Finish the ground history before claiming its cells.");
+    }
+    for (var cell : history.trackedCells()) {
+      var original = history.originalState(cell);
+      if (writes.containsKey(cell)) {
+        formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
+      } else {
+        formation.giveBack(cell.x(), cell.z(), cell.y(), cell.y(), original);
+      }
+    }
+  }
+
   /// Encodes the proposed history, bound to the solved payload. The accepted store is unchanged
   /// until the solution is accepted.
   ///

@@ -76,6 +76,7 @@ final class CapturedWorld {
   private final Map<Position, String> blocks = new HashMap<>();
   private final Map<String, BlockState> registryDefaults = new HashMap<>();
   private final Set<Position> exactStateReads = new HashSet<>();
+  private final List<SupportQuery> supportQueries = new ArrayList<>();
   private final Map<Name, Element> named = new HashMap<>();
   private StoreFile acceptedGround;
   private final Element element = proxy(Element.class, this::readElement);
@@ -310,7 +311,7 @@ final class CapturedWorld {
         yield found;
       }
       case "defaultBlockState" -> Optional.of(defaultState((String) arguments[0]));
-      case "stranded" -> List.of();
+      case "stranded" -> recordSupportQuery(arguments);
       case "storeFile" -> {
         if (acceptedGround == null) {
           yield Optional.empty();
@@ -324,6 +325,25 @@ final class CapturedWorld {
       case "protections" -> protections;
       default -> throw new AssertionError(method);
     };
+  }
+
+  /// The edit that a solve asked the Engine to check for stranded blocks.
+  record SupportQuery(List<Position> removed, Map<Position, BlockState> replaced) {}
+
+  /// Nothing is ever stranded here; a test reads what was asked.
+  @SuppressWarnings("unchecked")
+  private List<Position> recordSupportQuery(Object[] arguments) {
+    var removed = List.copyOf((List<Position>) arguments[0]);
+    var replaced =
+        arguments.length > 1
+            ? Map.copyOf((Map<Position, BlockState>) arguments[1])
+            : Map.<Position, BlockState>of();
+    supportQueries.add(new SupportQuery(removed, replaced));
+    return List.of();
+  }
+
+  SupportQuery lastSupportQuery() {
+    return supportQueries.getLast();
   }
 
   private static Object readJob(String method, Object[] arguments) {
@@ -914,6 +934,23 @@ final class CapturedWorld {
               }
               requireMember(args, "formation");
               return ByteBuffer.wrap(bytes.toByteArray());
+            }));
+    return fit;
+  }
+
+  /// Registers a fitted element whose formation has not been solved and accepted yet.
+  Name registerUnsavedFormation(String name) {
+    var fit = new Name(name);
+    named.put(
+        fit,
+        proxy(
+            Element.class,
+            (method, args) -> {
+              if (method.equals("name")) {
+                return fit;
+              }
+              requireMember(args, "formation");
+              throw new IllegalStateException("no saved formation");
             }));
     return fit;
   }

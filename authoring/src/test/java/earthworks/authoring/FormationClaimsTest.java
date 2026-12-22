@@ -1,0 +1,304 @@
+package earthworks.authoring;
+
+import static earthworks.authoring.Formation.Holding.GIVING_BACK;
+import static earthworks.authoring.Formation.Holding.HELD;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+
+/// Pins version 3 of the formation format, which adds claimed cells.
+final class FormationClaimsTest {
+  private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
+  private static final BlockState DIRT = new BlockState("minecraft:dirt", Map.of());
+  private static final BlockState STAIRS =
+      new BlockState("minecraft:oak_stairs", Map.of("half", "bottom", "facing", "north"));
+
+  /// One row and opening at (2, 3), stairs held at (-1, 4), and above the row's column one cell of
+  /// air given back below five that are held.
+  private static final List<Formation.Claim> FIXTURE_CLAIMS =
+      List.of(
+          new Formation.Claim(-1, 4, -3, -1, STAIRS, HELD),
+          new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK),
+          new Formation.Claim(2, 3, 5, 9, AIR, HELD));
+
+  private static byte[] fixture() throws IOException {
+    var text = Files.readString(Path.of("tests/store/formation-v3.hex"));
+    return HexFormat.of().parseHex(text.replace("\n", ""));
+  }
+
+  private static byte[] written(Formation.Builder builder) throws IOException {
+    var bytes = new ByteArrayOutputStream();
+    builder.writeTo(bytes);
+    return bytes.toByteArray();
+  }
+
+  private static Formation.Decoded decode(byte[] bytes) {
+    return Formation.decode(ByteBuffer.wrap(bytes));
+  }
+
+  private static String refused(Executable action) {
+    return assertThrows(IllegalArgumentException.class, action).getMessage();
+  }
+
+  /// A palette state laid out by hand: its ID, then each property's name and value.
+  private record State(String block, String... properties) {}
+
+  private record Run(int x, int z, int fromY, int toY, int state, int holding) {}
+
+  private static final List<State> ONE_AIR = List.of(new State("minecraft:air"));
+
+  /// A version 3 file with no rows or openings.
+  private static byte[] claimsOnly(List<State> palette, Run... runs) throws IOException {
+    var bytes = new ByteArrayOutputStream();
+    var data = new DataOutputStream(bytes);
+    data.writeInt(0x4145464d);
+    data.writeByte(3);
+    data.writeInt(0);
+    data.writeInt(0);
+    data.writeInt(palette.size());
+    for (var state : palette) {
+      token(data, state.block());
+      data.writeInt(state.properties().length / 2);
+      for (String property : state.properties()) token(data, property);
+    }
+    data.writeInt(runs.length);
+    for (var run : runs) {
+      data.writeInt(run.x());
+      data.writeInt(run.z());
+      data.writeInt(run.fromY());
+      data.writeInt(run.toY());
+      data.writeInt(run.state());
+      data.writeByte(run.holding());
+    }
+    return bytes.toByteArray();
+  }
+
+  private static void token(DataOutputStream data, String token) throws IOException {
+    data.writeByte(token.length());
+    data.writeBytes(token);
+  }
+
+  private static String refusedRead(List<State> palette, Run... runs) throws IOException {
+    var bytes = claimsOnly(palette, runs);
+    return refused(() -> decode(bytes));
+  }
+
+  @Nested
+  class Layout {
+    @Test
+    void committedFileReadsItsRowsOpeningsAndClaims() throws IOException {
+      var decoded = decode(fixture());
+
+      assertEquals(List.of(new Formation.Row(2, 3, 9, 2, 1)), decoded.rows());
+      assertEquals(List.of(new Formation.Opening(2, 3, 5, 7)), decoded.openings());
+      assertEquals(FIXTURE_CLAIMS, decoded.claims());
+    }
+
+    @Test
+    void anyOrderOfTheSameClaimsIsWrittenAsTheCommittedFile() throws IOException {
+      var formation =
+          Formation.builder()
+              .column(2, 3, 9, 2)
+              .face(2, 3, 9, Formation.Side.WEST)
+              .opening(2, 3, 5, 7)
+              .hold(2, 3, 8, 9, AIR)
+              .giveBack(2, 3, 4, 6, AIR)
+              .hold(2, 3, 5, 7, AIR)
+              .hold(-1, 4, -1, -1, STAIRS)
+              .hold(-1, 4, -3, -2, STAIRS);
+
+      assertArrayEquals(fixture(), written(formation));
+    }
+
+    @Test
+    void claimNeedsNoRow() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 4, AIR);
+
+      var expected = claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 0));
+
+      assertArrayEquals(expected, written(formation));
+      assertEquals(List.of(new Formation.Claim(2, 3, 4, 4, AIR, HELD)), decode(expected).claims());
+    }
+
+    @Test
+    void decodedKeepsItsShapeForAFormationWithoutClaims() {
+      var decoded = new Formation.Decoded(List.of(), List.of());
+
+      assertEquals(List.of(), decoded.claims());
+    }
+  }
+
+  @Nested
+  class Builder {
+    @Test
+    void heldWinsWhereTwoClaimsOfOneOriginalOverlap() throws IOException {
+      var formation = Formation.builder().giveBack(0, 0, 1, 9, AIR).hold(0, 0, 4, 5, AIR);
+      formation.giveBack(0, 0, 3, 6, AIR);
+
+      var claims = decode(written(formation)).claims();
+
+      assertEquals(
+          List.of(
+              new Formation.Claim(0, 0, 1, 3, AIR, GIVING_BACK),
+              new Formation.Claim(0, 0, 4, 5, AIR, HELD),
+              new Formation.Claim(0, 0, 6, 9, AIR, GIVING_BACK)),
+          claims);
+    }
+
+    @Test
+    void runsReachingBothEndsOfTheHeightRangeMerge() throws IOException {
+      var formation =
+          Formation.builder()
+              .hold(0, 0, 0, Integer.MAX_VALUE, AIR)
+              .hold(0, 0, Integer.MIN_VALUE, 0, AIR);
+
+      assertEquals(
+          List.of(new Formation.Claim(0, 0, Integer.MIN_VALUE, Integer.MAX_VALUE, AIR, HELD)),
+          decode(written(formation)).claims());
+    }
+
+    @Test
+    void aSecondOriginalIsRefusedAndLeavesTheFirst() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 6, AIR);
+
+      var reason = refused(() -> formation.giveBack(2, 3, 1, 5, DIRT));
+
+      assertTrue(reason.startsWith("formation claims disagree at (2, 3), Y 4:"), reason);
+      assertEquals(
+          List.of(new Formation.Claim(2, 3, 4, 6, AIR, HELD)), decode(written(formation)).claims());
+    }
+
+    @Test
+    void reversedRunIsRefused() {
+      var reason = refused(() -> Formation.builder().hold(2, 3, 5, 4, AIR));
+
+      assertEquals("formation claim at (2, 3) must not have fromY above toY; got 5, 4", reason);
+    }
+
+    @Test
+    void originalThatTheFileCannotHoldIsRefused() {
+      var unnamed = new BlockState("Minecraft:Dirt", Map.of());
+      var long_ = new BlockState("minecraft:dirt", Map.of("a", "b".repeat(256)));
+
+      assertTrue(
+          refused(() -> Formation.builder().hold(0, 0, 0, 0, unnamed)).contains("invalid token"));
+      assertTrue(
+          refused(() -> Formation.builder().hold(0, 0, 0, 0, long_)).contains("invalid token"));
+    }
+  }
+
+  @Nested
+  class Refusals {
+    @Test
+    void rowsOnlyReadRefusesAFileThatHoldsClaims() throws IOException {
+      var bytes = claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 0));
+
+      var reason = refused(() -> Formation.read(ByteBuffer.wrap(bytes)));
+
+      assertEquals(
+          "formation holds claims; read it with Formation.decode so none is dropped", reason);
+    }
+
+    @Test
+    void versionThreeWithoutAClaim() throws IOException {
+      assertEquals("a version 3 formation must hold a claim", refusedRead(List.of()));
+    }
+
+    @Test
+    void trailingAndMissingBytes() throws IOException {
+      var bytes = claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 0));
+      var longer = Arrays.copyOf(bytes, bytes.length + 1);
+
+      assertEquals("invalid formation length", refused(() -> decode(longer)));
+      for (int length = 9; length < bytes.length; length++) {
+        var shorter = Arrays.copyOf(bytes, length);
+        assertEquals("invalid formation length", refused(() -> decode(shorter)));
+      }
+    }
+
+    @Test
+    void runsOutOfOrder() throws IOException {
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 0), new Run(1, 9, 4, 4, 0, 0));
+
+      assertTrue(reason.contains("must follow the claim before it"), reason);
+    }
+
+    @Test
+    void runsThatOverlap() throws IOException {
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 6, 0, 0), new Run(2, 3, 6, 7, 0, 1));
+
+      assertTrue(reason.contains("without overlapping it"), reason);
+    }
+
+    @Test
+    void equalRunsThatTouch() throws IOException {
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 6, 0, 0), new Run(2, 3, 7, 7, 0, 0));
+
+      assertEquals("formation claims that meet at (2, 3), Y 7 must be one claim", reason);
+    }
+
+    @Test
+    void reversedRun() throws IOException {
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 3, 0, 0));
+
+      assertEquals("formation claim at (2, 3), Y 4 ends below its start, at Y 3", reason);
+    }
+
+    @Test
+    void unknownHolding() throws IOException {
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 2));
+
+      assertEquals("formation claim at (2, 3), Y 4 has an unknown holding: 2", reason);
+    }
+
+    @Test
+    void paletteOutOfFirstUseOrderOrOutOfRange() throws IOException {
+      var two = List.of(new State("minecraft:air"), new State("minecraft:dirt"));
+
+      assertTrue(refusedRead(two, new Run(2, 3, 4, 4, 1, 0)).contains("palette entry 1"));
+      assertTrue(refusedRead(ONE_AIR, new Run(2, 3, 4, 4, -1, 0)).contains("palette entry -1"));
+      assertTrue(refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 1, 0)).contains("palette entry 1"));
+    }
+
+    @Test
+    void paletteWithAnUnusedOrRepeatedState() throws IOException {
+      var run = new Run(2, 3, 4, 4, 0, 0);
+      var unused = List.of(new State("minecraft:air"), new State("minecraft:dirt"));
+      var repeated = List.of(new State("minecraft:air"), new State("minecraft:air"));
+
+      assertEquals("formation palette holds an unused state", refusedRead(unused, run));
+      assertEquals("formation palette repeats minecraft:air", refusedRead(repeated, run));
+    }
+
+    @Test
+    void propertiesOutOfOrderAndInvalidTokens() throws IOException {
+      var run = new Run(2, 3, 4, 4, 0, 0);
+      var unsorted = List.of(new State("minecraft:air", "b", "1", "a", "1"));
+
+      assertEquals(
+          "formation palette properties of minecraft:air must strictly increase",
+          refusedRead(unsorted, run));
+      assertEquals(
+          "formation palette holds an invalid token",
+          refusedRead(List.of(new State("Stone")), run));
+      assertEquals(
+          "formation palette holds an empty token", refusedRead(List.of(new State("")), run));
+    }
+  }
+}

@@ -487,8 +487,8 @@ final class LowererTest {
             () -> versionFour(new OpenedColumn(base, 2, 3, 5), ExactEdits.NONE),
             "Saved solution is damaged: a column opening count of 2 at x=0, z=0."),
         new MalformedPayload(
-            "v8 is not supported",
-            () -> versionWithNumber(8, FILL),
+            "v9 is not supported",
+            () -> versionWithNumber(9, FILL),
             "Saved solution uses an unsupported file type or version."));
   }
 

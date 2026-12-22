@@ -2,6 +2,7 @@ package earthworks.authoring;
 
 import static earthworks.authoring.SolvedWriter.AEWS_MAGIC;
 import static earthworks.authoring.SolvedWriter.DIGEST_BYTES;
+import static earthworks.authoring.SolvedWriter.LAYERED_CLAIM_GUARDS_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_EXACT_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_OPENINGS_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_PLANTING_GUARDS_VERSION;
@@ -66,7 +67,7 @@ final class AcceptedSolution {
       try {
         evidence = read(AcceptedFootprint.NONE);
       } catch (IllegalArgumentException unreadable) {
-        evidence = new Evidence();
+        evidence = new Evidence(UNIFORM_VERSION);
       }
     }
     return evidence;
@@ -78,14 +79,14 @@ final class AcceptedSolution {
     try {
       if (data.getInt() != AEWS_MAGIC) throw invalid("unknown header");
       int version = Byte.toUnsignedInt(data.get());
-      if (version < UNIFORM_VERSION || version > LAYERED_PLANTING_GUARDS_VERSION) {
+      if (version < UNIFORM_VERSION || version > LAYERED_CLAIM_GUARDS_VERSION) {
         throw invalid("unknown version " + version);
       }
       skip(data, 1, DIGEST_BYTES);
       skip(data, data.getInt(), DIGEST_BYTES);
       skip(data, data.getInt(), DIGEST_BYTES);
       var palette = readPalette(data, version);
-      var parsed = new Evidence();
+      var parsed = new Evidence(version);
 
       if (version >= LAYERED_SOURCE_GUARDS_VERSION) {
         var guards =
@@ -104,7 +105,7 @@ final class AcceptedSolution {
         readExactCells(data, palette, ExactSection.RESTORATIONS, footprint, parsed);
       }
       if (data.hasRemaining()) throw invalid("trailing data");
-      parsed.checkPlantingGuards();
+      if (version == LAYERED_PLANTING_GUARDS_VERSION) parsed.checkPlantingGuards();
       return parsed;
     } catch (BufferUnderflowException truncated) {
       throw invalid("truncated data");
@@ -115,9 +116,14 @@ final class AcceptedSolution {
 
   /// Guard coordinates are separate from writes, so they cannot keep a retired cell in history.
   private static final class Evidence {
+    private final int version;
     private final Map<ForestCell, String> plantings = new HashMap<>();
     private final Map<Long, Cut> cuts = new HashMap<>();
     private final Map<ForestCell, BlockState> plantingGuards = new HashMap<>();
+
+    private Evidence(int version) {
+      this.version = version;
+    }
 
     private boolean containsCut(ForestCell cell) {
       var cut = cuts.get(Ground.key(cell.x(), cell.z()));
@@ -130,13 +136,18 @@ final class AcceptedSolution {
       }
     }
 
-    /// Only v7 admits exact planting predecessors. Its other guard entries are still water.
+    /// V7 admits exact planting predecessors. Its other guard entries are still water. A v8 guard
+    /// may also name a structure's block, which is no evidence of planting, though a tree state
+    /// among them can still be the former planting of a pending cut.
     private void readSourceGuard(
         Palette palette, int index, ForestCell cell, boolean allowsPlanting) {
       var predecessor = palette.sourceStates.get(index);
       if (WaterBodies.SOURCE.equals(predecessor)) return;
       if (!allowsPlanting) throw invalid("a source guard predecessor is not a water source");
-      if (predecessor == null) throw invalid("invalid source guard predecessor");
+      if (predecessor == null) {
+        if (version >= LAYERED_CLAIM_GUARDS_VERSION) return;
+        throw invalid("invalid source guard predecessor");
+      }
       plantingGuards.put(cell, predecessor);
     }
   }
@@ -243,7 +254,9 @@ final class AcceptedSolution {
         throw invalid("cells in " + section + " are out of order or repeated");
       }
       previous = cell;
-      if (section != ExactSection.SOURCE_GUARDS && parsed.plantingGuards.containsKey(cell)) {
+      if (parsed.version == LAYERED_PLANTING_GUARDS_VERSION
+          && section != ExactSection.SOURCE_GUARDS
+          && parsed.plantingGuards.containsKey(cell)) {
         throw invalid("a planting guard overlaps an exact edit");
       }
       if (section.authored) footprint.claim(Ground.key(x, z), y, y);
