@@ -63,6 +63,8 @@ final class SolveHistory {
   // Job-local membership keeps the first captured-state check separate from persisted history.
   private final Map<Long, Set<Integer>> currentWriteYByColumn = new HashMap<>();
   private final List<SourceGuard> sourceGuards = new ArrayList<>();
+  // Cells whose record waits for a capture that settles it. Only a dependent's history sets any.
+  private final Set<Cell> setAside = new HashSet<>();
 
   /// Retired targets and guard changes for writes that remain in the design.
   record HistoryEdits(List<Restoration> restorations, List<SourceGuard> sourceGuards) {}
@@ -142,13 +144,12 @@ final class SolveHistory {
     }
   }
 
-  /// Drops each pending restoration of a dependent's accepted solution that this capture settles. A
-  /// pending restoration is a tracked cell that the solution puts back instead of writing. It is
-  /// settled unless the cell still shows what that solve witnessed and nothing shows that its plan
-  /// was applied. A dropped cell is untracked, so this runs before anything reads the history. A
-  /// solve reads every tracked cell by its finish, so reading them here refuses no other capture.
-  void releaseSettledRestorations(HistoryRules rules) {
-    boolean applied = wasApplied(rules);
+  /// Judges each pending restoration of a dependent's accepted solution by what the capture shows
+  /// at its cell alone. A pending restoration is a tracked cell that the solution puts back instead
+  /// of writing. Judging runs before anything reads the history, so that one answer serves the
+  /// whole solve. A solve reads every tracked cell by its finish, so reading them here refuses no
+  /// other capture.
+  void judgePendingRestorations(HistoryRules rules) {
     var columns = acceptedOriginals.columns.entrySet().iterator();
     while (columns.hasNext()) {
       var entry = columns.next();
@@ -161,12 +162,10 @@ final class SolveHistory {
       while (writes.hasNext()) {
         var previous = writes.next();
         int y = previous.getKey();
-        if (!isPendingRestoration(rules, column.original(y), previous.getValue())) {
-          continue;
-        }
-        // The witness is never the original, so a cell that shows its original is settled here.
-        var captured = state(x, y, z);
-        if (applied || !isOriginal(rules, previous.getValue().witnessed(), captured)) {
+        var original = column.original(y);
+        var witnessed = previous.getValue().witnessed();
+        if (isPendingRestoration(rules, original, previous.getValue())
+            && leaves(rules, new Cell(x, z, y), original, witnessed)) {
           writes.remove();
         }
       }
@@ -176,29 +175,29 @@ final class SolveHistory {
     }
   }
 
-  /// Whether the capture shows that the accepted plan was applied: the solution changes a block
-  /// with at least one write, and every such write stands. A plan is applied whole. Restorations
-  /// prove nothing, since the ground of an earthwork takes their place.
-  private boolean wasApplied(HistoryRules rules) {
-    boolean changes = false;
-    for (var entry : acceptedOriginals.columns.entrySet()) {
-      long columnKey = entry.getKey();
-      int x = (int) (columnKey >> 32);
-      int z = (int) columnKey ^ Integer.MIN_VALUE;
-      var column = entry.getValue();
-      for (var cell : column.writes().entrySet()) {
-        var write = cell.getValue();
-        if (isPendingRestoration(rules, column.original(cell.getKey()), write)
-            || isOriginal(rules, write.target(), write.witnessed())) {
-          continue;
-        }
-        if (!isOriginal(rules, write.target(), state(x, cell.getKey(), z))) {
-          return false;
-        }
-        changes = true;
-      }
+  /// Whether a cell being given back leaves the history. A cell that shows its original is done.
+  /// One that shows what the accepted solve witnessed still holds this element's block and stays.
+  /// Any other air or natural ground is what the plan of an earthwork put there, so the cell
+  /// leaves. Any other block is set aside: the record stays as it is, and this solve neither
+  /// restores the cell, claims it nor stops at it.
+  private boolean leaves(HistoryRules rules, Cell cell, BlockState original, BlockState witnessed) {
+    var captured = capturedState(cell);
+    if (isOriginal(rules, original, captured)) {
+      return true;
     }
-    return changes;
+    if (isOriginal(rules, witnessed, captured)) {
+      return false;
+    }
+    if (cutAllows(rules, captured.block())) {
+      return true;
+    }
+    setAside.add(cell);
+    return false;
+  }
+
+  /// Whether this solve leaves the record of a cell being given back as it is.
+  boolean isSetAside(Cell cell) {
+    return setAside.contains(cell);
   }
 
   /// A restoration records the original as its target over another block. A write of the original
@@ -301,7 +300,7 @@ final class SolveHistory {
   /// over the whole footprint. Every write must be recorded first.
   List<Restoration> finishFootprint(HistoryRules rules) {
     var restorations = planRestorations(rules);
-    LeafWriteStates.record(acceptedOriginals, job);
+    LeafWriteStates.record(acceptedOriginals, job, setAside);
     return restorations;
   }
 
@@ -326,7 +325,9 @@ final class SolveHistory {
             ? cutAllows(rules, captured.block())
             : fillAllows(rules, captured.block());
     if (!allowed) {
-      requireGuard(rules, cell, savedOriginal(cell, captured), captured, target);
+      // A cell set aside holds no block of this element, so only the rules of a new cell admit it.
+      var expected = setAside.contains(cell) ? captured : savedOriginal(cell, captured);
+      requireGuard(rules, cell, expected, captured, target);
     }
     return captured;
   }
@@ -337,7 +338,12 @@ final class SolveHistory {
     var previous = column == null ? null : column.writes().get(cell.y());
     var captured = state(cell.x(), cell.y(), cell.z());
     var original = savedOriginal(cell, captured);
-    verifyPredecessor(rules, cell.x(), cell.y(), cell.z(), original, captured, previous);
+    if (setAside.contains(cell)) {
+      // No block of this element is expected there, so only a block that holds data is refused.
+      verifyRestorable(cell.x(), cell.y(), cell.z(), original);
+    } else {
+      verifyPredecessor(rules, cell.x(), cell.y(), cell.z(), original, captured, previous);
+    }
     return captured;
   }
 
@@ -540,6 +546,9 @@ final class SolveHistory {
         if (held(rules, x, y, z)) {
           continue;
         }
+        if (setAside.contains(Cell.fromWorldCoordinates(x, y, z))) {
+          continue;
+        }
         var original = column.original(y);
         var captured = state(x, y, z);
         // A structure that gives the cell back restores the block it claims, in the plan that
@@ -593,12 +602,17 @@ final class SolveHistory {
         previous != null
             ? column.original(y)
             : rules.claim(x, y, z).map(ClaimColumn.Span::original).orElse(captured);
-    verifyPredecessor(rules, x, y, z, original, captured, previous);
+    var cell = Cell.fromWorldCoordinates(x, y, z);
+    // A write at a cell set aside takes it up again, over a block that requireGuard admitted.
+    if (setAside.remove(cell)) {
+      verifyRestorable(x, y, z, original);
+    } else {
+      verifyPredecessor(rules, x, y, z, original, captured, previous);
+    }
     if (previous == null) {
       column = column.withOriginal(rules.minY(), y, original);
       acceptedOriginals.columns.put(columnKey, column);
     }
-    var cell = Cell.fromWorldCoordinates(x, y, z);
     var witnessed = captured;
     // A block in a held cell that history cannot account for is the structure's, and is no evidence
     // of what this element left there.

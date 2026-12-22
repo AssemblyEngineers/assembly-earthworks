@@ -2,11 +2,13 @@ package earthworks.authoring;
 
 import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.IntactGround.Write;
+import earthworks.authoring.SolvedWriter.Cell;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import org.assemblyengine.extension.api.space.BlockState;
 
 /// Predicts the required Vanilla pack's leaf distance for this earthwork's combined edits.
@@ -27,17 +29,20 @@ final class LeafWriteStates {
 
   private final IntactGround history;
   private final SolveHistory.StoreJob capture;
+  private final Set<Cell> setAside;
   private final ArrayList<ForestCell> leavesToDerive = new ArrayList<>();
   private final HashSet<ForestCell> nearbyLeaves = new HashSet<>();
 
-  private LeafWriteStates(IntactGround history, SolveHistory.StoreJob capture) {
+  private LeafWriteStates(IntactGround history, SolveHistory.StoreJob capture, Set<Cell> setAside) {
     this.history = history;
     this.capture = capture;
+    this.setAside = setAside;
   }
 
-  /// Takes the final footprint, including selected restorations, without adding any new writes.
-  static void record(IntactGround history, SolveHistory.StoreJob capture) {
-    var states = new LeafWriteStates(history, capture);
+  /// Takes the final footprint, including selected restorations, without adding any new writes. A
+  /// cell set aside plans nothing: its record stays as it is and its captured block stands.
+  static void record(IntactGround history, SolveHistory.StoreJob capture, Set<Cell> setAside) {
+    var states = new LeafWriteStates(history, capture, setAside);
     states.prepareLeafWrites();
     if (!states.leavesToDerive.isEmpty()) {
       states.recordAppliedStates(states.distancesFrom(states.supportingLogs()));
@@ -55,6 +60,7 @@ final class LeafWriteStates {
         var write = cell.getValue();
         var target = write.target();
         if (!leaf(target.block()) || !target.properties().containsKey(DISTANCE)) continue;
+        if (setAside.contains(new Cell(x, z, cell.getKey()))) continue;
         if (inPlace(write)) {
           cell.setValue(write.withApplied(write.witnessed()));
         } else if ("true".equals(target.properties().get("persistent"))) {
@@ -123,7 +129,8 @@ final class LeafWriteStates {
   /// so a change to any observed part of a support path invalidates its saved prediction.
   private Role effectiveRole(ForestCell cell) {
     var column = history.columns.get(Ground.key(cell.x(), cell.z()));
-    var write = column == null ? null : column.writes().get(cell.y());
+    boolean planned = column != null && !setAside.contains(new Cell(cell.x(), cell.z(), cell.y()));
+    var write = planned ? column.writes().get(cell.y()) : null;
     if (write != null) {
       return role(write.target().block());
     }
