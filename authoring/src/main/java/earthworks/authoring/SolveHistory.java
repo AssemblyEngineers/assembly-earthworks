@@ -74,16 +74,22 @@ final class SolveHistory {
   // Job-local membership keeps the first captured-state check separate from persisted history.
   private final Map<Long, Set<Integer>> currentWriteYByColumn = new HashMap<>();
   private final List<SourceGuard> sourceGuards = new ArrayList<>();
+  // Cells that this solve empties, or leaves empty, in place of a part of a plant that could not
+  // stand beside a structure.
+  private final Set<Cell> heldBack = new HashSet<>();
   // Records taken out of the history until a capture settles them. Only a dependent's has any.
   private final Map<Cell, Waiting> waiting = new HashMap<>();
 
   /// A record that waits, and the column that holds its original.
   private record Waiting(IntactGround.Column column, Write write) {}
 
-  /// Retired targets, the design's removals as history names them, and guard changes for writes
-  /// that remain in the design.
+  /// Retired targets, the design's removals as history names them, guard changes for writes that
+  /// remain in the design, and the cells whose plant waits for a structure to go.
   record HistoryEdits(
-      List<Restoration> restorations, List<Placement> clears, List<SourceGuard> sourceGuards) {}
+      List<Restoration> restorations,
+      List<Placement> clears,
+      List<SourceGuard> sourceGuards,
+      Set<Cell> heldBack) {}
 
   private SolveHistory(
       IntactGround acceptedOriginals,
@@ -412,7 +418,8 @@ final class SolveHistory {
     recordClears(survey, clears);
     recordPlacements(survey, placements);
     var restorations = finishFootprint(survey);
-    return new HistoryEdits(restorations, List.copyOf(clears), List.copyOf(sourceGuards));
+    return new HistoryEdits(
+        restorations, List.copyOf(clears), List.copyOf(sourceGuards), Set.copyOf(heldBack));
   }
 
   /// Retires the cells that no write of this solve claimed, then predicts the applied leaf states
@@ -677,8 +684,12 @@ final class SolveHistory {
   /// claim decides instead at a claimed cell: a held one keeps its entry, and one being given back
   /// needs no restoration here when the structure's restores the same original. For a pending
   /// restoration, retain the exact predecessor that this solve witnessed there.
+  ///
+  /// A part of a plant that could not stand beside a held cell is not put back. Its cell is emptied
+  /// and stays tracked, so the plant returns whole once the structure goes ([HeldPlants]).
   private List<Restoration> planRestorations(HistoryRules rules) {
     var restorations = new ArrayList<Restoration>();
+    var plants = new HeldPlants(rules, cell -> originalState(rules, cell));
     var columns = acceptedOriginals.columns.entrySet().iterator();
     while (columns.hasNext()) {
       var entry = columns.next();
@@ -722,14 +733,29 @@ final class SolveHistory {
         if (flows(captured) && !rules.guardsPredecessor(captured)) {
           throw cannotReplace(rules, cell, captured, original);
         }
-        restorations.add(new Restoration(cell, captured, original));
-        previous.setValue(new Write(original, captured));
+        var target = original;
+        if (plants.cutsOff(cell, original)) {
+          target = CLEAR;
+          heldBack.add(cell);
+        }
+        previous.setValue(new Write(target, captured));
+        // An emptied cell that already holds air changes only where a structure gives it back.
+        if (!heldBack.contains(cell) || !isLeftEmpty(claim, captured)) {
+          restorations.add(new Restoration(cell, captured, target));
+        }
       }
       if (column.writes().isEmpty()) {
         columns.remove();
       }
     }
     return List.copyOf(restorations);
+  }
+
+  /// Whether air stays in the cell by itself: no structure is about to write its own original
+  /// there.
+  private static boolean isLeftEmpty(Optional<ClaimColumn.Span> claim, BlockState captured) {
+    return Ground.air(captured.block())
+        && claim.map(span -> Ground.air(span.original().block())).orElse(true);
   }
 
   /// Checks each write once and saves the current exact state when it first enters the footprint.

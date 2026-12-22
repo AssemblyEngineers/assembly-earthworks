@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.extension.api.Name;
@@ -218,7 +219,8 @@ final class RestorationTest {
 
     var failure =
         assertThrows(
-            Refusal.class, () -> check.verifyRestorations(footprint, List.of(RESTORE_GRASS)));
+            Refusal.class,
+            () -> check.verifyRestorations(footprint, List.of(RESTORE_GRASS), Set.of()));
 
     assertEquals(Ground.cell(4, 5, 5), failure.box);
     assertTrue(failure.getMessage().contains("conflicting edits"), failure::getMessage);

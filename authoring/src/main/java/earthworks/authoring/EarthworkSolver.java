@@ -87,7 +87,7 @@ final class EarthworkSolver implements Solver {
       // Keep the Engine's stranded-cell diagnosis ahead of the terrain replay's wet-face stop.
       history.checkSupport(problem, claims, historyEdits.restorations());
       var footprint = check.verify(edits, surfaceClimate);
-      check.verifyRestorations(footprint, historyEdits.restorations());
+      check.verifyRestorations(footprint, historyEdits.restorations(), historyEdits.heldBack());
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
 
       history.recordSurvey(ground, candidate, rules.terracePins);
