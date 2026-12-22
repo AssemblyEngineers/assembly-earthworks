@@ -16,6 +16,7 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.CRC32;
 import org.assemblyengine.extension.api.space.BlockState;
@@ -33,11 +34,16 @@ final class AcceptedSolution {
     this.payload = payload.asReadOnlyBuffer();
   }
 
-  /// Releases legacy no-ops before the survey can substitute any of their saved originals.
-  void releaseCompletedRetirements(IntactGround ground) {
+  /// Releases legacy no-ops before the survey can substitute any of their saved originals. A cell
+  /// that a fitted structure claims keeps its entry, because a restoration may still have to
+  /// outrank the structure's there.
+  void releaseCompletedRetirements(IntactGround ground, List<Formation.Claim> claims) {
     var footprint = AcceptedFootprint.retirementCandidates(ground);
     if (!footprint.isEmpty()) {
       evidence = read(footprint);
+      for (var claim : claims) {
+        footprint.claim(Ground.key(claim.x(), claim.z()), claim.fromY(), claim.toY());
+      }
       footprint.releaseUnclaimed(ground);
     }
   }

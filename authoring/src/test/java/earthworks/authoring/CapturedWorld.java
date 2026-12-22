@@ -491,6 +491,10 @@ final class CapturedWorld {
     members.put("max_change", blocks);
   }
 
+  void allowShoreChange() {
+    members.put("shoreline", 1);
+  }
+
   void clearAllVegetation() {
     members.put("clear", 1);
   }

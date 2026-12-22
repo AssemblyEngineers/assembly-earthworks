@@ -126,7 +126,7 @@ public final class GroundHistory {
     var subject = new StopSubject(problem.element().name(), solved);
     try {
       var job = new CapturedStore(problem, store);
-      var history = SolveHistory.open(problem, job, solved, false);
+      var history = SolveHistory.open(problem, job, solved, false, List.of());
       var natural = Ground.naturalGround(SiteDefaults.extraNatural(problem));
       natural.addAll(replaceable);
       return new GroundHistory(problem, store, history, new Rules(problem, natural, subject));
@@ -244,6 +244,10 @@ public final class GroundHistory {
   /// saved from before the structure first wrote there.
   ///
   /// A vacated cell that already shows its original is released, so nothing claims it.
+  ///
+  /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
+  /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
+  /// clearance in the formation, since a claim alone does not keep earth out of it.
   ///
   /// @param formation the formation that the structure publishes
   /// @throws IllegalArgumentException if the formation already claims a cell with another original

@@ -130,7 +130,7 @@ final class ClaimGuardTest {
         Ground.key(4, 5),
         new IntactGround.Column(List.of(new IntactGround.Run(12, GRASS)), writes));
 
-    assertDoesNotThrow(() -> accepted.releaseCompletedRetirements(ground));
+    assertDoesNotThrow(() -> accepted.releaseCompletedRetirements(ground, List.of()));
 
     assertTrue(ground.columns.isEmpty(), "a write outside the payload is retired");
   }

@@ -47,7 +47,7 @@ final class AcceptedSolutionTest {
     input.put((byte) 0).put(bytes.toByteArray()).flip().position(1);
     var accepted = new AcceptedSolution(input);
 
-    accepted.releaseCompletedRetirements(ground);
+    accepted.releaseCompletedRetirements(ground, List.of());
 
     assertEquals(Set.of(-1, 0, 2, 3), ground.columns.get(COLUMN).writes().keySet());
     assertEquals(Map.of(), accepted.plantingPlacements());
@@ -70,7 +70,7 @@ final class AcceptedSolutionTest {
     var ground = candidates(-1, 0, 1, 2, 3, 4);
     var accepted = new AcceptedSolution(ByteBuffer.wrap(payload));
 
-    accepted.releaseCompletedRetirements(ground);
+    accepted.releaseCompletedRetirements(ground, List.of());
 
     assertEquals(Set.of(0, 1, 2, 3), ground.columns.get(COLUMN).writes().keySet());
     assertEquals(Map.of(), accepted.plantingPlacements());
@@ -82,7 +82,7 @@ final class AcceptedSolutionTest {
     var ground = candidates(0, 1, 2, 3, 4);
     var accepted = new AcceptedSolution(guardedPayload());
 
-    accepted.releaseCompletedRetirements(ground);
+    accepted.releaseCompletedRetirements(ground, List.of());
 
     assertEquals(Set.of(1, 2), ground.columns.get(COLUMN).writes().keySet());
     assertEquals(Map.of(new ForestCell(-3, 2, -2), LOG.block()), accepted.plantingPlacements());
@@ -102,7 +102,8 @@ final class AcceptedSolutionTest {
 
     var failure =
         assertThrows(
-            IllegalArgumentException.class, () -> accepted.releaseCompletedRetirements(ground));
+            IllegalArgumentException.class,
+            () -> accepted.releaseCompletedRetirements(ground, List.of()));
 
     assertTrue(failure.getMessage().contains("material index out of range"), failure::getMessage);
     assertEquals(Set.of(0, 1, 2, 3, 4), ground.columns.get(COLUMN).writes().keySet());

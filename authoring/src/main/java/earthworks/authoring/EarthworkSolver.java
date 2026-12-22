@@ -45,10 +45,11 @@ final class EarthworkSolver implements Solver {
   Outcome solve(Problem problem, Job job, SolveHistory.StoreJob store) {
     Element element = problem.element();
     try {
-      var history = SolveHistory.openForSolve(problem, store);
-      var capturedWorld = problem.world();
-      // The survey sees what stood before the fitted structures, so their claims come first.
+      // The history and the survey both need to know what the fitted structures claim.
       var fits = FitReader.readAll(problem);
+      var declared = fits.stream().flatMap(fit -> fit.claims().stream()).toList();
+      var history = SolveHistory.openForSolve(problem, store, declared);
+      var capturedWorld = problem.world();
       var claims = new SurveyClaims(fits);
       var beforeStructures = claims.over(capturedWorld);
       var ground =
