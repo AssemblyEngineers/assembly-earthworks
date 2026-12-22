@@ -1020,6 +1020,7 @@ def verify_support_left_to_the_plan(runtime, target, road_jar):
 
 
 def verify_built_and_moved_abutment(runtime, target, road_jar):
+    """The abutment is built, moved, moved back and removed, and solves again after each plan."""
     with tempfile.TemporaryDirectory() as tmp:
         fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar)
         standing, opening = abutment_cells(6), [7, -62, 6]
@@ -1063,6 +1064,50 @@ def verify_built_and_moved_abutment(runtime, target, road_jar):
         wanted = {**ground, **{cell: BRICKS for cell in moved}}
         assert relocated == changed_capture(fixture.site, fixture.pristine, wanted), changes
         print("claimed cells: a moved abutment leaves", len(standing), "cells of earthwork ground")
+
+        solve_again_without_changes(fixture, relocated, findings=STANDING)
+        # A player's block at a cell of the moved abutment stops it, whether the design still
+        # writes that cell or has moved off it.
+        verify_changed_cell_stops(fixture, relocated, (5, -59, 7), (moved, [7, -62, 7]))
+        verify_changed_cell_stops(fixture, relocated, (5, -59, 7), (standing, opening))
+
+        fixture.design(standing, opening)
+        fixture.solve_both(relocated)
+        changes, returned = fixture.plan(relocated)
+        assert returned == built, changes
+        solve_again_without_changes(fixture, returned, findings=STANDING)
+        print("claimed cells: a moved abutment solves again and moves back")
+
+        fixture.design([])
+        fixture.solve_both(returned)
+        changes, removed = fixture.plan(returned)
+        assert removed == changed_capture(fixture.site, fixture.pristine, ground), changes
+        solve_again_without_changes(fixture, removed, findings=STANDING[:2])
+        print("claimed cells: a moved and removed abutment leaves the ground as never built")
+
+
+def solve_again_without_changes(fixture, capture, findings):
+    """Both elements solve over their applied plan, and a new plan has nothing left to change."""
+    fixture.solve_both(capture)
+    changes, unchanged = fixture.plan(capture, findings=findings)
+    assert unchanged == capture, changes
+
+
+def verify_changed_cell_stops(fixture, capture, cell, design):
+    """The abutment stops at a block that someone else put where its accepted solve wrote."""
+    fixture.design(*design)
+    obstructed = changed_capture(fixture.site, capture, {cell: PLANKS})
+    saved = hashes(fixture.site / "data")
+    stopped = fixture.solve("abutment", "abutment", "roadfixture", obstructed, expect=1)
+    assert stopped["outcome"] == "stopped" and not stopped["edit"] and not stopped["files"], stopped
+    (stop,) = stopped["report"]["stops"]
+    assert stop["reason"].startswith(
+        "This block changed since the Saved solution was accepted."
+    ), stop
+    assert stop["box"] == {"min": list(cell), "max": list(cell)}, stop
+    assert stop["subject"] == {"element": "abutment", "member": "solved"}, stop
+    assert hashes(fixture.site / "data") == saved, "a stopped solve changed the accepted files"
+    print("changed cell stop:", json.dumps(stop, sort_keys=True))
 
 
 def earthwork_alone(runtime, directory, target, road_jar):
