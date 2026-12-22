@@ -41,6 +41,8 @@ final class TerrainSupport {
   ///
   /// A held cell is left as captured, since the structure's block wins it whatever this element
   /// writes there. A cell being given back ends as what this element writes, or as its original.
+  /// What the Engine strands in a held cell, or directly on one, rests on a block that only the
+  /// plan knows.
   static void check(
       Problem problem,
       IntactGround history,
@@ -62,7 +64,7 @@ final class TerrainSupport {
     }
     // A claim's original is an exact state, as a saved original is.
     untracked.forEach((at, cell) -> overlay.add(at, cell.captured(), cell.original(), true));
-    overlay.check(problem);
+    overlay.check(problem, claims);
   }
 
   private void addColumn(
@@ -109,7 +111,7 @@ final class TerrainSupport {
   /// The planner checks ordinary additions. Restorations into air also need the exact overlay
   /// query, because the planner can supply defaults missing from a saved state. Keep the first
   /// disturbed cell as the diagnostic location for edits that already required a support check.
-  private void check(Problem problem) {
+  private void check(Problem problem, SurveyClaims claims) {
     var at = firstDisturbed != null ? firstDisturbed : firstRestoration;
     if (at == null) {
       return;
@@ -131,9 +133,20 @@ final class TerrainSupport {
               + failed.getMessage(),
           new Box(at, at));
     }
-    if (!stranded.isEmpty()) {
-      throw stranded(problem, stranded.getFirst());
+    for (var cell : stranded) {
+      if (!atOrOnHeldCell(claims, cell)) {
+        throw stranded(problem, cell);
+      }
     }
+  }
+
+  /// Whether a structure writes this cell or the one under it. Its block is not there to be asked
+  /// about yet, and the plan checks support again with it.
+  private static boolean atOrOnHeldCell(SurveyClaims claims, Position at) {
+    int x = Math.toIntExact(at.x());
+    int y = Math.toIntExact(at.y());
+    int z = Math.toIntExact(at.z());
+    return claims.holds(x, y, z) || claims.holds(x, y - 1, z);
   }
 
   /// Reports the block evaluated by Engine, including a replacement that is itself unsupported.

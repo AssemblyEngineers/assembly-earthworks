@@ -79,6 +79,7 @@ final class CapturedWorld {
   private final Map<Position, BlockState> capturedStates = new HashMap<>();
   private final Set<Position> exactStateReads = new HashSet<>();
   private final List<SupportQuery> supportQueries = new ArrayList<>();
+  private List<Position> stranded = List.of();
   private final Map<Name, Element> named = new HashMap<>();
   private StoreFile acceptedGround;
   private final Element element = proxy(Element.class, this::readElement);
@@ -346,7 +347,8 @@ final class CapturedWorld {
   /// The edit that a solve asked the Engine to check for stranded blocks.
   record SupportQuery(List<Position> removed, Map<Position, BlockState> replaced) {}
 
-  /// Nothing is ever stranded here; a test reads what was asked.
+  /// Records what was asked and answers with the blocks that the test says are stranded, which is
+  /// none unless it calls [#strand].
   @SuppressWarnings("unchecked")
   private List<Position> recordSupportQuery(Object[] arguments) {
     var removed = List.copyOf((List<Position>) arguments[0]);
@@ -355,7 +357,13 @@ final class CapturedWorld {
             ? Map.copyOf((Map<Position, BlockState>) arguments[1])
             : Map.<Position, BlockState>of();
     supportQueries.add(new SupportQuery(removed, replaced));
-    return List.of();
+    return stranded;
+  }
+
+  /// Answers every later support query with these cells, in this order, as the Engine lists the
+  /// blocks that an edit would leave without support.
+  void strand(Position... cells) {
+    stranded = List.of(cells);
   }
 
   SupportQuery lastSupportQuery() {
@@ -509,6 +517,10 @@ final class CapturedWorld {
 
   void allowShoreChange() {
     members.put("shoreline", 1);
+  }
+
+  void replantMatching() {
+    members.put("replant", 0);
   }
 
   void clearAllVegetation() {

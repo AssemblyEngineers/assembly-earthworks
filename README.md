@@ -409,6 +409,8 @@ The earthwork that fits the formation treats them as follows.
 - It does not restore its own saved ground over a held cell. At a cell being given back whose
   claim names another original than the saved one, it restores the saved one even where the
   cell already shows it, so that the structure's restoration does not take its place.
+- A block that the support check would strand in a held cell, or directly on one, does not stop
+  the solve. The structure's block will be there, and the plan checks support again with it.
 - It stops at a claimed cell whose block stores data, unless the cell is outside every Area
   or inside a Keep box, and at a built block that nothing claims. If you accept a solve that
   gives a cell back and remove the fit before applying the plan, the next solve still restores

@@ -133,6 +133,18 @@ final class ClaimedCellsTest {
     return column.original((int) cell.y());
   }
 
+  /// Plants on the plain for the earthwork to copy onto the ground it shapes.
+  private void growPlantsAroundThePlatform() {
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        if (Math.max(Math.abs(x - 5), Math.abs(z - 5)) > 2) {
+          world.captureBlock(x, 6, z, "minecraft:grass");
+        }
+      }
+    }
+    world.replantMatching();
+  }
+
   /// A structure that stands leaves the earthwork's answer as it was before it was built.
   @Nested
   class Built {
@@ -503,6 +515,62 @@ final class ClaimedCellsTest {
       assertEquals(DIRT, query.replaced().get(new Position(5, 2, 5)));
       assertTrue(query.removed().contains(new Position(5, 4, 5)));
       assertTrue(query.removed().contains(new Position(5, 9, 5)));
+    }
+
+    @Test
+    void plantStrandedInAHeldCellAboveACutIsTheStructuresToSupport() throws Exception {
+      fit(platform(3).hold(5, 5, 6, 6, originalState("minecraft:grass")));
+      world.captureBlock(FILLED, "minecraft:grass");
+      world.strand(FILLED);
+
+      solved(world.solve());
+    }
+
+    @Test
+    void sandStrandedOverAHeldCellRestsOnTheStructure() throws Exception {
+      fit(platform(8).hold(5, 5, 6, 6, AIR));
+      world.strand(new Position(5, 7, 5));
+
+      solved(world.solve());
+    }
+
+    @Test
+    void plantingStrandedOnAHeldTopCellRestsOnTheStructure() throws Exception {
+      growPlantsAroundThePlatform();
+      fit(platform(7).hold(3, 5, 6, 6, AIR));
+      world.strand(new Position(3, 7, 5));
+
+      var solution = solved(world.solve());
+
+      assertEquals("minecraft:grass", world.apply(solution).get(new Position(3, 7, 5)));
+    }
+
+    @Test
+    void blockStrandedElsewhereStillStopsAfterTheStructuresOwn() throws Exception {
+      fit(platform(7).hold(5, 5, 6, 6, AIR));
+      var elsewhere = new Position(4, 8, 4);
+      world.strand(FILLED, new Position(5, 7, 5), elsewhere);
+
+      var stop = stop(world.solve());
+
+      assertEquals(new Box(elsewhere, elsewhere), stop.box());
+    }
+
+    @Test
+    void onlyAHeldCellAndTheBlockDirectlyOnItAreExcused() throws Exception {
+      fit(platform(7).hold(5, 5, 6, 6, AIR).giveBack(4, 4, 6, 6, AIR));
+
+      for (var cell :
+          List.of(
+              new Position(5, 8, 5),
+              new Position(5, 5, 5),
+              new Position(6, 6, 5),
+              new Position(4, 6, 4),
+              new Position(4, 7, 4))) {
+        world.strand(cell);
+
+        assertEquals(new Box(cell, cell), stop(world.solve()).box());
+      }
     }
   }
 

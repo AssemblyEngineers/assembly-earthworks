@@ -861,6 +861,18 @@ def verify_dependent_history(runtime, target, road_jar):
 
 
 DIRT = {"block": "minecraft:dirt", "properties": {}}
+SAND = {"block": "minecraft:sand", "properties": {}}
+GRASS_PLANT = {"block": "minecraft:grass", "properties": {}}
+# A plant stands on the block below it, and nothing stands on a plant.
+PLANT_FAMILY = {
+    "mod": "minecraft",
+    "states": {"default": {}, "properties": {}},
+    "traits": {
+        "block_entity": False,
+        "replaceable": True,
+        "support": [{"direction": "down", "when": {}}],
+    },
+}
 AIR = {"block": "minecraft:air", "properties": {}}
 # The abutment's platform holds two blocks of fill over the intact top at Y -61.
 ABUTMENT_TOP = -59
@@ -897,7 +909,10 @@ class AbutmentSite:
         self.ae = ae
         self.site = road_site(ae, target, directory, road_jar)
         self.registry, self.pristine = world(
-            self.site, "stone", solids=(BRICKS["block"], PLANKS["block"])
+            self.site,
+            "stone",
+            solids=(BRICKS["block"], PLANKS["block"], SAND["block"]),
+            extra={GRASS_PLANT["block"]: PLANT_FAMILY},
         )
         (self.site / "grade.ae").write_text(
             "earthwork grade {\n"
@@ -905,13 +920,13 @@ class AbutmentSite:
             "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [abutment]\n}\n"
         )
 
-    def design(self, cells, opening=None):
+    def design(self, cells, opening=None, stations=ABUTMENT_STATIONS):
         opened = (
             f" openings = {json.dumps([opening])} opening_to = {opening[1] + 1}" if opening else ""
         )
         (self.site / "abutment.ae").write_text(
             f"fixture_abutment abutment {{ cells = {json.dumps([list(c) for c in cells])}"
-            f" stations = {ABUTMENT_STATIONS}{opened} }}\n"
+            f" stations = {stations}{opened} }}\n"
         )
 
     def inputs(self, capture):
@@ -957,6 +972,51 @@ def verify_claimed_cells(runtime, target, road_jar):
     """
     verify_built_and_moved_abutment(runtime, target, road_jar)
     verify_removed_abutment(runtime, target, road_jar)
+    verify_support_left_to_the_plan(runtime, target, road_jar)
+
+
+def verify_support_left_to_the_plan(runtime, target, road_jar):
+    """Blocks that only the structure's own will support do not stop the earthwork.
+
+    A plant in a held cell above a cut and sand fill over a held cell both lack support until the
+    structure's block stands there. The solve succeeds before and after it does.
+    """
+    # A deck over a shallow cut, with both ends resting on uncut ground. The ground is raised three
+    # blocks here, so that the cut has rock below it.
+    stone = {"block": "minecraft:stone", "properties": {}}
+    raised = {
+        (x, y, z): stone if y < -60 else DIRT
+        for x in range(16)
+        for y in range(-63, -57)
+        for z in range(16)
+    }
+    raised[7, -57, 6] = GRASS_PLANT
+    deck = [(x, -57, 6) for x in range(3, 13)]
+    cut = [[x, -59, z] for x in range(5, 11) for z in range(5, 8)]
+    # A footing in the sand and in the air above it, under the platform's fill.
+    footing = [(7, y, 6) for y in (-61, -60)]
+    sand = {(x, y, z): SAND for x in range(16) for y in range(-63, -60) for z in range(16)}
+    # Where the earthwork writes nothing into the structure's cells, no write of it is skipped.
+    nothing_to_write = STANDING[:2]
+    cases = (
+        ("a plant above a cut", raised, deck, cut, nothing_to_write),
+        ("sand fill", sand, footing, ABUTMENT_STATIONS, STANDING),
+    )
+    for label, ground, cells, stations, findings in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar)
+            capture = changed_capture(fixture.site, fixture.pristine, ground)
+            fixture.design(cells, stations=stations)
+
+            before = fixture.solve_both(capture)
+            changes, built = fixture.plan(capture)
+            assert {cell: changes[cell] for cell in cells} == {c: BRICKS for c in cells}, changes
+
+            after = fixture.solve_both(built)
+            assert answer(after) == answer(before), "the earthwork's answer changed"
+            again, unchanged = fixture.plan(built, findings=findings)
+            assert unchanged == built, again
+            print(f"claimed cells: {label} solves before and after the abutment is built")
 
 
 def verify_built_and_moved_abutment(runtime, target, road_jar):
