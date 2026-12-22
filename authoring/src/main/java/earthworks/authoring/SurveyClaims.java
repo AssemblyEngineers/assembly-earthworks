@@ -4,6 +4,7 @@ import static earthworks.authoring.Ground.cell;
 import static earthworks.authoring.Ground.key;
 import static earthworks.authoring.Ground.name;
 
+import earthworks.authoring.SolvedWriter.Cell;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NavigableMap;
@@ -27,33 +28,44 @@ final class SurveyClaims {
     this.fits = List.copyOf(fits);
   }
 
-  /// Merges the claims of all fits over the surveyed columns.
+  /// Merges the claims of all fits over the surveyed columns. An original that leaves properties
+  /// out takes the registry's defaults, so that it names the same state as a captured block.
   ///
-  /// @throws Refusal at the later `fits` row if two formations name different originals for a cell
-  void place(Set<Long> surveyed, int minY, int maxY, Name earthwork) {
+  /// @throws Refusal at the later `fits` row if two formations name different originals for a cell,
+  ///   or at the claim's row if an original has a property that its block lacks
+  void place(Set<Long> surveyed, int minY, int maxY, Name earthwork, DefaultBlockStates defaults) {
     for (var fit : fits) {
+      var subject = new StopSubject(earthwork, name("fits"), fit.fit().row());
       for (var claim : fit.claims()) {
-        long column = key(claim.x(), claim.z());
         int fromY = Math.max(claim.fromY(), minY);
         int toY = Math.min(claim.toY(), maxY);
-        if (!surveyed.contains(column) || fromY > toY) {
+        if (!surveyed.contains(key(claim.x(), claim.z())) || fromY > toY) {
           continue;
         }
-        var conflict =
-            columns
-                .computeIfAbsent(column, _ -> new ClaimColumn())
-                .add(fromY, toY, claim.original(), claim.holding());
-        if (conflict.isPresent()) {
-          throw new Refusal(
-                  "Two formations in Landforms to fit claim this block with different originals: "
-                      + conflict.get().original().block()
-                      + " and "
-                      + claim.original().block()
-                      + ". Details: conflicting claims.",
-                  cell(claim.x(), conflict.get().y(), claim.z()))
-              .at(new StopSubject(earthwork, name("fits"), fit.fit().row()));
+        try {
+          add(claim, fromY, toY, defaults);
+        } catch (Refusal refused) {
+          throw refused.at(subject);
         }
       }
+    }
+  }
+
+  private void add(Formation.Claim claim, int fromY, int toY, DefaultBlockStates defaults) {
+    var at = new Cell(claim.x(), claim.z(), fromY);
+    var original = defaults.completeClaimed(claim.original(), at);
+    var conflict =
+        columns
+            .computeIfAbsent(key(claim.x(), claim.z()), _ -> new ClaimColumn())
+            .add(fromY, toY, original, claim.holding());
+    if (conflict.isPresent()) {
+      throw new Refusal(
+          "Two formations in Landforms to fit claim this block with different originals: "
+              + SolveHistory.describe(conflict.get().original())
+              + " and "
+              + SolveHistory.describe(original)
+              + ". Details: conflicting claims.",
+          cell(claim.x(), conflict.get().y(), claim.z()));
     }
   }
 

@@ -75,6 +75,8 @@ final class CapturedWorld {
   private long padLevel;
   private final Map<Position, String> blocks = new HashMap<>();
   private final Map<String, BlockState> registryDefaults = new HashMap<>();
+  private final Set<String> unregistered = new HashSet<>();
+  private final Map<Position, BlockState> capturedStates = new HashMap<>();
   private final Set<Position> exactStateReads = new HashSet<>();
   private final List<SupportQuery> supportQueries = new ArrayList<>();
   private final Map<Name, Element> named = new HashMap<>();
@@ -258,7 +260,8 @@ final class CapturedWorld {
       case "block" -> id;
       case "blockState" -> {
         exactStateReads.add(new Position((int) at[0], (int) at[1], (int) at[2]));
-        yield originalState(id);
+        var position = new Position((int) at[0], (int) at[1], (int) at[2]);
+        yield capturedStates.getOrDefault(position, originalState(id));
       }
       case "hasBlockEntity" -> VanillaTraits.BLOCK_ENTITY.contains(Ground.shortId(id));
       case "biome" -> throw new IllegalStateException("missing biome");
@@ -268,6 +271,16 @@ final class CapturedWorld {
 
   Set<Position> exactStateReads() {
     return Set.copyOf(exactStateReads);
+  }
+
+  /// Captures a block in a state other than its usual one.
+  void captureState(Position cell, BlockState state) {
+    captureBlock(cell, state.block());
+    capturedStates.put(cell, state);
+  }
+
+  void forgetBlock(String block) {
+    unregistered.add(block);
   }
 
   /// Capture states remain fixed when a solve selects different defaults for new writes.
@@ -310,7 +323,10 @@ final class CapturedWorld {
         assertNotNull(found, () -> "Unknown named element " + arguments[0]);
         yield found;
       }
-      case "defaultBlockState" -> Optional.of(defaultState((String) arguments[0]));
+      case "defaultBlockState" ->
+          Optional.of((String) arguments[0])
+              .filter(block -> !unregistered.contains(block))
+              .map(this::defaultState);
       case "stranded" -> recordSupportQuery(arguments);
       case "storeFile" -> {
         if (acceptedGround == null) {

@@ -122,6 +122,16 @@ final class ClaimGuardTest {
   }
 
   @Test
+  void waterSourceThatIsGivenBackStaysAVersionSixGuard() throws IOException {
+    var cut = new Layered(4, 5, 5, 4, 0, List.of());
+    var guard = new SourceGuard(new Cell(4, 5, 5), WaterBodies.SOURCE, true);
+
+    var payload = encode(List.of(cut), List.of(), List.of(guard));
+
+    assertEquals(6, payload[4]);
+  }
+
+  @Test
   void savedHistoryReadsAVersionEightPayload() {
     var accepted = new AcceptedSolution(ByteBuffer.wrap(golden()));
     var ground = new IntactGround(0, 12);

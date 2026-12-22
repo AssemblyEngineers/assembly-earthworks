@@ -10,8 +10,9 @@ import org.assemblyengine.extension.api.space.BlockState;
 
 /// Resolves the defaults of bare writes against the registry selected for this solve.
 ///
-/// Only the current write set uses this registry. Older writes are checked against their saved
-/// states or the fixed legacy rules. Captured cell properties never serve as default evidence.
+/// Only the current write set and the originals that fitted structures claim use this registry.
+/// Older writes are checked against their saved states or the fixed legacy rules. Captured cell
+/// properties never serve as default evidence.
 final class DefaultBlockStates {
   private final Problem problem;
   private final Map<String, Optional<BlockState>> defaults = new HashMap<>();
@@ -57,22 +58,35 @@ final class DefaultBlockStates {
     return new BlockState(authored.block(), properties);
   }
 
+  /// The state that a structure's claim names, completed as [#complete] would. A block that the
+  /// registry does not have stays as claimed, since a claim asks for no write of it.
+  BlockState completeClaimed(BlockState claimed, Cell at) {
+    if (!Ground.air(claimed.block()) && find(claimed.block(), at).isEmpty()) {
+      return claimed;
+    }
+    return complete(claimed, at);
+  }
+
   /// Empty only on a host that has no registry lookup.
   private Optional<BlockState> registered(String block, Cell at) {
-    Optional<BlockState> resolved;
-    try {
-      resolved = defaults.computeIfAbsent(block, this::lookup);
-    } catch (IllegalStateException unavailable) {
-      throw new Refusal(
-          "The block registry is unavailable. " + unavailable.getMessage(),
-          Ground.cell(at.x(), at.y(), at.z()));
-    }
+    var resolved = find(block, at);
     if (resolved.isEmpty() && !unsupported) {
       throw new Refusal(
           "The block registry does not contain " + block + ".",
           Ground.cell(at.x(), at.y(), at.z()));
     }
     return resolved;
+  }
+
+  /// Empty if the registry does not have the block or the host has no lookup.
+  private Optional<BlockState> find(String block, Cell at) {
+    try {
+      return defaults.computeIfAbsent(block, this::lookup);
+    } catch (IllegalStateException unavailable) {
+      throw new Refusal(
+          "The block registry is unavailable. " + unavailable.getMessage(),
+          Ground.cell(at.x(), at.y(), at.z()));
+    }
   }
 
   /// Treats a propertyless non-air target as exact only when the current lookup confirmed it.
