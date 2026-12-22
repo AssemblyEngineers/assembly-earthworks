@@ -4,6 +4,10 @@
 /// `formation`. Earthworks reads the accepted member through `fits`. Use
 /// [Formation#decode(java.nio.ByteBuffer)] when consuming a formation that may include openings.
 ///
+/// A dependent's solver can check a line's corner radii with [CornerRadii], end a solve on a
+/// located [Refusal] and read the site's Earthworks settings with
+/// [SiteDefaults#read(org.assemblyengine.authoring.api.Problem)].
+///
 /// The saved ground binds to the accepted terrain payload by digest. Only tracked elevations
 /// substitute their original states during a new survey. Other elevations use the current capture.
 /// A pending restoration keeps its original and captured witness until an unclaimed cell is

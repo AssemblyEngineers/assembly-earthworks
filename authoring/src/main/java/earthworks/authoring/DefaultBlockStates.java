@@ -1,6 +1,5 @@
 package earthworks.authoring;
 
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SolvedWriter.Cell;
 import java.util.HashMap;
 import java.util.Map;

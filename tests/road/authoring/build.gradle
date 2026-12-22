@@ -1,6 +1,12 @@
 dependencies {
     compileOnly rootProject.authoringApi, rootProject.extensionApi
     compileOnly project(':authoring')
+    testImplementation rootProject.authoringApi, rootProject.extensionApi
+    testImplementation project(':authoring')
+    testImplementation platform("org.junit:junit-bom:${rootProject.junitVersion}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.jar { archiveFileName = 'road-authoring.jar' }
+tasks.test { useJUnitPlatform() }

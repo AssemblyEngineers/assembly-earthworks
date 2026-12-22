@@ -420,7 +420,7 @@ final class RadiusTest {
     }
 
     private static Stop refusal(Runnable solve) {
-      return assertThrows(Ground.Refusal.class, solve::run).stop();
+      return assertThrows(Refusal.class, solve::run).stop();
     }
   }
 

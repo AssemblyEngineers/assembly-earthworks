@@ -4,7 +4,6 @@ import static earthworks.authoring.Grade.numberText;
 import static earthworks.authoring.Ground.covers;
 import static earthworks.authoring.Ground.name;
 
-import earthworks.authoring.Ground.Refusal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;

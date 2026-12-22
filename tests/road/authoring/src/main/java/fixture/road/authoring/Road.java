@@ -13,7 +13,8 @@ import org.assemblyengine.authoring.api.SolverDeclaration;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
 
-/// Supplies frozen road constraints for the Earthworks formation fixture.
+/// Supplies frozen road constraints for the Earthworks formation fixture, and registers the
+/// stand-in structure that uses the rest of Earthworks' authoring exports.
 public final class Road implements Authoring {
   @Override
   public void register(AuthoringRegistry registry) {
@@ -22,6 +23,9 @@ public final class Road implements Authoring {
             new Name("stations"),
             List.of(new Name("fixture_road")),
             (problem, _) -> solveFormation(problem.element())));
+    registry.solver(
+        new SolverDeclaration(
+            new Name("structure"), List.of(new Name("fixture_structure")), new Structure()));
   }
 
   /// Pins walking clearance at stations and severs the listed westward grade adjacencies.

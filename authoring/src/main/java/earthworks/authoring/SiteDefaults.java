@@ -2,9 +2,12 @@ package earthworks.authoring;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
+import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Rational;
+import org.assemblyengine.extension.api.Setting;
 
 /// Holds the values in effect for a site's Earthworks settings, without element overrides.
 ///
@@ -25,6 +28,7 @@ public record SiteDefaults(
   static final Name SHORE_HOLD = new Name("shore_hold");
   static final Name SHORE_BLEND = new Name("shore_blend");
   static final Name EDGE_SMOOTH = new Name("edge_smooth");
+  private static final Name EARTHWORKS = new Name("earthworks");
   private static final Name EXTRA_NATURAL = new Name("extra_natural");
   private static final Name BLOCK = new Name("block");
   private static final int SECOND_SCHEMA_CHOICE = 1;
@@ -55,23 +59,43 @@ public record SiteDefaults(
   }
 
   /// Reads site-wide grading, shore and vegetation defaults from the captured settings.
+  ///
+  /// An element resolves a setting against the component that owns its kind, so this takes an
+  /// element of an Earthworks kind. A dependent's solver uses [#read(Problem)].
   public static SiteDefaults read(Element captured) {
+    return from(captured::setting);
+  }
+
+  /// Reads the same defaults from the Earthworks settings group, whichever component the problem's
+  /// element belongs to.
+  ///
+  /// @param problem the solve whose captured settings to read
+  /// @return the values in effect for the site
+  public static SiteDefaults read(Problem problem) {
+    return from(setting -> problem.setting(EARTHWORKS, setting));
+  }
+
+  private static SiteDefaults from(Function<Name, Setting> settings) {
     return new SiteDefaults(
-        captured.setting(new Name("cut_slope")).numberOrDefault(),
-        captured.setting(new Name("fill_slope")).numberOrDefault(),
-        captured.setting(new Name("bench_every")).integerOrDefault(),
-        captured.setting(new Name("bench_width")).integerOrDefault(),
-        captured.setting(SHORE_HOLD).integerOrDefault(),
-        captured.setting(SHORE_BLEND).integerOrDefault(),
-        captured.setting(EDGE_SMOOTH).integerOrDefault(),
-        ClearPolicy.fromSchemaChoice(captured.setting(new Name("clear")).choiceOrDefault()),
-        ReplantPolicy.fromSchemaChoice(captured.setting(new Name("replant")).choiceOrDefault()),
-        extraNatural(captured));
+        settings.apply(new Name("cut_slope")).numberOrDefault(),
+        settings.apply(new Name("fill_slope")).numberOrDefault(),
+        settings.apply(new Name("bench_every")).integerOrDefault(),
+        settings.apply(new Name("bench_width")).integerOrDefault(),
+        settings.apply(SHORE_HOLD).integerOrDefault(),
+        settings.apply(SHORE_BLEND).integerOrDefault(),
+        settings.apply(EDGE_SMOOTH).integerOrDefault(),
+        ClearPolicy.fromSchemaChoice(settings.apply(new Name("clear")).choiceOrDefault()),
+        ReplantPolicy.fromSchemaChoice(settings.apply(new Name("replant")).choiceOrDefault()),
+        extraNatural(settings.apply(EXTRA_NATURAL)));
+  }
+
+  /// The natural block IDs an Earthworks element's site adds to the built-in ones.
+  static List<String> extraNatural(Element captured) {
+    return extraNatural(captured.setting(EXTRA_NATURAL));
   }
 
   /// An omitted list adds no natural block IDs.
-  static List<String> extraNatural(Element captured) {
-    var extraNatural = captured.setting(EXTRA_NATURAL);
+  private static List<String> extraNatural(Setting extraNatural) {
     if (!extraNatural.has()) {
       return List.of();
     }

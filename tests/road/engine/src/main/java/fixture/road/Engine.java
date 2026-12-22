@@ -10,7 +10,7 @@ import org.assemblyengine.extension.api.Registry;
 import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.lowering.Lowerer;
 
-/// Registers a fixture road that constrains grading through data rather than emitted forms.
+/// Registers a fixture road and structure that act through solved data rather than emitted forms.
 public final class Engine implements Component, Lowerer {
   @Override
   public void register(Registry registry) {
@@ -26,11 +26,21 @@ public final class Engine implements Component, Lowerer {
             List.of(),
             List.of(),
             this));
+    registry.elementKind(
+        new ElementKind(
+            new Name("fixture_structure"),
+            List.of(
+                new Member(new Name("points"), Member.Type.POSITIONS),
+                Member.optional(new Name("radius"), Member.Type.INTEGERS),
+                Member.solvedDataFile(new Name("formation"))),
+            List.of(),
+            List.of(),
+            this));
   }
 
-  /// Leaves the world unchanged: only the road's formation participates in fixture solves.
+  /// Leaves the world unchanged: only the solved formations participate in fixture solves.
   @Override
-  public List<Form> lower(Element road) {
+  public List<Form> lower(Element element) {
     return List.of();
   }
 }

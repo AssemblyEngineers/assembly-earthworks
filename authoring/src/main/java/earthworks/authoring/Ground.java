@@ -13,7 +13,6 @@ import org.assemblyengine.authoring.api.ElementAreaPath;
 import org.assemblyengine.authoring.api.Job;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.SnapshotWorld;
-import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
@@ -66,40 +65,6 @@ final class Ground {
           "red_sand",
           "clay",
           "mud");
-
-  /// A design or survey failure paired with the terrain that caused it.
-  static final class Refusal extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-    final transient Box box;
-    private transient StopSubject subject;
-
-    Refusal(String reason, Box box) {
-      super(reason);
-      this.box = box;
-    }
-
-    /// Keeps the first specific address found as the refusal moves through the solver.
-    Refusal at(StopSubject address) {
-      if (subject == null) subject = address;
-      return this;
-    }
-
-    Refusal at(Optional<StopSubject> address) {
-      address.ifPresent(this::at);
-      return this;
-    }
-
-    /// Preserves the location when a caller supplies more specific builder wording.
-    Refusal withReason(String reason) {
-      var rewritten = new Refusal(reason, box);
-      rewritten.subject = subject;
-      return rewritten;
-    }
-
-    Stop stop() {
-      return new Stop(getMessage(), box, Optional.ofNullable(subject));
-    }
-  }
 
   /// Narrows a declared value to the authoring grid's integer units with a located refusal.
   static int designInt(String label, long value, Box box) {

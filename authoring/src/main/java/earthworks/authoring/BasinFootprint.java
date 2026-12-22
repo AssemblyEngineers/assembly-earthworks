@@ -2,7 +2,6 @@ package earthworks.authoring;
 
 import static earthworks.authoring.Ground.name;
 
-import earthworks.authoring.Ground.Refusal;
 import java.util.BitSet;
 import java.util.List;
 import org.assemblyengine.authoring.api.StopSubject;

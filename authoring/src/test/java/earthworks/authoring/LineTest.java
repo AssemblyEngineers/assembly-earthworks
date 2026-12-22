@@ -308,8 +308,7 @@ final class LineTest {
       var intoTheThirdStep = List.of(new Position(16, 0, 2), new Position(28, 0, 18));
       world.drawRetainingCrest(intoTheThirdStep, 12);
 
-      var refusal =
-          assertThrows(Ground.Refusal.class, () -> world.traceTerraces(ground, grade, surface));
+      var refusal = assertThrows(Refusal.class, () -> world.traceTerraces(ground, grade, surface));
 
       var stop = refusal.stop();
       assertTrue(stop.reason().contains("leaves its two steps"), stop.reason());
