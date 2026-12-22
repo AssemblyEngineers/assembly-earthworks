@@ -1520,6 +1520,7 @@ class RaisedRoad:
             self.site,
             "stone",
             ground_y=ground_y,
+            solids=(BRICKS["block"],),
             extra={
                 GRASS_PLANT["block"]: PLANT_FAMILY,
                 SUGAR_CANE["block"]: PLANT_FAMILY,
@@ -1662,6 +1663,49 @@ def verify_opening_through_cave_plants(runtime, target, road_jar):
         assert planned_changes(road.earthwork(applied, "grade")) == {}
         assert changed_capture(road.site, applied, replaced_states(opened)) == road.pristine
         print("opening through cave plants:", len(changes), "cells changed, plants restored")
+
+
+def verify_structure_where_a_plant_was_cleared(runtime, target, road_jar):
+    """A structure built where an opening cleared tall grass brings no half of it back.
+
+    Its brick goes in the upper half's cell, which is in the opening, or in the lower one's beside
+    it. It claims that cell with the air it found, gives it back and leaves the plant gone.
+    """
+    level = -57
+    for brick in ((7, -62, 7), (7, -63, 7)):
+        with tempfile.TemporaryDirectory() as tmp:
+            road = RaisedRoad(
+                runtime / "ae", target, Path(tmp), road_jar, PLANTS_BESIDE_AN_OPENING, level
+            )
+            culvert = [[x, -62, z] for x, z in RAISED_ROAD if x in (7, 8)]
+            road.publish(road.pristine, level, culvert, -60)
+            opened = road.earthwork(road.pristine)
+            cleared = changed_capture(road.site, road.pristine, planned_changes(opened))
+            grade = road.site / "grade.ae"
+            grade.write_text(grade.read_text().replace("fits = [road]", "fits = [road, abutment]"))
+
+            def build(capture, cells):
+                (road.site / "abutment.ae").write_text(
+                    f"fixture_abutment abutment {{ cells = {cells} stations = [] }}\n"
+                )
+                for solver, member in (("abutment", "solved"), ("abutment_formation", "formation")):
+                    road._accept(capture, "abutment", solver, "roadfixture", member)
+
+            build(cleared, [list(brick)])
+            built_plan = road.earthwork(cleared, "grade")
+            assert planned_changes(built_plan) == {brick: BRICKS}, planned_changes(built_plan)
+            built = changed_capture(road.site, cleared, planned_changes(built_plan))
+            build(built, [list(brick)])
+            assert planned_changes(road.earthwork(built, "abutment", "grade")) == {}
+
+            build(built, [])
+            road._accept(built, "grade", "earthwork", "earthworks", "solved")
+            inputs = "--registry", road.registry, "--snapshot", built
+            event = run(road.ae, road.site, "plan", *inputs)[-1]
+            assert event["event"] == "finished", event
+            changes = planned_changes(road.site / event["path"])
+            assert changes == {brick: AIR}, (changes, event["findings"])
+            print("cleared plant: stays gone under a structure with its brick at Y", brick[1])
 
 
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
@@ -1832,6 +1876,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_raised_formation(runtime, site, road_jar)
             verify_opening_after_build(runtime, site, road_jar)
             verify_opening_through_cave_plants(runtime, site, road_jar)
+            verify_structure_where_a_plant_was_cleared(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
