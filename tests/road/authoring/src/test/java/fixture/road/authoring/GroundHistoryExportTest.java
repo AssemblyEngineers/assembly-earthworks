@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.zip.CRC32;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.SnapshotWorld;
 import org.assemblyengine.authoring.api.Stop;
@@ -1320,6 +1321,135 @@ final class GroundHistoryExportTest {
       var stop = refusal(GroundHistoryExportTest.this::open);
 
       assertTrue(stop.reason().endsWith("does not match solved file"), stop.reason());
+    }
+  }
+
+  /// The solved payload, the store or both cannot be read.
+  @Nested
+  class UnreadableFiles {
+    private static final ByteBuffer UNREADABLE = ByteBuffer.wrap("not a payload".getBytes());
+
+    private GroundHistory openWithoutDigestCheck() {
+      return GroundHistory.openWithoutDigestCheck(problem(), SOLVED, storeName(), List.of());
+    }
+
+    /// Changes one byte of the store's last column, which leaves its checksum wrong.
+    private void damageStore() {
+      var bytes = new byte[acceptedStore.remaining()];
+      acceptedStore.duplicate().get(bytes);
+      bytes[bytes.length - 5] ^= 1;
+      acceptedStore = ByteBuffer.wrap(bytes);
+    }
+
+    /// Writes a version that no reader knows yet, with the checksum that such a writer would add.
+    private void storeFromALaterVersion() {
+      var bytes = new byte[acceptedStore.remaining()];
+      acceptedStore.duplicate().get(bytes);
+      bytes[4] = 7;
+      var crc = new CRC32();
+      crc.update(bytes, 0, bytes.length - Integer.BYTES);
+      ByteBuffer.wrap(bytes).putInt(bytes.length - Integer.BYTES, (int) crc.getValue());
+      acceptedStore = ByteBuffer.wrap(bytes);
+    }
+
+    @Test
+    void openStillComparesThePayload() {
+      accept(BRICKS, WEST);
+      acceptedSolved = UNREADABLE;
+
+      var stop = refusal(GroundHistoryExportTest.this::open);
+
+      assertTrue(
+          stop.reason()
+              .startsWith(
+                  "Restore the Saved solution and Saved ground from the same commit, then solve"
+                      + " again."),
+          stop.reason());
+    }
+
+    @Test
+    void historyWithoutTheDigestGivesBackWhatTheStoreRecords() {
+      world.put(WEST, GRASS);
+      apply(accept(BRICKS, WEST, MIDDLE), BRICKS);
+      acceptedSolved = UNREADABLE;
+
+      var history = openWithoutDigestCheck();
+      history.write(MIDDLE, BRICKS);
+      history.write(EAST, BRICKS);
+      var changes = accept(history);
+
+      assertEquals(List.of(new Restoration(WEST, BRICKS, GRASS)), changes.restorations());
+      assertEquals(
+          List.of(new SourceGuard(MIDDLE, BRICKS), new SourceGuard(EAST, DIRT)),
+          changes.sourceGuards());
+    }
+
+    @Test
+    void cellThatDoesNotFitTheStoreStops() {
+      apply(accept(BRICKS, WEST), BRICKS);
+      acceptedSolved = UNREADABLE;
+      world.put(WEST, PLANKS);
+      var history = openWithoutDigestCheck();
+
+      var stop = refusal(history::finish);
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+      assertTrue(
+          stop.reason().startsWith("This block changed since the Saved solution was accepted."),
+          stop.reason());
+    }
+
+    @Test
+    void payloadWithoutItsStoreStops() {
+      accept(BRICKS, WEST);
+      acceptedSolved = UNREADABLE;
+      acceptedStore = null;
+
+      var stop = refusal(this::openWithoutDigestCheck);
+
+      assertTrue(
+          stop.reason().startsWith("Restore the Saved ground paired with the Saved solution"),
+          stop.reason());
+    }
+
+    @Test
+    void damagedStoreStopsEitherWayOfOpening() {
+      accept(BRICKS, WEST);
+      damageStore();
+
+      var compared = refusal(GroundHistoryExportTest.this::open);
+      var unchecked = refusal(this::openWithoutDigestCheck);
+
+      assertEquals(compared, unchecked);
+      assertEquals(
+          stopReason(
+              "Restore the Saved solution and Saved ground from version control. If you cannot,"
+                  + " delete both and solve again. The blocks there now then count as original"
+                  + " ground, so a later removal does not bring back what was first replaced. The"
+                  + " Saved ground is damaged.",
+              "checksum"),
+          compared.reason());
+    }
+
+    @Test
+    void storeFromALaterVersionStopsEitherWayOfOpening() {
+      accept(BRICKS, WEST);
+      storeFromALaterVersion();
+
+      var compared = refusal(GroundHistoryExportTest.this::open);
+      var unchecked = refusal(this::openWithoutDigestCheck);
+
+      assertEquals(compared, unchecked);
+      assertEquals(
+          stopReason(
+              "Update Earthworks, or restore the Saved solution and Saved ground from before that"
+                  + " version wrote them. A later version of Earthworks wrote the Saved ground.",
+              "version 7"),
+          compared.reason());
+    }
+
+    private static String stopReason(String advice, String detail) {
+      return advice + " Details: intact-ground store: " + detail;
     }
   }
 

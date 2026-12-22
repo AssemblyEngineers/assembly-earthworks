@@ -55,9 +55,14 @@ final class SolveHistory {
   }
 
   private static final BlockState CLEAR = new BlockState(AIR, Map.of());
+  private static final String NOT_LOADED =
+      "Saved ground could not be loaded with the Saved solution.";
   private final IntactGround acceptedOriginals;
   private final StoreJob job;
   private final AcceptedSolution acceptedSolution;
+  // Set when an earthwork has a solved payload that cannot be read. The evidence in it then counts
+  // as absent: no legacy record is released as finished and no tree is taken for earlier planting.
+  private final boolean lostEvidence;
   private final PlantingPredecessors acceptedPlantings;
   private final DefaultBlockStates defaults;
   // Job-local membership keeps the first captured-state check separate from persisted history.
@@ -78,75 +83,143 @@ final class SolveHistory {
       IntactGround acceptedOriginals,
       StoreJob job,
       AcceptedSolution acceptedSolution,
+      boolean lostEvidence,
       Problem problem) {
     this.acceptedOriginals = acceptedOriginals;
     this.job = job;
     this.acceptedSolution = acceptedSolution;
+    this.lostEvidence = lostEvidence;
     acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
     defaults = new DefaultBlockStates(problem);
   }
 
-  /// Opens an earthwork's history beside its own solved payload.
-  static SolveHistory openForSolve(Problem problem, StoreJob job, List<Formation.Claim> claims) {
-    return open(problem, job, name("solved"), true, claims);
+  /// What the history may take from the solved payload beside it.
+  enum SavedSolution {
+    /// An earthwork's own. The history binds to it and [AcceptedSolution] reads it, unless it
+    /// cannot be read, in which case neither happens.
+    EARTHWORK,
+    /// A dependent's. Its layout is its own, so the digest is all that binds it to the history.
+    DEPENDENT,
+    /// A dependent's that failed the dependent's own check, so it binds nothing.
+    UNREADABLE_DEPENDENT
   }
 
-  /// Admits accepted originals only with their matching payload and captured height range. Only an
-  /// earthwork's payload holds the footprint and planting evidence that [AcceptedSolution] reads. A
-  /// dependent's payload has its own layout, so its digest is all that binds it to the history.
-  /// Only an earthwork has fitted structures, so a dependent passes no claims.
+  /// Opens an earthwork's history beside its own solved payload.
+  static SolveHistory openForSolve(Problem problem, StoreJob job, List<Formation.Claim> claims) {
+    return open(problem, job, name("solved"), SavedSolution.EARTHWORK, claims);
+  }
+
+  /// Admits accepted originals only with their solved payload beside them and at the captured
+  /// height range. The payload must also match by digest, except where it cannot be read. The store
+  /// is then the only record of what was replaced, and each of its cells is still checked against
+  /// the capture. Only an earthwork's payload holds the footprint and planting evidence that
+  /// [AcceptedSolution] reads, and only an earthwork has fitted structures, so a dependent passes
+  /// no claims.
   static SolveHistory open(
       Problem problem,
       StoreJob job,
       Name solved,
-      boolean earthworkPayload,
+      SavedSolution kind,
       List<Formation.Claim> claims) {
     Element element = problem.element();
     var accepted = job.accepted();
-    boolean hasSolved = element.has(solved);
-    if (hasSolved != accepted.isPresent()) {
-      var refused =
-          new Refusal(
-              hasSolved
-                  ? "Restore the Saved ground paired with the Saved solution before solving again."
-                      + " Details: cannot re-solve "
-                      + element.name().text()
-                      + ": matching accepted intact-ground store unavailable."
-                  : "Restore the Saved solution paired with the Saved ground before solving again."
-                      + " Details: intact-ground store without its solved file.",
-              problem.bounds());
-      // Saved ground is a companion store file, not a member of the earthwork.
-      if (hasSolved) {
-        throw refused;
-      }
-      throw refused.at(new StopSubject(element.name(), solved));
-    }
+    requirePair(problem, solved, accepted.isPresent());
 
     Box bounds = problem.bounds();
     int minY = designInt("Min Y in Site bounds", bounds.min().y(), bounds);
     int maxY = designInt("Max Y in Site bounds", bounds.max().y(), bounds);
-    try {
-      if (accepted.isEmpty()) {
-        return new SolveHistory(new IntactGround(minY, maxY), job, null, problem);
-      }
-      var payload = element.dataFile(solved);
-      var intact = IntactGround.decode(accepted.get(), payload, minY, maxY);
-      var acceptedSolution = earthworkPayload ? new AcceptedSolution(payload) : null;
-      if (acceptedSolution != null) {
-        acceptedSolution.releaseCompletedRetirements(intact, claims);
-      }
-      return new SolveHistory(intact, job, acceptedSolution, problem);
-    } catch (IllegalArgumentException invalidHistory) {
-      String reason =
-          accepted.isEmpty()
-              ? "Site bounds run from Y "
-                  + minY
-                  + " to "
-                  + maxY
-                  + ", outside the supported height range."
-              : "Saved ground could not be loaded with the Saved solution.";
-      throw new Refusal(reason + " Details: " + invalidHistory.getMessage(), bounds);
+    if (accepted.isEmpty()) {
+      return new SolveHistory(emptyGround(minY, maxY, bounds), job, null, false, problem);
     }
+
+    var payload = element.dataFile(solved);
+    boolean lostEvidence = kind == SavedSolution.EARTHWORK && !AcceptedSolution.readable(payload);
+    boolean compared = kind != SavedSolution.UNREADABLE_DEPENDENT && !lostEvidence;
+    var intact =
+        savedGround(
+            accepted.get(), compared ? Optional.of(payload) : Optional.empty(), minY, maxY, bounds);
+
+    AcceptedSolution acceptedSolution = null;
+    if (kind == SavedSolution.EARTHWORK && !lostEvidence) {
+      acceptedSolution = new AcceptedSolution(payload);
+      try {
+        acceptedSolution.releaseCompletedRetirements(intact, claims);
+      } catch (IllegalArgumentException invalidSolution) {
+        throw unloadable(NOT_LOADED, invalidSolution, bounds);
+      }
+    }
+    return new SolveHistory(intact, job, acceptedSolution, lostEvidence, problem);
+  }
+
+  /// The solved member and the store file are accepted together, so one without the other stops.
+  private static void requirePair(Problem problem, Name solved, boolean hasGround) {
+    Element element = problem.element();
+    boolean hasSolved = element.has(solved);
+    if (hasSolved == hasGround) {
+      return;
+    }
+    var refused =
+        new Refusal(
+            hasSolved
+                ? "Restore the Saved ground paired with the Saved solution before solving again."
+                    + " Details: cannot re-solve "
+                    + element.name().text()
+                    + ": matching accepted intact-ground store unavailable."
+                : "Restore the Saved solution paired with the Saved ground before solving again."
+                    + " Details: intact-ground store without its solved file.",
+            problem.bounds());
+    // Saved ground is a companion store file, not a member of the earthwork.
+    if (hasSolved) {
+      throw refused;
+    }
+    throw refused.at(new StopSubject(element.name(), solved));
+  }
+
+  private static IntactGround emptyGround(int minY, int maxY, Box bounds) {
+    try {
+      return new IntactGround(minY, maxY);
+    } catch (IllegalArgumentException unsupported) {
+      String reason =
+          "Site bounds run from Y "
+              + minY
+              + " to "
+              + maxY
+              + ", outside the supported height range.";
+      throw unloadable(reason, unsupported, bounds);
+    }
+  }
+
+  /// Loads the accepted store, and says what to do about each way that it can fail. A digest is
+  /// compared only when a payload is passed.
+  private static IntactGround savedGround(
+      ByteBuffer accepted, Optional<ByteBuffer> solved, int minY, int maxY, Box bounds) {
+    try {
+      return solved.isPresent()
+          ? IntactGround.decode(accepted, solved.get(), minY, maxY)
+          : IntactGround.decodeWithoutDigest(accepted, minY, maxY);
+    } catch (IntactGround.Unusable unusable) {
+      String reason =
+          switch (unusable.cause) {
+            case LATER_VERSION ->
+                "Update Earthworks, or restore the Saved solution and Saved ground from before that"
+                    + " version wrote them. A later version of Earthworks wrote the Saved ground.";
+            case OTHER_PAYLOAD ->
+                "Restore the Saved solution and Saved ground from the same commit, then solve again. "
+                    + NOT_LOADED;
+            case OTHER_HEIGHTS -> NOT_LOADED;
+          };
+      throw unloadable(reason, unusable, bounds);
+    } catch (IllegalArgumentException damaged) {
+      String reason =
+          "Restore the Saved solution and Saved ground from version control. If you cannot, delete"
+              + " both and solve again. The blocks there now then count as original ground, so a later"
+              + " removal does not bring back what was first replaced. The Saved ground is damaged.";
+      throw unloadable(reason, damaged, bounds);
+    }
+  }
+
+  private static Refusal unloadable(String reason, IllegalArgumentException cause, Box bounds) {
+    return new Refusal(reason + " Details: " + cause.getMessage(), bounds);
   }
 
   /// Judges each pending restoration of a dependent's accepted solution by what the capture shows
@@ -539,7 +612,19 @@ final class SolveHistory {
     if (rules.guardsPredecessor(captured) && !unchanged) {
       return Optional.of(new SourceGuard(cell, captured));
     }
-    throw cannotReplace(rules, cell, captured, target);
+    throw explainLostEvidence(cannotReplace(rules, cell, captured, target), original, captured);
+  }
+
+  /// Only the Saved solution identifies earlier planting, so without it a stop on a tree block that
+  /// is not the saved original says how to get that evidence back.
+  private Refusal explainLostEvidence(Refusal refused, BlockState original, BlockState captured) {
+    if (!lostEvidence || captured.equals(original) || !Forest.vanillaTreeBlock(captured.block())) {
+      return refused;
+    }
+    return refused.withReason(
+        "Restore the Saved solution and Saved ground from version control. The Saved solution cannot"
+            + " be read, so Earthworks cannot tell whether it planted this block. "
+            + refused.getMessage());
   }
 
   private static Refusal cannotReplace(
@@ -715,17 +800,19 @@ final class SolveHistory {
       return;
     }
 
-    throw new Refusal(
-            "This block changed since the Saved solution was accepted."
-                + " Details: changed since accepted "
-                + rules.acceptedWork()
-                + ": captured "
-                + describe(captured)
-                + "; expected "
-                + describeAlternatives(original, previous)
-                + ".",
-            cell(x, y, z))
-        .at(rules.solvedSubject());
+    var changed =
+        new Refusal(
+                "This block changed since the Saved solution was accepted."
+                    + " Details: changed since accepted "
+                    + rules.acceptedWork()
+                    + ": captured "
+                    + describe(captured)
+                    + "; expected "
+                    + describeAlternatives(original, previous)
+                    + ".",
+                cell(x, y, z))
+            .at(rules.solvedSubject());
+    throw explainLostEvidence(changed, original, captured);
   }
 
   /// Whether the captured state is the original, or what an accepted write of this element or the

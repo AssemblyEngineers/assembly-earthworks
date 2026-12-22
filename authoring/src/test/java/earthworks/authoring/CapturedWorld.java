@@ -560,6 +560,12 @@ final class CapturedWorld {
     members.put("solved", solution);
   }
 
+  /// The solved file and saved ground as they stand accepted.
+  Solution accepted() {
+    var solution = (Solution) members.get("solved");
+    return new Solution(solution.member(), solution.data(), "", List.of(), List.of(acceptedGround));
+  }
+
   /// Models host acceptance of a proposal and its paired ground without applying any writes.
   void acceptProposal(Solution solution) {
     assertEquals(1, solution.storeFiles().size());

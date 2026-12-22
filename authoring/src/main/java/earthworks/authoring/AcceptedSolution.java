@@ -34,6 +34,22 @@ final class AcceptedSolution {
     this.payload = payload.asReadOnlyBuffer();
   }
 
+  /// Whether the payload is complete and has a type and version that this reader knows. It makes
+  /// the same checks in the same order as the lowerer, which refuses any other payload as stale so
+  /// that a solve can replace it.
+  static boolean readable(ByteBuffer solved) {
+    ByteBuffer data;
+    try {
+      data = verifiedBody(solved);
+    } catch (IllegalArgumentException damaged) {
+      return false;
+    }
+    if (data.remaining() <= WORD || data.getInt() != AEWS_MAGIC) return false;
+
+    int version = Byte.toUnsignedInt(data.get());
+    return version >= UNIFORM_VERSION && version <= LAYERED_CLAIM_GUARDS_VERSION;
+  }
+
   /// Releases legacy no-ops before the survey can substitute any of their saved originals. A cell
   /// that a fitted structure claims keeps its entry, because a restoration may still have to
   /// outrank the structure's there.
