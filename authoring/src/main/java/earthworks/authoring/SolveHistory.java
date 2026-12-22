@@ -17,15 +17,18 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
@@ -172,9 +175,14 @@ final class SolveHistory {
     TerrainSupport.check(problem, acceptedOriginals, claims, restorations, untouched, defaults);
   }
 
-  /// The columns where the accepted history has writes, as [Ground#key] packs them.
-  Set<Long> writtenColumns() {
-    return Set.copyOf(acceptedOriginals.columns.keySet());
+  /// The heights that the accepted history writes in each column, keyed as [Ground#key] packs it.
+  Map<Long, NavigableSet<Integer>> writtenCells() {
+    var cells = new HashMap<Long, NavigableSet<Integer>>();
+    for (var column : acceptedOriginals.columns.entrySet()) {
+      var heights = new TreeSet<>(column.getValue().writes().keySet());
+      cells.put(column.getKey(), Collections.unmodifiableNavigableSet(heights));
+    }
+    return cells;
   }
 
   private boolean tracks(Cell cell) {

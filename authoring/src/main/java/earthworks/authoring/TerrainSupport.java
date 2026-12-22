@@ -33,7 +33,7 @@ final class TerrainSupport {
       IntactGround history,
       List<Restoration> restorations,
       DefaultBlockStates defaults) {
-    var claims = new SurveyClaims(List.of(), Set.of());
+    var claims = new SurveyClaims(List.of(), Map.of());
     check(problem, history, claims, restorations, Map.of(), defaults);
   }
 

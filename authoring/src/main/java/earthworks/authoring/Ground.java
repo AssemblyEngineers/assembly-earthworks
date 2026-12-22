@@ -230,7 +230,7 @@ final class Ground implements HistoryRules {
   int waterLevel = Integer.MIN_VALUE;
 
   Ground(Problem problem, Job job) {
-    this(problem, job, problem.world(), new SurveyClaims(List.of(), Set.of()));
+    this(problem, job, problem.world(), new SurveyClaims(List.of(), Map.of()));
   }
 
   /// Captures columns before inferring waterlogged cells from the complete survey. `intact` shows
