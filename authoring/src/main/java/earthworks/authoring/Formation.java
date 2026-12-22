@@ -61,7 +61,10 @@ public final class Formation {
 
   /// Whether a structure's blocks stand in claimed cells for good.
   public enum Holding {
-    /// The structure writes these cells, so its blocks win them.
+    /// The structure writes these cells. Its blocks win only as `STRUCTURE` or `ENVELOPE` parts
+    /// that are not air, where a `STRUCTURE` part is one of a role of class `BODY`, `SURFACE`,
+    /// `OVERLAY`, `EDGE` or `FIXTURE`. A cell that the structure keeps clear needs an opening or
+    /// clearance in its formation, since a claim alone does not keep earth out of it.
     HELD,
     /// The structure no longer writes these cells, but its blocks still stand there until the plan
     /// replaces them.
@@ -130,9 +133,13 @@ public final class Formation {
     /// writes them. The column needs no top.
     ///
     /// The earthwork that fits this formation surveys each cell as `original`, the state it had
-    /// before the structure was built, and accepts whatever stands there now.
-    /// `GroundHistory.addClaimsTo` declares the claims of a structure that keeps its ground in a
-    /// [GroundHistory].
+    /// before the structure was built, and accepts whatever stands there now. Properties that
+    /// `original` leaves out take the registry's defaults. `GroundHistory.addClaimsTo` declares the
+    /// claims of a structure that keeps its ground in a [GroundHistory].
+    ///
+    /// The structure's blocks win these cells only as `STRUCTURE` or `ENVELOPE` parts that are not
+    /// air, as [Holding#HELD] says. A cell that the structure keeps clear needs an [#opening] or
+    /// clearance from [#column], since a claim alone does not keep earth out of it.
     ///
     /// @throws IllegalArgumentException if `fromY` is above `toY`, if the block ID or a property is
     ///   not 1 to 255 characters from `a` to `z`, `0` to `9` and `_./:-`, or if a cell is already
@@ -145,6 +152,10 @@ public final class Formation {
     /// the plan can replace them with the earthwork's ground.
     ///
     /// The arguments are those of `hold`. A cell claimed both ways is held.
+    ///
+    /// A claim restores nothing by itself. Where the earthwork makes no change at a cell, the
+    /// structure's own restoration puts `original` back there, and the claim hides the standing
+    /// block from the survey meanwhile.
     ///
     /// @throws IllegalArgumentException as `hold` does
     public Builder giveBack(int x, int z, int fromY, int toY, BlockState original) {
