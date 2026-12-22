@@ -33,7 +33,8 @@ final class TerrainSupport {
       IntactGround history,
       List<Restoration> restorations,
       DefaultBlockStates defaults) {
-    check(problem, history, new SurveyClaims(List.of()), restorations, Map.of(), defaults);
+    var claims = new SurveyClaims(List.of(), Set.of());
+    check(problem, history, claims, restorations, Map.of(), defaults);
   }
 
   /// History contains one final write per cell in column order, including verified restorations. In

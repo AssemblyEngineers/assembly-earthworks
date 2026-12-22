@@ -133,6 +133,11 @@ final class ClaimedCellsTest {
     return column.original((int) cell.y());
   }
 
+  private static boolean tracked(Solution solution, Position cell) {
+    var column = savedGround(solution).columns.get(Ground.key((int) cell.x(), (int) cell.z()));
+    return column != null && column.writes().containsKey((int) cell.y());
+  }
+
   /// Plants on the plain for the earthwork to copy onto the ground it shapes.
   private void growPlantsAroundThePlatform() {
     for (int x = 0; x <= 10; x++) {
@@ -472,6 +477,25 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void claimedCellThatHoldsDataNamesTheAreaThatItsTextNames() throws Exception {
+      world.declareAreas(
+          List.of(
+              new Box(new Position(0, 0, 0), new Position(10, 7, 10)),
+              new Box(new Position(0, 8, 0), new Position(10, 12, 10))));
+      fit(platform(7).hold(5, 5, 9, 9, AIR));
+      world.captureBlock(5, 9, 5, "minecraft:chest");
+
+      var stop = stop(world.solve());
+
+      assertEquals(
+          "The survey found a block that can store data in Area 2: minecraft:chest.",
+          stop.reason());
+      assertEquals(
+          Optional.of(new StopSubject(new Name("grade"), new Name("areas"), 1, new Name("box"))),
+          stop.subject());
+    }
+
+    @Test
     void claimedCellThatHoldsDataInAKeepBoxIsLeftAlone() throws Exception {
       world.keep(new Box(new Position(1, 0, 1), new Position(1, 12, 1)));
       fit(platform(7).hold(1, 1, 9, 9, AIR));
@@ -604,6 +628,26 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void claimTakesEffectInAColumnThatOnlyTheSavedGroundReaches() throws Exception {
+      var held = List.of(FILLED, new Position(5, 7, 5));
+      fit(platform(7).hold(5, 5, 6, 7, AIR));
+      var built = solved(world.solve());
+      world.apply(built).forEach(world::captureBlock);
+      held.forEach(cell -> world.captureBlock(cell, BRICKS));
+      world.acceptProposal(built);
+      fit(Formation.builder().hold(5, 5, 6, 7, AIR));
+      var retired = solved(world.solve());
+      world.apply(retired).forEach(world::captureBlock);
+      world.acceptProposal(retired);
+
+      world.limitAreaTo(new Box(new Position(0, 0, 0), new Position(3, 12, 10)));
+      var moved = solved(world.solve());
+
+      assertTrue(tracked(moved, FILLED));
+      assertEquals(Optional.empty(), over(moved, FILLED));
+    }
+
+    @Test
     void claimsThatNameOneOriginalMergeAndHeldWins() throws Exception {
       var moved = world.registerFormation("moved", platform(7).giveBack(5, 5, 6, 6, AIR));
       var standing = world.registerFormation("standing", Formation.builder().hold(5, 5, 6, 6, AIR));
@@ -630,6 +674,17 @@ final class ClaimedCellsTest {
       assertEquals(Ground.cell(5, 6, 5), stop.box());
       assertEquals(
           Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 1)), stop.subject());
+    }
+
+    @Test
+    void claimsThatNameTwoOriginalsStopAtTheFirstCellTheyShare() throws Exception {
+      var first = world.registerFormation("first", platform(7).hold(5, 5, 8, 8, AIR));
+      var second = world.registerFormation("second", Formation.builder().hold(5, 5, 6, 9, DIRT));
+      world.fitFormations(first, second);
+
+      var stop = stop(world.solve());
+
+      assertEquals(Ground.cell(5, 8, 5), stop.box());
     }
 
     @Test
