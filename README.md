@@ -705,7 +705,17 @@ over the formation.
 
 An opening also clears what grows in its own cells, above and below the intact ground and
 whatever `clear` says. Every plant there is removed, and a tree with a log or leaf there is
-felled whole. A log on its own is a tree of one block, so it goes too.
+felled whole. A log on its own is a tree of one block, so it goes too. A plant with a cell
+in the opening goes whole, with the cells that stand outside the opening: both halves of a
+two-block plant such as tall grass, and the whole column of bamboo, cactus, sugar cane, cave
+vines or a big dripleaf with its stem. The solve stops where one of those outside cells
+cannot lose the plant, and names it: a cell outside the Areas, in a Keep area or a
+protection, claimed by a structure, holding or touching water, or recorded in the saved
+ground as another block.
+
+A plant which this earthwork itself planted in an opening, on a cell whose first block was
+another, still stops the solve. Apply the design without the opening first, then add the
+opening.
 
 Leaves and vines whose trunk the survey did not capture are never removed by themselves, and
 one in the space that has to be cleared stops the solve. Leaves that a standing trunk still
