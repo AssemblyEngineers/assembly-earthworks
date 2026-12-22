@@ -6,8 +6,11 @@ import static earthworks.authoring.Ground.name;
 
 import earthworks.authoring.SolvedWriter.Cell;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
+import java.util.NavigableSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -19,22 +22,23 @@ import org.assemblyengine.extension.api.space.Position;
 /// The cells that the fitted formations claim, as this earthwork's survey sees them.
 ///
 /// The formations are read before the survey, and their claims take effect once the survey places
-/// them on its columns and on the columns where the saved ground has writes. A claim in any other
-/// column, or outside the site's height, has no effect.
+/// them: at every height of a surveyed column, and in any other column only at the cells that the
+/// saved ground writes. A claim on any other cell, or outside the site's height, has no effect.
 final class SurveyClaims {
   private final List<FitReader.Saved> fits;
-  private final Set<Long> written;
+  private final Map<Long, NavigableSet<Integer>> written;
   private final NavigableMap<Long, ClaimColumn> columns = new TreeMap<>();
 
-  /// The claims of `fits`, which also take effect in the `written` columns of the saved ground.
-  SurveyClaims(List<FitReader.Saved> fits, Set<Long> written) {
+  /// The claims of `fits`, which also take effect on the `written` cells of the saved ground, given
+  /// as the written heights of each column.
+  SurveyClaims(List<FitReader.Saved> fits, Map<Long, NavigableSet<Integer>> written) {
     this.fits = List.copyOf(fits);
-    this.written = Set.copyOf(written);
+    this.written = Map.copyOf(written);
   }
 
-  /// Merges the claims of all fits over the surveyed and written columns. An original that leaves
-  /// properties out takes the registry's defaults, so that it names the same state as a captured
-  /// block.
+  /// Merges the claims of all fits over the surveyed columns and the written cells. An original
+  /// that leaves properties out takes the registry's defaults, so that it names the same state as a
+  /// captured block.
   ///
   /// @throws Refusal at the later `fits` row if two formations name different originals for a cell,
   ///   or at the claim's row if an original has a property that its block lacks
@@ -45,15 +49,29 @@ final class SurveyClaims {
         int fromY = Math.max(claim.fromY(), minY);
         int toY = Math.min(claim.toY(), maxY);
         long column = key(claim.x(), claim.z());
-        if (!surveyed.contains(column) && !written.contains(column) || fromY > toY) {
+        if (fromY > toY) {
           continue;
         }
         try {
-          add(claim, fromY, toY, defaults);
+          if (surveyed.contains(column)) {
+            add(claim, fromY, toY, defaults);
+          } else {
+            addAtWrittenCells(claim, fromY, toY, defaults);
+          }
         } catch (Refusal refused) {
           throw refused.at(subject);
         }
       }
+    }
+  }
+
+  /// No Area surveys this column, so only the cells that the saved ground writes take the claim.
+  /// Claims that disagree elsewhere in it concern no write of this earthwork.
+  private void addAtWrittenCells(
+      Formation.Claim claim, int fromY, int toY, DefaultBlockStates defaults) {
+    var heights = written.getOrDefault(key(claim.x(), claim.z()), Collections.emptyNavigableSet());
+    for (int y : heights.subSet(fromY, true, toY, true)) {
+      add(claim, y, y, defaults);
     }
   }
 

@@ -428,10 +428,10 @@ Firm earth outranks air in the plan, so the earthwork fills a cell that the stru
 as air. A cell that the structure keeps clear needs an `opening` or clearance in its
 formation, since a claim alone does not keep earth out of it.
 
-A claim needs no column in the formation, and one in a column that no area covers has no
-effect, unless the earthwork's saved ground has writes in that column. Properties that a
-claim's original leaves out take the registry's defaults. Two claims on one cell must then
-name the same original, and a cell claimed both ways is held.
+A claim needs no column in the formation. In a column that no area covers, a claim has no
+effect on a cell unless the earthwork's saved ground writes that cell. Properties that a
+claim's original leaves out take the registry's defaults. Two claims that take effect on one
+cell must then name the same original, and a cell claimed both ways is held.
 
 A structure that keeps its ground in `GroundHistory` declares every claim at once, after
 `finish`. Its formation solver opens the history, tells it the same cells as the solver that

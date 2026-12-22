@@ -808,6 +808,46 @@ final class ClaimedCellsTest {
       assertEquals(Optional.empty(), over(moved, FILLED));
     }
 
+    /// Fills (5, 5), retires the fill and applies both, then moves the Area away. The saved ground
+    /// still writes Y 6 and 7 there, and nothing above them.
+    private void retireAFillAndMoveTheAreaAway() throws Exception {
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.fitNothing();
+      var retired = solved(world.solve());
+      world.apply(retired).forEach(world::captureBlock);
+      world.acceptProposal(retired);
+      assertTrue(tracked(retired, FILLED));
+      world.limitAreaTo(new Box(new Position(0, 0, 0), new Position(3, 12, 10)));
+    }
+
+    @Test
+    void claimsThatDisagreeOffTheSavedCellsHaveNoEffectOutsideEveryArea() throws Exception {
+      retireAFillAndMoveTheAreaAway();
+      var first = world.registerFormation("first", Formation.builder().hold(5, 5, 9, 9, AIR));
+      var second = world.registerFormation("second", Formation.builder().hold(5, 5, 9, 9, DIRT));
+      world.fitFormations(first, second);
+
+      solved(world.solve());
+    }
+
+    @Test
+    void claimsThatDisagreeOnASavedCellStillStopOutsideEveryArea() throws Exception {
+      retireAFillAndMoveTheAreaAway();
+      var first = world.registerFormation("first", Formation.builder().hold(5, 5, 6, 6, AIR));
+      var second = world.registerFormation("second", Formation.builder().hold(5, 5, 6, 6, DIRT));
+      world.fitFormations(first, second);
+
+      var stop = stop(world.solve());
+
+      assertTrue(stop.reason().startsWith("Two formations in Landforms to fit"), stop::reason);
+      assertEquals(Ground.cell(5, 6, 5), stop.box());
+      assertEquals(
+          Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 1)), stop.subject());
+    }
+
     @Test
     void claimsThatNameOneOriginalMergeAndHeldWins() throws Exception {
       var moved = world.registerFormation("moved", platform(7).giveBack(5, 5, 6, 6, AIR));
