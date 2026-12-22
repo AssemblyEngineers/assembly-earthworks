@@ -45,7 +45,6 @@ final class GroundHistoryExportTest {
   private static final Box SITE = new Box(new Position(0, -64, 0), new Position(15, -48, 15));
   private static final Name PIER = new Name("pier");
   private static final Name SOLVED = new Name("solved");
-  private static final StoreName STORE = new StoreName(Optional.of(PIER), "ground.aeground");
   private static final StopSubject SUBJECT = new StopSubject(PIER, SOLVED);
 
   private static final BlockState AIR = state("minecraft:air");
@@ -111,6 +110,25 @@ final class GroundHistoryExportTest {
   private ByteBuffer acceptedSolved;
   private ByteBuffer acceptedStore;
 
+  /// The structure that the problem answers for, and the accepted pairs of the others.
+  private Name structure = PIER;
+
+  private final Map<Name, Saved> others = new HashMap<>();
+
+  private record Saved(ByteBuffer solved, ByteBuffer store) {}
+
+  private void turnTo(Name next) {
+    others.put(structure, new Saved(acceptedSolved, acceptedStore));
+    var saved = others.getOrDefault(next, new Saved(null, null));
+    structure = next;
+    acceptedSolved = saved.solved();
+    acceptedStore = saved.store();
+  }
+
+  private StoreName storeName() {
+    return new StoreName(Optional.of(structure), "ground.aeground");
+  }
+
   private static BlockState state(String block) {
     return new BlockState(block, Map.of());
   }
@@ -156,7 +174,7 @@ final class GroundHistoryExportTest {
 
   private Object readElement(String method, Object[] arguments) {
     return switch (method) {
-      case "name" -> PIER;
+      case "name" -> structure;
       case "has" -> acceptedSolved != null;
       case "dataFile" -> acceptedSolved.duplicate();
       default -> throw new AssertionError("Unexpected element read: " + method);
@@ -187,7 +205,7 @@ final class GroundHistoryExportTest {
               case "defaultBlockState" ->
                   Optional.of(DEFAULTS.getOrDefault(arguments[0], state((String) arguments[0])));
               case "storeFile" -> {
-                assertEquals(STORE, arguments[0]);
+                assertEquals(storeName(), arguments[0]);
                 yield Optional.ofNullable(acceptedStore).map(ByteBuffer::duplicate);
               }
               default -> throw new AssertionError("Unexpected problem read: " + method);
@@ -195,7 +213,7 @@ final class GroundHistoryExportTest {
   }
 
   private GroundHistory open(String... replaceable) {
-    return GroundHistory.open(problem(), SOLVED, STORE, List.of(replaceable));
+    return GroundHistory.open(problem(), SOLVED, storeName(), List.of(replaceable));
   }
 
   /// Accepts a solve that writes one state at these cells, without applying it to the world.
@@ -214,7 +232,7 @@ final class GroundHistoryExportTest {
     // The history reads nothing from the payload, so any bytes that identify this solve serve.
     var solved = ByteBuffer.wrap(changes.toString().getBytes());
     var file = history.encode(solved);
-    assertEquals(STORE, file.name());
+    assertEquals(storeName(), file.name());
     acceptedStore = file.data();
     acceptedSolved = solved;
     return changes;
@@ -395,8 +413,7 @@ final class GroundHistoryExportTest {
   class Settling {
     private static final Position CLEAR = new Position(5, -60, 6);
 
-    /// Builds bricks at WEST and accepts their removal, a solve with no write that could show
-    /// whether its plan was applied.
+    /// Builds bricks at WEST and accepts their removal.
     private void acceptRemoval() {
       apply(accept(BRICKS, WEST), BRICKS);
       accept(BRICKS);
@@ -414,7 +431,22 @@ final class GroundHistoryExportTest {
     }
 
     @Test
-    void cellThatSomethingElseTookIsNeitherRestoredNorClaimed() {
+    void cellShowingAnOriginalThatIsNotGroundLeaves() {
+      var poppy = state("minecraft:poppy");
+      world.put(WEST, poppy);
+      acceptRemoval();
+      world.put(WEST, poppy);
+      accept(BRICKS);
+      // A cell that had left is no longer given back, even where the old block returns.
+      world.put(WEST, BRICKS);
+
+      var changes = accept(BRICKS);
+
+      assertEquals(List.of(), changes.restorations());
+    }
+
+    @Test
+    void cellThatNaturalGroundTookIsNeitherRestoredNorClaimed() {
       acceptRemoval();
       world.put(WEST, STONE);
 
@@ -438,23 +470,6 @@ final class GroundHistoryExportTest {
       history.write(WEST, ANDESITE);
       history.finish();
       assertEquals(List.of(claim(WEST, STONE, Formation.Holding.HELD)), claims(history));
-    }
-
-    @Test
-    void cellThatLeftFollowsTheOrdinaryBlockRules() {
-      acceptRemoval();
-      world.put(WEST, PLANKS);
-      var history = open();
-
-      var stop = refusal(() -> history.write(WEST, BRICKS));
-
-      assertEquals(
-          stopAt(
-              "The planned change cannot replace minecraft:oak_planks with"
-                  + " minecraft:stone_bricks.",
-              WEST),
-          stop);
-      assertEquals(List.of(), history.finish().restorations());
     }
 
     @Test
@@ -486,45 +501,51 @@ final class GroundHistoryExportTest {
       assertEquals(moved, again);
     }
 
-    @Test
-    void appliedPlanLetsGoOfACellThatStillShowsItsOldBlock() {
-      apply(accept(AIR, WEST), AIR);
-      accept(BRICKS, EAST);
-      // The ground that the plan put in the vacated cell is air, as the structure had it.
-      world.put(EAST, BRICKS);
+    /// The first stage of a staged plan can hold every write while the removals wait.
+    private void landOnlyTheWritesOfAMove(BlockState block) {
+      apply(accept(block, WEST, MIDDLE), block);
+      var moved = accept(block, MIDDLE, EAST);
+      moved.sourceGuards().forEach(guard -> world.put(guard.cell(), block));
 
+      var again = accept(block, MIDDLE, EAST);
+
+      assertEquals(moved.restorations(), again.restorations());
+      assertEquals(List.of(new Restoration(WEST, block, AIR)), again.restorations());
+    }
+
+    @Test
+    void stagedPlanThatLandsOnlyItsWritesGivesTheCellsBackAgain() {
+      world.put(WEST, AIR);
+
+      landOnlyTheWritesOfAMove(BRICKS);
+    }
+
+    @Test
+    void stagedPlanOfADirtStructureGivesItsNaturalBlocksBackAgain() {
+      world.put(WEST, AIR);
+
+      landOnlyTheWritesOfAMove(DIRT);
+    }
+
+    @Test
+    void digByHandOfTheCellThatAPlanWouldCutLeavesTheOldCellPending() {
+      apply(accept(BRICKS, WEST), BRICKS);
+      var moving = open();
+      moving.write(MIDDLE, AIR);
+      var moved = accept(moving);
+      // A player digs the one cell that the plan would cut, and no plan is applied.
+      world.put(MIDDLE, AIR);
       var after = open();
-      after.write(EAST, BRICKS);
-      var changes = after.finish();
+      after.write(MIDDLE, AIR);
 
-      assertEquals(List.of(), changes.restorations());
-      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(after));
-    }
+      var again = accept(after);
 
-    @Test
-    void cellStaysPendingUntilEveryChangingWriteStands() {
-      apply(accept(AIR, WEST), AIR);
-      accept(BRICKS, MIDDLE, EAST);
-      world.put(EAST, BRICKS);
-
-      var again = accept(BRICKS, MIDDLE, EAST);
-
-      assertEquals(List.of(new Restoration(WEST, AIR, DIRT)), again.restorations());
-    }
-
-    @Test
-    void writeThatChangesNothingIsNoEvidenceThatThePlanWasApplied() {
-      apply(accept(BRICKS, WEST, MIDDLE), BRICKS);
-      var shrunk = accept(BRICKS, MIDDLE);
-
-      var again = accept(BRICKS, MIDDLE);
-
-      assertEquals(shrunk.restorations(), again.restorations());
+      assertEquals(moved.restorations(), again.restorations());
       assertEquals(List.of(new Restoration(WEST, BRICKS, DIRT)), again.restorations());
     }
 
     @Test
-    void cellHeldAsAirStaysPendingWhereTheAcceptedSolveOnlyGivesCellsBack() {
+    void cellHeldAsAirStaysPendingWhereAirIsPutThere() {
       apply(accept(AIR, WEST), AIR);
       var removed = accept(BRICKS);
       // Ground of air takes the cell, so the applied plan leaves the capture as it was.
@@ -533,34 +554,6 @@ final class GroundHistoryExportTest {
 
       assertEquals(List.of(new Restoration(WEST, AIR, DIRT)), removed.restorations());
       assertEquals(removed, again);
-    }
-
-    @Test
-    void restorationThatGroundReplacedIsNoEvidenceAgainstThePlan() {
-      apply(accept(AIR, WEST), AIR);
-      var both = open();
-      both.write(WEST, AIR);
-      both.write(MIDDLE, BRICKS);
-      accept(both);
-      world.put(MIDDLE, BRICKS);
-      accept(BRICKS, EAST);
-      world.put(EAST, BRICKS);
-      world.put(MIDDLE, STONE);
-
-      var after = accept(BRICKS, EAST);
-
-      assertEquals(List.of(), after.restorations());
-    }
-
-    @Test
-    void writtenBlockThatJoinedANeighborStillStands() {
-      apply(accept(AIR, WEST), AIR);
-      accept(state(WALL.block()), EAST);
-      world.put(EAST, with(WALL, "west", "low"));
-
-      var after = accept(state(WALL.block()), EAST);
-
-      assertEquals(List.of(), after.restorations());
     }
 
     @Test
@@ -662,6 +655,208 @@ final class GroundHistoryExportTest {
       assertTrue(
           stop.reason().startsWith("This block changed since the Saved solution was accepted."),
           stop.reason());
+    }
+  }
+
+  /// Two structures without an earthwork whose cells change hands. Above the ground, so that the
+  /// untouched world there is air.
+  @Nested
+  class Joints {
+    private static final Name LEFT = new Name("left");
+    private static final Name RIGHT = new Name("right");
+    private static final Position FIRST = new Position(5, -60, 6);
+    private static final Position SECOND = new Position(6, -60, 6);
+    private static final Position JOINT = new Position(7, -60, 6);
+    private static final Position FOURTH = new Position(8, -60, 6);
+
+    private record Wall(Changes changes, BlockState block) {}
+
+    private Wall solve(Name name, BlockState block, Position... cells) {
+      turnTo(name);
+      return new Wall(accept(block, cells), block);
+    }
+
+    /// Applies one plan of both walls. A written block wins over the other's restoration.
+    private void land(Wall left, Wall right) {
+      for (var wall : List.of(left, right)) {
+        wall.changes().restorations().forEach(back -> world.put(back.cell(), back.original()));
+      }
+      for (var wall : List.of(left, right)) {
+        wall.changes().sourceGuards().forEach(guard -> world.put(guard.cell(), wall.block()));
+      }
+    }
+
+    /// Builds the walls, moves their joint one cell west, removes both and returns the blocks that
+    /// then differ from untouched air.
+    private List<Position> moveTheJointAndRemoveBoth(BlockState left, BlockState right) {
+      land(solve(LEFT, left, SECOND, JOINT), solve(RIGHT, right, FOURTH));
+      land(solve(LEFT, left, FIRST, SECOND), solve(RIGHT, right, JOINT, FOURTH));
+      land(solve(LEFT, left, FIRST, SECOND), solve(RIGHT, right, JOINT, FOURTH));
+      land(solve(LEFT, left), solve(RIGHT, right));
+      land(solve(LEFT, left), solve(RIGHT, right));
+      return world.entrySet().stream()
+          .filter(cell -> !cell.getValue().equals(AIR))
+          .map(Map.Entry::getKey)
+          .toList();
+    }
+
+    @Test
+    void wallsOfOneBlockThatMoveTheirJointLeaveTheGroundUntouched() {
+      var left = moveTheJointAndRemoveBoth(BRICKS, BRICKS);
+
+      assertEquals(List.of(), left);
+    }
+
+    @Test
+    void wallThatBuildsOverTheOthersNaturalBlockLeavesTheGroundUntouched() {
+      var left = moveTheJointAndRemoveBoth(STONE, BRICKS);
+
+      assertEquals(List.of(), left);
+    }
+  }
+
+  /// A block that is neither the original, the structure's own nor natural ground, over a cell that
+  /// is being given back.
+  @Nested
+  class SetAside {
+    private static final BlockState POPPY = state("minecraft:poppy");
+    private static final BlockState LOG = new BlockState("minecraft:oak_log", Map.of("axis", "y"));
+    private static final BlockState LEAVES =
+        new BlockState(
+            "minecraft:oak_leaves",
+            Map.of("distance", "1", "persistent", "false", "waterlogged", "false"));
+
+    /// Builds bricks at WEST, accepts a move to EAST and puts a block over WEST.
+    private void coverACellBeingGivenBack(BlockState block) {
+      apply(accept(BRICKS, WEST), BRICKS);
+      accept(BRICKS, EAST);
+      world.put(WEST, block);
+    }
+
+    @Test
+    void cellIsNeitherRestoredNorClaimedNorAStop() {
+      coverACellBeingGivenBack(PLANKS);
+      var history = open();
+
+      history.verifyPredecessor(WEST);
+      history.write(EAST, BRICKS);
+      var changes = history.finish();
+
+      assertEquals("minecraft:dirt", history.originalBlock(WEST));
+      assertEquals(List.of(), changes.restorations());
+      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
+    }
+
+    @Test
+    void cellIsGivenBackWhenTheOldBlockStandsThereAgain() {
+      coverACellBeingGivenBack(PLANKS);
+      accept(BRICKS, EAST);
+      world.put(WEST, BRICKS);
+
+      var changes = accept(BRICKS, EAST);
+
+      assertEquals(List.of(new Restoration(WEST, BRICKS, DIRT)), changes.restorations());
+    }
+
+    @Test
+    void cellLeavesWhenNaturalGroundStandsThereLater() {
+      coverACellBeingGivenBack(PLANKS);
+      accept(BRICKS, EAST);
+      world.put(WEST, STONE);
+      accept(BRICKS, EAST);
+      world.put(WEST, BRICKS);
+
+      var changes = accept(BRICKS, EAST);
+
+      assertEquals(List.of(), changes.restorations());
+    }
+
+    @Test
+    void storeHoldsTheSameBytesWhenNothingChanged() {
+      coverACellBeingGivenBack(PLANKS);
+      accept(BRICKS, EAST);
+      var solved = acceptedSolved;
+      var store = acceptedStore;
+
+      accept(BRICKS, EAST);
+
+      assertEquals(solved, acceptedSolved);
+      assertEquals(store, acceptedStore);
+    }
+
+    @Test
+    void recordOfALeafKeepsItsPredictionWhileTheCellIsSetAside() {
+      var log = new Position(5, -61, 5);
+      world.put(WEST, LEAVES);
+      world.put(log, LOG);
+      coverACellBeingGivenBack(PLANKS);
+      accept(BRICKS, EAST);
+      var store = acceptedStore;
+      // Without its log, a new prediction of the leaf's distance would differ.
+      world.put(log, DIRT);
+
+      accept(BRICKS, EAST);
+
+      assertEquals(store, acceptedStore);
+    }
+
+    @Test
+    void writeOverVegetationThereKeepsTheSavedOriginal() {
+      coverACellBeingGivenBack(POPPY);
+      var history = open();
+
+      history.write(WEST, BRICKS);
+      var changes = accept(history);
+
+      assertEquals(List.of(new SourceGuard(WEST, POPPY)), changes.sourceGuards());
+      assertTrue(claims(history).contains(claim(WEST, DIRT, Formation.Holding.HELD)));
+      apply(changes, BRICKS);
+      assertTrue(accept(BRICKS).restorations().contains(new Restoration(WEST, BRICKS, DIRT)));
+    }
+
+    @Test
+    void writeOfTheBlockThatStandsThereKeepsTheSavedOriginal() {
+      coverACellBeingGivenBack(PLANKS);
+      var history = open();
+
+      history.write(WEST, PLANKS);
+      history.finish();
+
+      assertTrue(claims(history).contains(claim(WEST, DIRT, Formation.Holding.HELD)));
+    }
+
+    @Test
+    void writeThatTheBlockRulesRefuseStops() {
+      coverACellBeingGivenBack(PLANKS);
+      var history = open();
+
+      var stop = refusal(() -> history.write(WEST, BRICKS));
+
+      assertEquals(
+          stopAt(
+              "The planned change cannot replace minecraft:oak_planks with"
+                  + " minecraft:stone_bricks.",
+              WEST),
+          stop);
+    }
+
+    @Test
+    void blockThatHoldsDataStopsAWriteButNotTheSolve() {
+      // The fake marks the cell as holding data, over a block that the write could else replace.
+      coverACellBeingGivenBack(POPPY);
+      data.add(WEST);
+      var history = open();
+
+      var stop = refusal(() -> history.write(WEST, BRICKS));
+      history.write(EAST, BRICKS);
+
+      assertEquals(
+          stopAt(
+              "The work cannot safely change a block that can hold data."
+                  + " Details: cannot restore data-bearing cell.",
+              WEST),
+          stop);
+      assertEquals(List.of(), history.finish().restorations());
     }
   }
 
@@ -855,6 +1050,38 @@ final class GroundHistoryExportTest {
               new Restoration(UPPER, BRICKS, tallGrass("upper")),
               new Restoration(ABOVE, BRICKS, AIR)),
           gone.restorations());
+    }
+
+    /// Gives both halves of a covered plant back, with a built block over one of them.
+    private Changes giveBackAroundABlockAt(Position covered) {
+      plant();
+      apply(accept(BRICKS, LOWER, UPPER), BRICKS);
+      accept(BRICKS, EAST);
+      world.put(covered, PLANKS);
+      return accept(BRICKS, EAST);
+    }
+
+    @Test
+    void halfBesideOneSetAsideBecomesAirUntilBothCanStand() {
+      var around = giveBackAroundABlockAt(LOWER);
+      apply(around, BRICKS);
+      world.put(LOWER, BRICKS);
+
+      var freed = accept(BRICKS, EAST);
+
+      assertEquals(List.of(new Restoration(UPPER, BRICKS, AIR)), around.restorations());
+      assertEquals(
+          List.of(
+              new Restoration(LOWER, BRICKS, tallGrass("lower")),
+              new Restoration(UPPER, AIR, tallGrass("upper"))),
+          freed.restorations());
+    }
+
+    @Test
+    void lowerHalfBesideAnUpperOneSetAsideBecomesAir() {
+      var around = giveBackAroundABlockAt(UPPER);
+
+      assertEquals(List.of(new Restoration(LOWER, BRICKS, AIR)), around.restorations());
     }
 
     /// The store records this half's air as it records an authored write of air, so it stays a

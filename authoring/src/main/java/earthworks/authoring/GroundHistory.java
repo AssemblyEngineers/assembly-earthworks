@@ -27,10 +27,11 @@ import org.assemblyengine.extension.api.space.Position;
 /// moved or redrawn structure gives back what it covered and replaces only natural ground and its
 /// own earlier blocks. It tracks ground with the code and store format that earthworks use.
 ///
-/// A cell that the accepted solution only put back stays in the history until a capture settles it.
-/// [#open] drops it when the capture shows its original, shows a block that the accepted solve did
-/// not see there, or shows that the plan was applied: every block that solution changed with a
-/// write stands. A dropped cell is like any other that the structure never wrote.
+/// A cell that the accepted solution only put back is judged by what [#open] finds there. Showing
+/// its original, or other air or natural ground, it leaves the history and is like any cell that
+/// the structure never wrote. Showing what the accepted solve saw, it is given back again. Showing
+/// any other block, its record waits: this solve does not restore or claim the cell, or stop at it,
+/// and a write there follows the block rules alone and keeps the saved original.
 ///
 /// A solver opens one per solve, tells it every cell it will write, and calls [#finish()] once. It
 /// then writes the returned restorations and source guards into its own payload, and returns
@@ -114,8 +115,8 @@ public final class GroundHistory {
   }
 
   /// Loads the accepted history, or starts an empty one when neither the solved member nor the
-  /// store file exists yet. Loading drops the cells that the capture settles, so it reads captured
-  /// blocks and every later call agrees on which cells are tracked.
+  /// store file exists yet. Loading judges the cells that the accepted solution only put back, so
+  /// it reads captured blocks and every later call agrees on which cells are tracked.
   ///
   /// The height range of the site bounds is part of the store. A store saved under another range
   /// cannot be loaded.
@@ -127,7 +128,7 @@ public final class GroundHistory {
   ///   built-in rock and soil and the site's `extra_natural` blocks
   /// @return the history of this solve
   /// @throws Refusal if only one of the pair exists, the two do not match, the store is damaged or
-  ///   the capture misses a tracked cell that loading reads, which would stop [#finish()] too
+  ///   the capture misses a cell being given back, which would stop [#finish()] too
   public static GroundHistory open(
       Problem problem, Name solved, StoreName store, Collection<String> replaceable) {
     var subject = new StopSubject(problem.element().name(), solved);
@@ -137,7 +138,7 @@ public final class GroundHistory {
       var natural = Ground.naturalGround(SiteDefaults.extraNatural(problem));
       natural.addAll(replaceable);
       var rules = new Rules(problem, natural, subject);
-      history.releaseSettledRestorations(rules);
+      history.judgePendingRestorations(rules);
       return new GroundHistory(problem, store, history, rules);
     } catch (Refusal refused) {
       throw refused.at(subject);
@@ -182,8 +183,8 @@ public final class GroundHistory {
   }
 
   /// Checks that the captured block at a cell can be restored from a block state, and that it is
-  /// the original or what the accepted solve left there. A cell without history passes unless it
-  /// holds data.
+  /// the original or what the accepted solve left there. A cell without history, or one being given
+  /// back whose record waits, passes unless it holds data.
   ///
   /// @param cell the cell to check
   /// @throws Refusal if the block holds data or changed since the saved solution was accepted
@@ -252,7 +253,8 @@ public final class GroundHistory {
   /// and each vacated cell that the history still tracks is given back. Either carries the block
   /// saved from before the structure first wrote there.
   ///
-  /// A vacated cell that has left the history, or already shows its original, is not claimed.
+  /// A vacated cell is not claimed once it has left the history or shows its original, or while its
+  /// record waits.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
@@ -269,7 +271,7 @@ public final class GroundHistory {
       var original = history.originalState(cell);
       if (writes.containsKey(cell)) {
         formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
-      } else {
+      } else if (!history.isSetAside(cell)) {
         formation.giveBack(cell.x(), cell.z(), cell.y(), cell.y(), original);
       }
     }
