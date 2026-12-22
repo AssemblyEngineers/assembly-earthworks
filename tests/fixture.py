@@ -450,8 +450,14 @@ def solved_payload(site, element, member):
     return encoded[13 + struct.unpack_from(">I", encoded, 9)[0] :]
 
 
-def build_formation_example(javac, site, scratch, extension_api, authoring_api):
-    """Compile the sample with separate classpaths and package its descriptor verbatim."""
+def build_formation_example(
+    javac, site, scratch, extension_api, authoring_api, earthworks_authoring
+):
+    """Compile the sample with separate classpaths and package its descriptor verbatim.
+
+    The sample compiles against the published Earthworks authoring jar, as a dependent does, so
+    that jar has to be the one the installed component ships.
+    """
     sample = ROOT / "fixtures/grade-markers"
     descriptor = (sample / "component.json").read_bytes()
     kind_source = sample / "engine/src/main/java/markers/MarkerKind.java"
@@ -459,13 +465,16 @@ def build_formation_example(javac, site, scratch, extension_api, authoring_api):
 
     lock = json.loads((site / "ae.lock").read_text())
     digest = lock["components"]["earthworks"].removeprefix("sha256:")
-    earthworks = scratch / "authoring.jar"
     with ZipFile(site / ".ae/components" / (digest + ".jar")) as component:
-        earthworks.write_bytes(component.read("META-INF/assembly/authoring.jar"))
+        shipped = component.read("META-INF/assembly/authoring.jar")
+    if earthworks_authoring.read_bytes() != shipped:
+        raise ValueError(
+            "The published Earthworks authoring jar differs from the installed component's"
+        )
 
     for source, dependencies in (
         (kind_source, (extension_api,)),
-        (author_source, (extension_api, authoring_api, earthworks)),
+        (author_source, (extension_api, authoring_api, earthworks_authoring)),
     ):
         classpath = os.pathsep.join(map(str, dependencies))
         subprocess.run(
@@ -490,7 +499,9 @@ def build_formation_example(javac, site, scratch, extension_api, authoring_api):
     return component
 
 
-def verify_formation_example(runtime, target, extension_api, authoring_api):
+def verify_formation_example(
+    runtime, target, extension_api, authoring_api, earthworks_authoring
+):
     """Fit only accepted marker heights and plan the station at the documented elevation."""
     with private_site(target) as site:
         scratch = site.parent
@@ -501,7 +512,12 @@ def verify_formation_example(runtime, target, extension_api, authoring_api):
         )
         ae = runtime / "ae"
         component = build_formation_example(
-            runtime / "jdk/bin/javac", site, scratch, extension_api, authoring_api
+            runtime / "jdk/bin/javac",
+            site,
+            scratch,
+            extension_api,
+            authoring_api,
+            earthworks_authoring,
         )
         digest = sha(component.read_bytes())
         run(ae, site, "component", "add", "--file", str(component))
@@ -853,8 +869,8 @@ def verify_curved_channel(runtime, target):
             print("radius", radius, "plans without a finding and stops the solve:", stop["reason"])
 
 
-def verify(runtime, target, extension_api, authoring_api, road_jar=None):
-    verify_formation_example(runtime, target, extension_api, authoring_api)
+def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, road_jar=None):
+    verify_formation_example(runtime, target, extension_api, authoring_api, earthworks_authoring)
     ae = runtime / "ae"
     verify_landform_point_elevations(ae, target)
     with private_site(target) as site:

@@ -14,7 +14,45 @@ from fixture import build_formation_example
 from fixture_runtime import ROOT, sha
 
 
+def installed_site(scratch, authoring_jar):
+    """Lock a component that ships the given authoring jar."""
+    site = scratch / "site"
+    installed = site / ".ae/components"
+    installed.mkdir(parents=True)
+    component = BytesIO()
+    with ZipFile(component, "w") as archive:
+        archive.writestr("META-INF/assembly/authoring.jar", authoring_jar)
+    packaged = component.getvalue()
+    digest = sha(packaged)
+    (installed / f"{digest}.jar").write_bytes(packaged)
+    (site / "ae.lock").write_text(json.dumps({"components": {"earthworks": f"sha256:{digest}"}}))
+    return site
+
+
 class FormationExampleTest(unittest.TestCase):
+    def test_refuses_a_published_jar_that_differs_from_the_installed_one(self):
+        with TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            site = installed_site(scratch, b"shipped Earthworks authoring jar")
+            published = scratch / "published/earthworks-authoring.jar"
+            published.parent.mkdir()
+            published.write_bytes(b"some other authoring jar")
+
+            with (
+                patch("fixture.subprocess.run") as compiler,
+                self.assertRaisesRegex(ValueError, "differs from the installed component"),
+            ):
+                build_formation_example(
+                    scratch / "jdk/bin/javac",
+                    site,
+                    scratch,
+                    scratch / "published/extension-api.jar",
+                    scratch / "published/authoring-api.jar",
+                    published,
+                )
+
+            compiler.assert_not_called()
+
     def test_builds_sample_with_separate_classpaths_without_a_readme(self):
         with TemporaryDirectory() as directory:
             scratch = Path(directory)
@@ -23,19 +61,11 @@ class FormationExampleTest(unittest.TestCase):
             sample = checkout / sample_path
             copytree(ROOT / sample_path, sample)
 
-            site = scratch / "site"
-            installed = site / ".ae/components"
-            installed.mkdir(parents=True)
             authoring_jar = b"shipped Earthworks authoring jar"
-            component = BytesIO()
-            with ZipFile(component, "w") as archive:
-                archive.writestr("META-INF/assembly/authoring.jar", authoring_jar)
-            packaged = component.getvalue()
-            digest = sha(packaged)
-            (installed / f"{digest}.jar").write_bytes(packaged)
-            (site / "ae.lock").write_text(
-                json.dumps({"components": {"earthworks": f"sha256:{digest}"}})
-            )
+            site = installed_site(scratch, authoring_jar)
+            earthworks_authoring = scratch / "published/earthworks-authoring.jar"
+            earthworks_authoring.parent.mkdir()
+            earthworks_authoring.write_bytes(authoring_jar)
 
             javac = scratch / "jdk/bin/javac"
             extension_api = scratch / "published/extension-api.jar"
@@ -59,7 +89,9 @@ class FormationExampleTest(unittest.TestCase):
                 patch("fixture.ROOT", checkout),
                 patch("fixture.subprocess.run", side_effect=compile_source) as compiler,
             ):
-                example = build_formation_example(javac, site, scratch, extension_api, authoring_api)
+                example = build_formation_example(
+                    javac, site, scratch, extension_api, authoring_api, earthworks_authoring
+                )
 
             sources = []
             classpaths = []
@@ -78,11 +110,10 @@ class FormationExampleTest(unittest.TestCase):
             self.assertEqual(
                 [
                     [str(extension_api)],
-                    [str(extension_api), str(authoring_api), str(scratch / "authoring.jar")],
+                    [str(extension_api), str(authoring_api), str(earthworks_authoring)],
                 ],
                 classpaths,
             )
-            self.assertEqual(authoring_jar, (scratch / "authoring.jar").read_bytes())
             with ZipFile(example) as archive:
                 self.assertCountEqual(
                     ["component.json", kind_class, "META-INF/assembly/authoring.jar"],
