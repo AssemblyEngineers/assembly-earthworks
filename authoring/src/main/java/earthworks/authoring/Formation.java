@@ -10,13 +10,20 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.TreeMap;
+import org.assemblyengine.extension.api.space.BlockState;
 
-/// A frozen request for pinned terrain and severed grade adjacencies.
+/// A frozen request for pinned terrain and severed grade adjacencies, with the cells that the
+/// structure asking for it builds over.
+///
+/// A file without a claim is version 1, or version 2 when it has an opening. A file with a claim is
+/// version 3.
 public final class Formation {
   private static final int MAGIC = 0x4145464d;
   private static final int ROWS_ONLY_VERSION = 1;
   private static final int OPENINGS_VERSION = 2;
+  private static final int CLAIMS_VERSION = 3;
   private static final int HEADER_BYTES = 9;
   private static final int ROW_BYTES = 20;
   private static final int COUNT_BYTES = 4;
@@ -52,8 +59,29 @@ public final class Formation {
   /// The band lies below the top cell of the column's row, which stays solid.
   public record Opening(int x, int z, int fromY, int toY) {}
 
-  /// The rows and openings of one decoded formation file.
-  public record Decoded(List<Row> rows, List<Opening> openings) {}
+  /// Whether a structure's blocks stand in claimed cells for good.
+  public enum Holding {
+    /// The structure writes these cells, so its blocks win them.
+    HELD,
+    /// The structure no longer writes these cells, but its blocks still stand there until the plan
+    /// replaces them.
+    GIVING_BACK
+  }
+
+  /// A run of cells in one column, from `fromY` through `toY`, both inclusive, that a structure
+  /// builds over.
+  ///
+  /// The earthwork that fits the formation surveys each of these cells as `original`, whatever
+  /// stands there.
+  public record Claim(int x, int z, int fromY, int toY, BlockState original, Holding holding) {}
+
+  /// The rows, openings and claims of one decoded formation file.
+  public record Decoded(List<Row> rows, List<Opening> openings, List<Claim> claims) {
+    /// A formation without claims.
+    public Decoded(List<Row> rows, List<Opening> openings) {
+      this(rows, openings, List.of());
+    }
+  }
 
   /// The clear band requested for one column, before the column's top is known to be final.
   private record Band(int fromY, int toY) {}
@@ -94,8 +122,76 @@ public final class Formation {
   public static final class Builder {
     private final NavigableMap<Key, PendingColumn> columns = new TreeMap<>();
     private final NavigableMap<Key, Band> openings = new TreeMap<>();
+    private final NavigableMap<Key, ClaimColumn> claims = new TreeMap<>();
 
     private Builder() {}
+
+    /// Claims the cells `fromY` through `toY`, both inclusive, of a column for a structure that
+    /// writes them. The column needs no top.
+    ///
+    /// The earthwork that fits this formation surveys each cell as `original`, the state it had
+    /// before the structure was built, and accepts whatever stands there now.
+    /// `GroundHistory.addClaimsTo` declares the claims of a structure that keeps its ground in a
+    /// [GroundHistory].
+    ///
+    /// @throws IllegalArgumentException if `fromY` is above `toY`, if the block ID or a property is
+    ///   not 1 to 255 characters from `a` to `z`, `0` to `9` and `_./:-`, or if a cell is already
+    ///   claimed with another original
+    public Builder hold(int x, int z, int fromY, int toY, BlockState original) {
+      return claim(new Key(x, z), fromY, toY, original, Holding.HELD);
+    }
+
+    /// Claims cells that a structure no longer writes while its blocks still stand in them, so that
+    /// the plan can replace them with the earthwork's ground.
+    ///
+    /// The arguments are those of `hold`. A cell claimed both ways is held.
+    ///
+    /// @throws IllegalArgumentException as `hold` does
+    public Builder giveBack(int x, int z, int fromY, int toY, BlockState original) {
+      return claim(new Key(x, z), fromY, toY, original, Holding.GIVING_BACK);
+    }
+
+    private Builder claim(Key key, int fromY, int toY, BlockState original, Holding holding) {
+      Objects.requireNonNull(original, "a claim needs an original block state");
+      if (fromY > toY) {
+        throw new IllegalArgumentException(
+            "formation claim at "
+                + key
+                + " must not have fromY above toY; got "
+                + fromY
+                + ", "
+                + toY);
+      }
+      requireEncodable(original);
+      var conflict =
+          claims.computeIfAbsent(key, _ -> new ClaimColumn()).add(fromY, toY, original, holding);
+      if (conflict.isPresent()) {
+        throw new IllegalArgumentException(
+            "formation claims disagree at "
+                + key
+                + ", Y "
+                + conflict.get().y()
+                + ": existing "
+                + conflict.get().original()
+                + ", requested "
+                + original);
+      }
+      return this;
+    }
+
+    /// Refuses a state that the file cannot hold while the caller can still tell which it was.
+    private static void requireEncodable(BlockState state) {
+      var tokens = new ArrayList<String>();
+      tokens.add(state.block());
+      state.properties().forEach((name, value) -> tokens.addAll(List.of(name, value)));
+      for (String token : tokens) {
+        if (token.isEmpty()
+            || token.length() > SolvedWriter.MAX_TOKEN_BYTES
+            || !token.chars().allMatch(SolvedWriter::isAsciiTokenCharacter)) {
+          throw new IllegalArgumentException("formation claim has an invalid token: " + token);
+        }
+      }
+    }
 
     /// Keeps the cells `fromY` through `toY`, both inclusive, of a column clear below its top.
     ///
@@ -229,8 +325,9 @@ public final class Formation {
       }
     }
 
-    /// Writes sorted big-endian rows without closing the caller's stream. A formation with no
-    /// opening is written in version 1, and one with an opening in version 2.
+    /// Writes sorted big-endian rows without closing the caller's stream. A formation with a claim
+    /// is written in version 3. One without is written in version 1, or in version 2 when it has an
+    /// opening.
     ///
     /// @throws IllegalArgumentException if an opening has no column or does not end below its top
     /// @throws IOException if the stream fails to accept the formation bytes
@@ -238,7 +335,8 @@ public final class Formation {
       validateOpenings();
       var output = new DataOutputStream(stream);
       output.writeInt(MAGIC);
-      output.writeByte(openings.isEmpty() ? ROWS_ONLY_VERSION : OPENINGS_VERSION);
+      int version = version();
+      output.writeByte(version);
       output.writeInt(columns.size());
 
       for (var entry : columns.entrySet()) {
@@ -251,64 +349,86 @@ public final class Formation {
         output.writeInt(column.faceMask);
       }
 
-      if (!openings.isEmpty()) {
-        output.writeInt(openings.size());
-        for (var entry : openings.entrySet()) {
-          output.writeInt(entry.getKey().x);
-          output.writeInt(entry.getKey().z);
-          output.writeInt(entry.getValue().fromY);
-          output.writeInt(entry.getValue().toY);
-        }
+      if (version >= OPENINGS_VERSION) {
+        writeOpenings(output);
+      }
+      if (version == CLAIMS_VERSION) {
+        var runs = new ArrayList<Claim>();
+        claims.forEach((key, column) -> runs.addAll(column.claims(key.x, key.z)));
+        ClaimSection.write(output, runs);
+      }
+    }
+
+    /// The oldest version that holds everything declared, so that older readers still read it.
+    private int version() {
+      if (!claims.isEmpty()) {
+        return CLAIMS_VERSION;
+      }
+      return openings.isEmpty() ? ROWS_ONLY_VERSION : OPENINGS_VERSION;
+    }
+
+    private void writeOpenings(DataOutputStream output) throws IOException {
+      output.writeInt(openings.size());
+      for (var entry : openings.entrySet()) {
+        output.writeInt(entry.getKey().x);
+        output.writeInt(entry.getKey().z);
+        output.writeInt(entry.getValue().fromY);
+        output.writeInt(entry.getValue().toY);
       }
     }
   }
 
   /// Reads canonical formation rows without moving the caller's buffer position.
   ///
-  /// Use [#decode(ByteBuffer)] for a file that may hold openings. This method accepts rows only.
+  /// Use [#decode(ByteBuffer)] for a file that may hold openings or claims. This method accepts
+  /// rows only.
   ///
   /// @throws IllegalArgumentException if the header, length, column order, clearance or face mask
-  ///   is invalid, or if the file holds an opening
+  ///   is invalid, or if the file holds an opening or a claim
   public static List<Row> read(ByteBuffer source) {
     var decoded = decode(source);
     if (!decoded.openings().isEmpty()) {
       throw new IllegalArgumentException(
           "formation holds openings; read it with Formation.decode so none is dropped");
     }
+    if (!decoded.claims().isEmpty()) {
+      throw new IllegalArgumentException(
+          "formation holds claims; read it with Formation.decode so none is dropped");
+    }
     return decoded.rows();
   }
 
-  /// Reads canonical formation rows and openings, in version 1 or 2, without moving the caller's
-  /// buffer position. A version 1 file has no openings.
+  /// Reads canonical formation rows, openings and claims, in version 1, 2 or 3, without moving the
+  /// caller's buffer position. A version 1 file has no openings, and only version 3 has claims.
   ///
-  /// @throws IllegalArgumentException if the header, length, column order, clearance, face mask or
-  ///   any opening is invalid
+  /// @throws IllegalArgumentException if the header, length, column order, clearance, face mask,
+  ///   any opening or any claim is invalid
   public static Decoded decode(ByteBuffer source) {
     var input = source.slice().order(ByteOrder.BIG_ENDIAN);
     if (input.remaining() < HEADER_BYTES || input.getInt() != MAGIC) {
       throw new IllegalArgumentException("invalid formation header");
     }
     int version = input.get();
-    if (version != ROWS_ONLY_VERSION && version != OPENINGS_VERSION) {
+    if (version < ROWS_ONLY_VERSION || version > CLAIMS_VERSION) {
       throw new IllegalArgumentException("invalid formation header");
     }
     int count = input.getInt();
     long rowsBytes = (long) count * ROW_BYTES;
-    long trailerBytes = version == OPENINGS_VERSION ? COUNT_BYTES : 0;
+    long trailerBytes = version == ROWS_ONLY_VERSION ? 0 : COUNT_BYTES;
     if (count < 0 || input.remaining() < rowsBytes + trailerBytes) {
       throw new IllegalArgumentException("invalid formation length");
     }
     var rows = readRows(input, count);
-    if (version == ROWS_ONLY_VERSION) {
-      if (input.hasRemaining()) {
-        throw new IllegalArgumentException("invalid formation length");
-      }
-      return new Decoded(rows, List.of());
+    var openings =
+        version == ROWS_ONLY_VERSION ? List.<Opening>of() : readOpenings(input, rows, version);
+    var claims = version == CLAIMS_VERSION ? ClaimSection.read(input) : List.<Claim>of();
+    if (input.hasRemaining()) {
+      throw new IllegalArgumentException("invalid formation length");
     }
-    return new Decoded(rows, readOpenings(input, rows));
+    return new Decoded(rows, openings, claims);
   }
 
-  /// Reads the sorted rows shared by both versions.
+  /// Reads the sorted rows shared by every version.
   private static List<Row> readRows(ByteBuffer input, int count) {
     var result = new ArrayList<Row>(count);
     Key previous = null;
@@ -336,10 +456,14 @@ public final class Formation {
     return List.copyOf(result);
   }
 
-  /// Reads the version 2 opening section and checks each opening against its row.
-  private static List<Opening> readOpenings(ByteBuffer input, List<Row> rows) {
+  /// Reads the opening section and checks each opening against its row. It ends a version 2 file,
+  /// and the claims follow it in version 3.
+  private static List<Opening> readOpenings(ByteBuffer input, List<Row> rows, int version) {
     int count = input.getInt();
-    if (count < 0 || (long) count * OPENING_BYTES != input.remaining()) {
+    long bytes = (long) count * OPENING_BYTES;
+    if (count < 0
+        || bytes > input.remaining()
+        || version == OPENINGS_VERSION && bytes != input.remaining()) {
       throw new IllegalArgumentException("invalid formation length");
     }
 

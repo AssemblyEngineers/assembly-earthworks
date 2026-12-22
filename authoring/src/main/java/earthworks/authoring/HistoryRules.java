@@ -1,5 +1,6 @@
 package earthworks.authoring;
 
+import java.util.Optional;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.space.BlockState;
 
@@ -22,6 +23,12 @@ interface HistoryRules {
   /// Whether an earlier write, verified in this captured state, may be replaced by a write that the
   /// block rules alone would refuse.
   boolean guardsPredecessor(BlockState captured);
+
+  /// The claim that a fitted structure has on a cell, which only an earthwork's survey knows. At a
+  /// claimed cell any captured block is expected, and the original comes from the claim.
+  default Optional<ClaimColumn.Span> claim(int x, int y, int z) {
+    return Optional.empty();
+  }
 
   /// Whether the captured state is a recorded one that only the game changed since, for a state
   /// that history does not recognize by itself. A recorded state is an original, a witness or the

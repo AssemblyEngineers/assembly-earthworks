@@ -23,12 +23,30 @@ final class TerrainSupport {
   private Position firstDisturbed;
   private Position firstRestoration;
 
-  /// History contains one final write per cell in column order, including verified restorations. In
-  /// particular, a placement that consumes a cut contributes only its final replacement.
+  /// A structure's block in a cell that the history does not track, and the original that the plan
+  /// gives back there.
+  record GivenBack(BlockState captured, BlockState original) {}
+
+  /// Checks a footprint that no structure claims.
   static void check(
       Problem problem,
       IntactGround history,
       List<Restoration> restorations,
+      DefaultBlockStates defaults) {
+    check(problem, history, new SurveyClaims(List.of()), restorations, Map.of(), defaults);
+  }
+
+  /// History contains one final write per cell in column order, including verified restorations. In
+  /// particular, a placement that consumes a cut contributes only its final replacement.
+  ///
+  /// A held cell is left as captured, since the structure's block wins it whatever this element
+  /// writes there. A cell being given back ends as what this element writes, or as its original.
+  static void check(
+      Problem problem,
+      IntactGround history,
+      SurveyClaims claims,
+      List<Restoration> restorations,
+      Map<Position, GivenBack> untracked,
       DefaultBlockStates defaults) {
     var restored = new HashSet<Position>();
     for (var restoration : restorations) {
@@ -40,8 +58,10 @@ final class TerrainSupport {
       long key = column.getKey();
       int x = (int) (key >> 32);
       int z = (int) key ^ Integer.MIN_VALUE;
-      overlay.addColumn(x, z, column.getValue(), restored, defaults);
+      overlay.addColumn(x, z, column.getValue(), claims, restored, defaults);
     }
+    // A claim's original is an exact state, as a saved original is.
+    untracked.forEach((at, cell) -> overlay.add(at, cell.captured(), cell.original(), true));
     overlay.check(problem);
   }
 
@@ -49,9 +69,13 @@ final class TerrainSupport {
       int x,
       int z,
       IntactGround.Column column,
+      SurveyClaims claims,
       Set<Position> restored,
       DefaultBlockStates defaults) {
     for (var entry : column.writes().entrySet()) {
+      if (claims.holds(x, entry.getKey(), z)) {
+        continue;
+      }
       var at = new Position(x, entry.getKey(), z);
       var write = entry.getValue();
       boolean restoring = restored.contains(at);

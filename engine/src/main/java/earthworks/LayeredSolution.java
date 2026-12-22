@@ -13,7 +13,7 @@ import org.assemblyengine.extension.api.lowering.Part;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 
-/// Reads layered terrain from AEWS v2 to v7. Later layouts add exact cells, openings, restorations
+/// Reads layered terrain from AEWS v2 to v8. Later layouts add exact cells, openings, restorations
 /// and cell-specific guards on authored writes.
 final class LayeredSolution {
   private static final long BELOW_WIRE_HEIGHTS = -2147483649L;
@@ -234,9 +234,11 @@ final class LayeredSolution {
     private final int[] heights;
     private final String[] blocks;
     private final boolean[] claimed;
+    private final int version;
     private int unclaimed;
 
     SourceGuards(Payload file, Part[] palette) throws LoweringRefusal {
+      version = file.version;
       String section = "source guards";
       int count = file.count(section, ENTRY_BYTES);
       columns = new long[count];
@@ -260,13 +262,17 @@ final class LayeredSolution {
       }
     }
 
-    /// The state properties belong to the solve's exact evidence. The planner consumes its ID.
+    /// The state properties belong to the solve's exact evidence. The planner consumes its ID. V8
+    /// guards a structure's block, which may be any block but water that is not a source.
     private static void validatePredecessor(int version, BlockState predecessor)
         throws LoweringRefusal {
       if (WATER_SOURCE.equals(predecessor)) return;
-      if (version == Payload.SOURCE_GUARDS_VERSION) {
+      boolean water = WATER_SOURCE.block().equals(predecessor.block());
+      if (version == Payload.SOURCE_GUARDS_VERSION
+          || water && version >= Payload.CLAIM_GUARDS_VERSION) {
         throw Payload.corrupt("a source guard predecessor is not a water source");
       }
+      if (version >= Payload.CLAIM_GUARDS_VERSION) return;
       if (!Terrain.plantingBlock(predecessor.block())
           || predecessor.equals(new BlockState(predecessor.block(), Map.ofEntries()))) {
         throw Payload.corrupt(
@@ -293,7 +299,7 @@ final class LayeredSolution {
     String claim(int index, boolean cut) throws LoweringRefusal {
       if (claimed[index]) throw Payload.corrupt("a source guard has more than one authored write");
       String block = blocks[index];
-      if (!cut && !WATER_SOURCE.block().equals(block)) {
+      if (!cut && version < Payload.CLAIM_GUARDS_VERSION && !WATER_SOURCE.block().equals(block)) {
         throw Payload.corrupt("a planting guard must belong to a ground cut");
       }
       claimed[index] = true;

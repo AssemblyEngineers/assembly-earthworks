@@ -47,12 +47,17 @@ final class EarthworkSolver implements Solver {
     try {
       var history = SolveHistory.openForSolve(problem, store);
       var capturedWorld = problem.world();
+      // The survey sees what stood before the fitted structures, so their claims come first.
+      var fits = FitReader.readAll(problem);
+      var claims = new SurveyClaims(fits);
+      var beforeStructures = claims.over(capturedWorld);
       var ground =
-          new Ground(problem, job, (x, y, z) -> history.originalBlock(x, y, z, capturedWorld));
+          new Ground(
+              problem, job, (x, y, z) -> history.originalBlock(x, y, z, beforeStructures), claims);
       job.progress(SURVEY_COMPLETE, TOTAL_PHASES);
 
       var rules = new Grade(ground, element);
-      var nonFormationFits = applyFittedFormations(problem, element, ground, rules);
+      var nonFormationFits = applyFittedFormations(fits, ground, rules);
       int[] candidate = prepareSurface(problem, element, ground, rules, nonFormationFits);
       var check = new TerrainCheck(ground, rules);
       job.progress(RULES_COMPLETE, TOTAL_PHASES);
@@ -78,7 +83,7 @@ final class EarthworkSolver implements Solver {
         throw refused;
       }
       // Keep the Engine's stranded-cell diagnosis ahead of the terrain replay's wet-face stop.
-      history.checkSupport(problem, historyEdits.restorations());
+      history.checkSupport(problem, claims, historyEdits.restorations());
       var footprint = check.verify(edits, surfaceClimate);
       check.verifyRestorations(footprint, historyEdits.restorations());
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
@@ -106,17 +111,11 @@ final class EarthworkSolver implements Solver {
 
   /// Installs formation pins in fit order before shaping the rest of the fitted geometry.
   private static List<FitReader> applyFittedFormations(
-      Problem problem, Element element, Ground ground, Grade rules) {
-    var fits = name("fits");
-    if (!element.has(fits)) {
-      return List.of();
-    }
-
+      List<FitReader.Saved> fits, Ground ground, Grade rules) {
     var nonFormationFits = new ArrayList<FitReader>();
-    int count = element.count(fits);
-    for (int row = 0; row < count; row++) {
-      var fit = new FitReader(problem.named(element.element(fits, row)), row);
-      var formation = fit.formation(ground);
+    for (var saved : fits) {
+      var fit = saved.fit();
+      var formation = saved.require();
       if (formation.isPresent()) {
         var decoded = formation.get();
         rules.formation(decoded.rows(), decoded.openings(), fit.subject(ground));

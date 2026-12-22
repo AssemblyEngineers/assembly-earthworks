@@ -27,8 +27,9 @@ public final class SolvedWriter {
   static final int LAYERED_RESTORATIONS_VERSION = 5;
   static final int LAYERED_SOURCE_GUARDS_VERSION = 6;
   static final int LAYERED_PLANTING_GUARDS_VERSION = 7;
+  static final int LAYERED_CLAIM_GUARDS_VERSION = 8;
   static final int DIGEST_BYTES = 32;
-  private static final int MAX_TOKEN_BYTES = 255;
+  static final int MAX_TOKEN_BYTES = 255;
 
   private SolvedWriter() {}
 
@@ -49,8 +50,14 @@ public final class SolvedWriter {
   /// The lowerer uses the predecessor's ID as the guard at this cell.
   record Restoration(Cell cell, BlockState predecessor, BlockState original) {}
 
-  /// Refines one authored cell using its exact former water or planting state.
-  record SourceGuard(Cell cell, BlockState predecessor) {}
+  /// Refines one authored cell using the exact state it replaces: a former water source or
+  /// planting, or the block of a structure that is giving the cell back.
+  record SourceGuard(Cell cell, BlockState predecessor, boolean givenBack) {
+    /// A former water or planting state.
+    SourceGuard(Cell cell, BlockState predecessor) {
+      this(cell, predecessor, false);
+    }
+  }
 
   static final Comparator<Cell> CELL_ORDER =
       Comparator.comparingInt(Cell::x).thenComparingInt(Cell::z).thenComparingInt(Cell::y);
@@ -150,7 +157,8 @@ public final class SolvedWriter {
   }
 
   /// V6 inserts sorted source guards after the palette. V7 keeps that layout and admits a verified
-  /// planting state only as the predecessor of a cut.
+  /// planting state only as the predecessor of a cut. V8 keeps it too and admits any state as the
+  /// predecessor of any write, for the cells a structure gives back.
   static void layered(
       OutputStream output,
       Element captured,
@@ -205,6 +213,11 @@ public final class SolvedWriter {
   /// Retains earlier layouts whenever they can represent every operation.
   private static int layeredVersion(
       List<Layered> rows, List<Restoration> restorations, List<SourceGuard> guards) {
+    // A given back water source is a water guard that V6 already admits.
+    if (guards.stream()
+        .anyMatch(guard -> guard.givenBack && !WaterBodies.SOURCE.equals(guard.predecessor))) {
+      return LAYERED_CLAIM_GUARDS_VERSION;
+    }
     if (guards.stream().anyMatch(guard -> Forest.vanillaTreeBlock(guard.predecessor.block()))) {
       return LAYERED_PLANTING_GUARDS_VERSION;
     }

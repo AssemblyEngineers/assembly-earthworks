@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -32,6 +33,7 @@ import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.rule.WorldView;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
 
 /// Carries accepted original ground into a solve and tracks the new write footprint.
 final class SolveHistory {
@@ -150,9 +152,37 @@ final class SolveHistory {
     return state(cell.x(), cell.y(), cell.z());
   }
 
-  /// Uses the final targets and verified capture witnesses after restorations have been selected.
-  void checkSupport(Problem problem, List<Restoration> restorations) {
-    TerrainSupport.check(problem, acceptedOriginals, restorations, defaults);
+  /// Uses the final targets and verified capture witnesses after restorations have been selected. A
+  /// cell being given back that this element never tracked still loses the structure's block.
+  void checkSupport(Problem problem, SurveyClaims claims, List<Restoration> restorations) {
+    var untouched = new LinkedHashMap<Position, TerrainSupport.GivenBack>();
+    for (var at : claims.givingBack()) {
+      var cell = Cell.fromWorldCoordinates((int) at.x(), (int) at.y(), (int) at.z());
+      if (!tracks(cell)) {
+        var original = claims.at(cell.x(), cell.y(), cell.z()).orElseThrow().original();
+        untouched.put(at, new TerrainSupport.GivenBack(capturedState(cell), original));
+      }
+    }
+    TerrainSupport.check(problem, acceptedOriginals, claims, restorations, untouched, defaults);
+  }
+
+  private boolean tracks(Cell cell) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return column != null && column.writes().containsKey(cell.y());
+  }
+
+  /// Every cell in the history, ordered by X, then Z, then Y.
+  List<Cell> trackedCells() {
+    var cells = new ArrayList<Cell>();
+    for (var column : acceptedOriginals.columns.entrySet()) {
+      long columnKey = column.getKey();
+      int x = (int) (columnKey >> 32);
+      int z = (int) columnKey ^ Integer.MIN_VALUE;
+      for (int y : column.getValue().writes().keySet()) {
+        cells.add(Cell.fromWorldCoordinates(x, y, z));
+      }
+    }
+    return cells;
   }
 
   /// Records the survey inputs that produced the proposed grading.
@@ -262,7 +292,7 @@ final class SolveHistory {
     for (long y = (long) row.targetY() + 1; y <= row.intactY(); y++) {
       var previous = column == null ? null : column.writes().get((int) y);
       var captured = touch(survey, row.x(), (int) y, row.z(), CLEAR);
-      if (cutAllows(survey, captured.block())) continue;
+      if (cutAllows(survey, captured.block()) || held(survey, row.x(), (int) y, row.z())) continue;
       var cell = new Cell(row.x(), row.z(), (int) y);
       if (placementCells.contains(cell)) continue;
       if (previous != null
@@ -335,8 +365,16 @@ final class SolveHistory {
   /// A guard miss is harmless when the cell is already at its target, or held it when this element
   /// first claimed the cell and only the game changed it since. A source that is no longer the
   /// saved original can only reach here through accepted predecessor evidence.
+  ///
+  /// A held cell takes no guard and stops nothing: the structure wins it in the plan, and naming
+  /// its block would change the solved payload once it stands. A cell being given back takes a
+  /// guard for whatever stands there, so that the plan replaces the structure's block.
   private Optional<SourceGuard> requireGuard(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, BlockState target) {
+    var claim = rules.claim(cell.x(), cell.y(), cell.z());
+    if (held(rules, cell.x(), cell.y(), cell.z())) {
+      return Optional.empty();
+    }
     boolean unchanged = isOriginal(rules, original, captured);
     boolean atTarget = captured.equals(target) || unchanged && original.equals(target);
     if (atTarget && defaults.isExact(target)) {
@@ -344,6 +382,10 @@ final class SolveHistory {
     }
     if (rules.guardsPredecessor(captured) && !unchanged) {
       return Optional.of(new SourceGuard(cell, captured));
+    }
+    // Only a water source can guard a cell of water, claimed or not.
+    if (claim.isPresent() && !unchanged && !WaterBodies.SOURCE.block().equals(captured.block())) {
+      return Optional.of(new SourceGuard(cell, captured, true));
     }
     throw new Refusal(
             "The planned change cannot replace "
@@ -373,6 +415,12 @@ final class SolveHistory {
         var previous = writes.next();
         int y = previous.getKey();
         if (currentWrites != null && currentWrites.contains(y)) {
+          continue;
+        }
+        // A structure holds this cell, so putting the original back would take its block. The entry
+        // stays as it is, which keeps the saved original until the structure gives the cell back or
+        // the block is gone without a claim.
+        if (held(rules, x, y, z)) {
           continue;
         }
         var original = column.original(y);
@@ -409,15 +457,28 @@ final class SolveHistory {
     }
 
     rules.verifyPermission(x, y, z);
-    var witnessed = state(x, y, z);
-    var original = previous == null ? witnessed : column.original(y);
-    verifyPredecessor(rules, x, y, z, original, witnessed, previous);
+    var captured = state(x, y, z);
+    // A claimed cell may hold the structure's block already, so its original comes from the claim.
+    var original =
+        previous != null
+            ? column.original(y)
+            : rules.claim(x, y, z).map(ClaimColumn.Span::original).orElse(captured);
+    verifyPredecessor(rules, x, y, z, original, captured, previous);
     if (previous == null) {
-      column = column.withOriginal(rules.minY(), y, witnessed);
+      column = column.withOriginal(rules.minY(), y, original);
       acceptedOriginals.columns.put(columnKey, column);
     }
+    // A held cell's block belongs to the structure and is no evidence of what this element left
+    // there. Witnessing the original means that a block still standing after its claim is gone is
+    // reported as a change, not restored over.
+    var witnessed = held(rules, x, y, z) ? original : captured;
     column.writes().put(y, new Write(target, witnessed));
     return witnessed;
+  }
+
+  private static boolean held(HistoryRules rules, int x, int y, int z) {
+    var claim = rules.claim(x, y, z);
+    return claim.isPresent() && claim.get().holding() == Formation.Holding.HELD;
   }
 
   /// Initializes the complete column runs required by the store format.
@@ -425,7 +486,8 @@ final class SolveHistory {
     var runs = new ArrayList<IntactGround.Run>();
     BlockState previous = null;
     for (long y = rules.minY(); y <= rules.maxY(); y++) {
-      var captured = state(x, (int) y, z);
+      var claim = rules.claim(x, (int) y, z);
+      var captured = claim.isPresent() ? claim.get().original() : state(x, (int) y, z);
       if (previous != null && !previous.equals(captured)) {
         runs.add(new IntactGround.Run((int) (y - 1), previous));
       }
@@ -463,7 +525,8 @@ final class SolveHistory {
       BlockState captured,
       Write previous) {
     verifyRestorable(x, y, z, original);
-    if (isOriginal(rules, original, captured)
+    if (rules.claim(x, y, z).isPresent()
+        || isOriginal(rules, original, captured)
         || matchesAcceptedWrite(Cell.fromWorldCoordinates(x, y, z), captured, original, previous)
         || matchesSettledWrite(rules, captured, previous)) {
       return;

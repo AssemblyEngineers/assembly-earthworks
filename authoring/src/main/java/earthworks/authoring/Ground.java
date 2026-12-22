@@ -224,16 +224,18 @@ final class Ground implements HistoryRules {
   private final AreaCoverage[] areaCoverage;
   private final WorldView intactWorld;
   private final SnapshotWorld capturedWorld;
+  private final SurveyClaims claims;
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
   // Without such a sample the level is Integer.MIN_VALUE; it is not a per-body water surface.
   int waterLevel = Integer.MIN_VALUE;
 
   Ground(Problem problem, Job job) {
-    this(problem, job, problem.world());
+    this(problem, job, problem.world(), new SurveyClaims(List.of()));
   }
 
-  /// Captures columns before inferring waterlogged cells from the complete survey.
-  Ground(Problem problem, Job job, WorldView intact) {
+  /// Captures columns before inferring waterlogged cells from the complete survey. `intact` shows
+  /// each claimed cell as it was before its structure, once the claims are placed on the columns.
+  Ground(Problem problem, Job job, WorldView intact, SurveyClaims claims) {
     Element element = problem.element();
     earthwork = element.name();
     bounds = problem.bounds();
@@ -269,6 +271,8 @@ final class Ground implements HistoryRules {
     areaCoverage = new AreaCoverage[columnCount];
     intactWorld = intact;
     capturedWorld = problem.world();
+    this.claims = claims;
+    claims.place(columns.keySet(), minY, maxY, earthwork);
 
     capture(columns, job);
     connectNeighbours();
@@ -387,6 +391,9 @@ final class Ground implements HistoryRules {
     boolean foundGround = false;
     for (int offset = blocks.length - 1; offset >= 0; offset--) {
       int y = minY + offset;
+      if (claims.at(worldX[column], y, worldZ[column]).isPresent()) {
+        refuseClaimedData(column, y);
+      }
       String id = readSnapshot(worldX[column], y, worldZ[column]);
       blocks[offset] = ids.computeIfAbsent(id, block -> block);
       if (foundGround) {
@@ -415,6 +422,34 @@ final class Ground implements HistoryRules {
               + " in Site bounds. Details: no natural ground within site height.",
           column,
           minY);
+    }
+  }
+
+  /// A claim hides what stands in its cell from the survey. A block that holds data there is no
+  /// structure's, since a plan could not give it back.
+  private void refuseClaimedData(int column, int y) {
+    int x = worldX[column];
+    int z = worldZ[column];
+    boolean hasData;
+    String captured;
+    try {
+      hasData = capturedWorld.hasBlockEntity(x, y, z);
+      captured = hasData ? capturedWorld.block(x, y, z) : null;
+    } catch (IllegalStateException unknown) {
+      throw new Refusal(
+          "The ground capture is missing a block needed to solve. Details: " + unknown.getMessage(),
+          cell(x, y, z));
+    }
+    if (hasData) {
+      int number = areaNumberAt(column, y);
+      throw stop(
+          "The survey found a block that can store data in Area "
+              + (number > 0 ? number : areaId[column] + 1)
+              + ": "
+              + captured
+              + ".",
+          column,
+          y);
     }
   }
 
@@ -478,6 +513,11 @@ final class Ground implements HistoryRules {
   @Override
   public boolean guardsPredecessor(BlockState captured) {
     return WaterBodies.SOURCE.equals(captured);
+  }
+
+  @Override
+  public Optional<ClaimColumn.Span> claim(int x, int y, int z) {
+    return claims.at(x, y, z);
   }
 
   /// An earthwork writes no block that connects to its neighbors, and history predicts its leaves.

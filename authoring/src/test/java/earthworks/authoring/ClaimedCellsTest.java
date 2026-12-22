@@ -1,0 +1,453 @@
+package earthworks.authoring;
+
+import static earthworks.authoring.CapturedWorld.originalState;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Optional;
+import org.assemblyengine.authoring.api.Outcome;
+import org.assemblyengine.authoring.api.Solution;
+import org.assemblyengine.authoring.api.Stop;
+import org.assemblyengine.authoring.api.StopSubject;
+import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.lowering.Form;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
+/// Solves an earthwork around the cells that a fitted structure claims.
+///
+/// The ground is the control plain: grass at Y 5 over dirt at Y 4 over stone. A road platform of
+/// nine columns around (5, 5) has its top at Y 7, two blocks of fill, or at Y 3, a two-block cut.
+final class ClaimedCellsTest {
+  private static final BlockState AIR = originalState(Ground.AIR);
+  private static final BlockState DIRT = originalState("minecraft:dirt");
+  private static final BlockState GRASS = originalState("minecraft:grass_block");
+  private static final BlockState STONE = originalState("minecraft:stone");
+  private static final String BRICKS = "minecraft:stone_bricks";
+  private static final Position FILLED = new Position(5, 6, 5);
+
+  private final CapturedWorld world = new CapturedWorld();
+
+  @BeforeEach
+  void allowSteepSides() {
+    world.allowSlopes(1);
+  }
+
+  private static Formation.Builder platform(int top) {
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, top, 3);
+      }
+    }
+    return formation;
+  }
+
+  /// A pier at (5, 5) from the dirt up through the clearance above a platform at Y 7.
+  private static Formation.Builder withPier(Formation.Builder formation) {
+    return formation.hold(5, 5, 4, 4, DIRT).hold(5, 5, 5, 5, GRASS).hold(5, 5, 6, 9, AIR);
+  }
+
+  private void buildPier() {
+    for (int y = 4; y <= 9; y++) {
+      world.captureBlock(5, y, 5, BRICKS);
+    }
+  }
+
+  private void fit(Formation.Builder formation) throws IOException {
+    world.fitFormations(world.registerFormation("pier", formation));
+  }
+
+  private static Solution solved(Outcome outcome) {
+    if (outcome instanceof Stopped stopped) {
+      throw new AssertionError(stopped.summary() + " " + stopped.stops());
+    }
+    return assertInstanceOf(Solution.class, outcome);
+  }
+
+  private static Stop stop(Outcome outcome) {
+    var stopped = assertInstanceOf(Stopped.class, outcome);
+    assertEquals(1, stopped.stops().size());
+    return stopped.stops().getFirst();
+  }
+
+  private static byte[] bytes(Solution solution) {
+    var data = solution.data();
+    var bytes = new byte[data.remaining()];
+    data.get(bytes);
+    return bytes;
+  }
+
+  private static int version(Solution solution) {
+    return bytes(solution)[4];
+  }
+
+  /// The guard list of the one form that writes this cell, if any form does.
+  private Optional<List<String>> over(Solution solution, Position cell) throws Exception {
+    world.acceptSolution(solution);
+    var found =
+        world.lowerSolved().stream()
+            .filter(form -> contains(box(form), cell))
+            .map(form ->
+                form instanceof Form.GuardedSolid solid
+                    ? solid.over()
+                    : ((Form.Removal) form).blocks())
+            .toList();
+    world.clearAcceptedSolution();
+    assertTrue(found.size() <= 1, () -> "several forms write " + cell);
+    return found.stream().findFirst();
+  }
+
+  private static Box box(Form form) {
+    return form instanceof Form.GuardedSolid solid ? solid.box() : ((Form.Removal) form).box();
+  }
+
+  private static boolean contains(Box box, Position cell) {
+    return Ground.contains(box, cell.x(), cell.y(), cell.z());
+  }
+
+  private static IntactGround savedGround(Solution solution) {
+    var store = solution.storeFiles().getFirst().data();
+    return IntactGround.decode(store, solution.data(), 0, 12);
+  }
+
+  private static BlockState savedOriginal(Solution solution, Position cell) {
+    var column = savedGround(solution).columns.get(Ground.key((int) cell.x(), (int) cell.z()));
+    assertTrue(column.writes().containsKey((int) cell.y()), () -> cell + " is not tracked");
+    return column.original((int) cell.y());
+  }
+
+  /// A structure that stands leaves the earthwork's answer as it was before it was built.
+  @Nested
+  class Built {
+    @Test
+    void solvingAgainGivesTheSameBytes() throws Exception {
+      fit(withPier(platform(7)));
+      var before = solved(world.solve());
+
+      buildPier();
+      var after = solved(world.solve());
+
+      assertArrayEquals(bytes(before), bytes(after));
+      assertEquals(Optional.empty(), over(after, FILLED).filter(list -> list.contains(BRICKS)));
+    }
+
+    @Test
+    void solvingAgainOverItsOwnAppliedGroundGivesTheSameBytes() throws Exception {
+      fit(withPier(platform(7)));
+      var first = solved(world.solve());
+      world.apply(first).forEach(world::captureBlock);
+      world.acceptProposal(first);
+
+      buildPier();
+      var again = solved(world.solve());
+
+      assertArrayEquals(bytes(first), bytes(again));
+    }
+
+    @Test
+    void naturalBlocksOfTheStructureAreNotReadAsGround() throws Exception {
+      fit(withPier(platform(7)));
+      var before = solved(world.solve());
+
+      for (int y = 6; y <= 9; y++) {
+        world.captureBlock(5, y, 5, "minecraft:stone");
+      }
+      var after = solved(world.solve());
+
+      assertArrayEquals(bytes(before), bytes(after));
+    }
+
+    @Test
+    void liningInsideAnOpeningDoesNotStopTheClearing() throws Exception {
+      var formation =
+          platform(7).opening(5, 5, 4, 5).hold(5, 5, 4, 4, DIRT).hold(5, 5, 5, 5, GRASS);
+      fit(formation);
+      var before = solved(world.solve());
+
+      world.captureBlock(5, 4, 5, BRICKS);
+      world.captureBlock(5, 5, 5, BRICKS);
+      var after = solved(world.solve());
+
+      assertArrayEquals(bytes(before), bytes(after));
+    }
+
+    @Test
+    void cutThroughAHeldCellNeedsNoGuard() throws Exception {
+      fit(platform(3).hold(5, 5, 4, 4, DIRT));
+      world.captureBlock(5, 4, 5, BRICKS);
+
+      var solution = solved(world.solve());
+
+      assertFalse(over(solution, new Position(5, 4, 5)).orElseThrow().contains(BRICKS));
+    }
+  }
+
+  /// A block that stands in a cell the structure gives back is replaced in the same plan.
+  @Nested
+  class GivingBack {
+    @Test
+    void fillCarriesAGuardForTheStandingBlock() throws Exception {
+      fit(platform(7).giveBack(5, 5, 6, 6, AIR));
+      world.captureBlock(FILLED, BRICKS);
+
+      var solution = solved(world.solve());
+
+      assertEquals(8, version(solution));
+      assertEquals(Optional.of(List.of(BRICKS)), over(solution, FILLED));
+      assertEquals("minecraft:dirt", world.apply(solution).get(FILLED));
+    }
+
+    @Test
+    void cutCarriesAGuardForTheStandingBlock() throws Exception {
+      fit(platform(3).giveBack(5, 5, 4, 4, DIRT));
+      world.captureBlock(5, 4, 5, BRICKS);
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(BRICKS)), over(solution, new Position(5, 4, 5)));
+    }
+
+    @Test
+    void cutThroughAStandingLogCarriesItsGuard() throws Exception {
+      fit(platform(3).giveBack(5, 5, 4, 4, DIRT));
+      world.captureBlock(5, 4, 5, "minecraft:oak_log");
+
+      var solution = solved(world.solve());
+
+      // A structure's timber is not a planting of this earthwork, so it needs no saved planting.
+      assertEquals(8, version(solution));
+      assertEquals(
+          Optional.of(List.of("minecraft:oak_log")), over(solution, new Position(5, 4, 5)));
+    }
+
+    @Test
+    void cellThatTheEarthworkLeavesAloneTakesNoWrite() throws Exception {
+      var above = new Position(5, 9, 5);
+      fit(platform(7).giveBack(5, 5, 9, 9, AIR));
+      world.captureBlock(above, BRICKS);
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.empty(), over(solution, above));
+    }
+
+    @Test
+    void retiredFillUnderTheStructureIsRestoredOverIt() throws Exception {
+      world.fitRoadOnly(platform(7));
+      var filled = solved(world.solve());
+      world.acceptProposal(filled);
+      fit(Formation.builder().giveBack(5, 5, 6, 6, DIRT));
+      world.captureBlock(FILLED, BRICKS);
+
+      var retired = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(BRICKS)), over(retired, FILLED));
+      assertEquals(Ground.AIR, world.apply(retired).get(FILLED));
+    }
+
+    @Test
+    void retiredFillThatAlreadyShowsItsOriginalStillOutranksTheStructure() throws Exception {
+      world.fitRoadOnly(platform(7));
+      world.acceptProposal(solved(world.solve()));
+      fit(Formation.builder().giveBack(5, 5, 6, 6, DIRT));
+
+      var retired = solved(world.solve());
+
+      assertEquals(Optional.empty(), over(retired, FILLED));
+    }
+  }
+
+  /// The saved ground keeps the original from before the structure, whatever stands there.
+  @Nested
+  class SavedGround {
+    @Test
+    void firstRecordTakesItsOriginalFromTheClaim() throws Exception {
+      fit(withPier(platform(7)));
+      buildPier();
+
+      var solution = solved(world.solve());
+
+      assertEquals(AIR, savedOriginal(solution, FILLED));
+      assertEquals(GRASS, savedOriginal(solution, new Position(5, 5, 5)));
+    }
+
+    @Test
+    void ownOriginalBeatsAClaimMadeOverTheFill() throws Exception {
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+
+      // The structure was solved over the fill, so its claim names the dirt there.
+      fit(platform(7).hold(5, 5, 6, 6, DIRT));
+      world.captureBlock(FILLED, BRICKS);
+      var again = solved(world.solve());
+
+      assertArrayEquals(bytes(filled), bytes(again));
+      assertEquals(AIR, savedOriginal(again, FILLED));
+    }
+
+    @Test
+    void heldCellThatIsNoLongerWrittenKeepsItsOriginalWithoutARestoration() throws Exception {
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      fit(Formation.builder().hold(5, 5, 6, 6, DIRT));
+      world.captureBlock(FILLED, BRICKS);
+
+      var held = solved(world.solve());
+
+      assertEquals(Optional.empty(), over(held, FILLED));
+      assertEquals(AIR, savedOriginal(held, FILLED));
+
+      world.acceptProposal(held);
+      fit(Formation.builder().giveBack(5, 5, 6, 6, DIRT));
+      var givenBack = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(BRICKS)), over(givenBack, FILLED));
+    }
+
+    @Test
+    void blockStillStandingAfterItsClaimIsGoneStops() throws Exception {
+      fit(withPier(platform(7)));
+      world.captureBlock(FILLED, BRICKS);
+      world.acceptProposal(solved(world.solve()));
+
+      world.fitNothing();
+      var stop = stop(world.solve());
+
+      assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    }
+
+    @Test
+    void claimedCellThatHoldsDataStops() throws Exception {
+      fit(platform(7).hold(5, 5, 9, 9, AIR));
+      world.captureBlock(5, 9, 5, "minecraft:chest");
+
+      var stop = stop(world.solve());
+
+      assertEquals(
+          "The survey found a block that can store data in Area 1: minecraft:chest.",
+          stop.reason());
+      assertEquals(Ground.cell(5, 9, 5), stop.box());
+    }
+  }
+
+  /// The support query leaves held cells as captured and empties the cells given back.
+  @Nested
+  class Support {
+    @Test
+    void cutAtAHeldCellDoesNotCountAsTakingTheStructuresBlock() throws Exception {
+      fit(platform(3).hold(5, 5, 4, 4, DIRT));
+      world.captureBlock(5, 4, 5, BRICKS);
+
+      solved(world.solve());
+
+      var query = world.lastSupportQuery();
+      assertFalse(query.removed().contains(new Position(5, 4, 5)));
+      assertTrue(query.removed().contains(new Position(4, 4, 4)));
+    }
+
+    @Test
+    void cellGivenBackCountsAsTheEarthworksWriteOrElseAsItsOriginal() throws Exception {
+      // The cut to Y 3 writes dirt at Y 2 and nothing at Y 1 or Y 9.
+      fit(
+          platform(3)
+              .giveBack(5, 5, 1, 2, STONE)
+              .giveBack(5, 5, 4, 4, DIRT)
+              .giveBack(5, 5, 9, 9, AIR));
+      for (int y : List.of(1, 2, 4, 9)) {
+        world.captureBlock(5, y, 5, BRICKS);
+      }
+
+      solved(world.solve());
+
+      var query = world.lastSupportQuery();
+      assertEquals(STONE, query.replaced().get(new Position(5, 1, 5)));
+      assertEquals(DIRT, query.replaced().get(new Position(5, 2, 5)));
+      assertTrue(query.removed().contains(new Position(5, 4, 5)));
+      assertTrue(query.removed().contains(new Position(5, 9, 5)));
+    }
+  }
+
+  /// Which claims take effect, and how two of them meet.
+  @Nested
+  class Claims {
+    @Test
+    void builtBlockThatNothingClaimsStillStops() throws Exception {
+      fit(withPier(platform(7)));
+      buildPier();
+      world.captureBlock(4, 9, 4, BRICKS);
+
+      var stop = stop(world.solve());
+
+      assertEquals(
+          "The survey found a built or unknown block in Area 1: minecraft:stone_bricks.",
+          stop.reason());
+      assertEquals(Ground.cell(4, 9, 4), stop.box());
+    }
+
+    @Test
+    void claimInAColumnThatNoAreaCoversHasNoEffect() throws Exception {
+      world.limitAreaTo(new Box(new Position(0, 0, 0), new Position(8, 12, 10)));
+      var first = world.registerFormation("first", platform(7).hold(9, 5, 6, 6, DIRT));
+      var second = world.registerFormation("second", Formation.builder().hold(9, 5, 6, 6, AIR));
+      world.captureBlock(9, 6, 5, "minecraft:chest");
+
+      world.fitFormations(first, second);
+
+      solved(world.solve());
+    }
+
+    @Test
+    void claimsThatNameOneOriginalMergeAndHeldWins() throws Exception {
+      var moved = world.registerFormation("moved", platform(7).giveBack(5, 5, 6, 6, AIR));
+      var standing = world.registerFormation("standing", Formation.builder().hold(5, 5, 6, 6, AIR));
+      world.fitFormations(moved, standing);
+      world.captureBlock(FILLED, BRICKS);
+
+      var solution = solved(world.solve());
+
+      assertFalse(over(solution, FILLED).orElseThrow().contains(BRICKS));
+    }
+
+    @Test
+    void claimsThatNameTwoOriginalsStopAtTheLaterFit() throws Exception {
+      var first = world.registerFormation("first", platform(7).hold(5, 5, 6, 6, AIR));
+      var second = world.registerFormation("second", Formation.builder().hold(5, 5, 6, 6, DIRT));
+      world.fitFormations(first, second);
+
+      var stop = stop(world.solve());
+
+      assertEquals(
+          "Two formations in Landforms to fit claim this block with different originals:"
+              + " minecraft:air and minecraft:dirt. Details: conflicting claims.",
+          stop.reason());
+      assertEquals(Ground.cell(5, 6, 5), stop.box());
+      assertEquals(
+          Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 1)), stop.subject());
+    }
+
+    @Test
+    void unsavedFormationStillWaitsForTheSurveysOwnStops() {
+      world.fitFormations(world.registerUnsavedFormation("pier"));
+      world.omitCapturedColumn(2, 2);
+
+      var stop = stop(world.solve());
+
+      assertTrue(stop.reason().startsWith("The ground capture is missing"), stop::reason);
+    }
+  }
+}
