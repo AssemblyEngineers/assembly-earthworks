@@ -352,6 +352,20 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void plantingThatConsumesACutInACellGivenBackTakesTheOnlyGuard() throws Exception {
+      // The earthwork cuts the side west of the platform and plants on the new surface.
+      var planted = new Position(3, 5, 5);
+      growPlantsAroundThePlatform();
+      fit(platform(3).giveBack(3, 5, 5, 5, GRASS));
+      world.captureBlock(planted, BRICKS);
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(BRICKS)), over(solution, planted));
+      assertEquals("minecraft:grass", world.apply(solution).get(planted));
+    }
+
+    @Test
     void cellGivenBackWithTheSavedOriginalIsLeftToTheStructuresRestoration() throws Exception {
       // Filled together with the structure, then retired while it stands, then the structure leaves
       // behind a Keep box, where the earthwork may not write.
@@ -876,6 +890,18 @@ final class ClaimedCellsTest {
       assertEquals(Ground.cell(5, 6, 5), stop.box());
       assertEquals(
           Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 1)), stop.subject());
+    }
+
+    @Test
+    void cellGivenBackOutsideEveryAreaIsReleasedWithoutPermission() throws Exception {
+      retireAFillAndMoveTheAreaAway();
+      world.keep(new Box(FILLED, new Position(5, 12, 5)));
+      fit(Formation.builder().giveBack(5, 5, 6, 6, AIR));
+      world.captureBlock(FILLED, BRICKS);
+
+      var released = solved(world.solve());
+
+      assertFalse(tracked(released, FILLED));
     }
 
     @Test
