@@ -272,7 +272,7 @@ final class Ground implements HistoryRules {
     intactWorld = intact;
     capturedWorld = problem.world();
     this.claims = claims;
-    claims.place(columns.keySet(), minY, maxY, earthwork);
+    claims.place(columns.keySet(), minY, maxY, earthwork, new DefaultBlockStates(problem));
 
     capture(columns, job);
     connectNeighbours();
@@ -426,8 +426,13 @@ final class Ground implements HistoryRules {
   }
 
   /// A claim hides what stands in its cell from the survey. A block that holds data there is no
-  /// structure's, since a plan could not give it back.
+  /// structure's, since a plan could not give it back. Outside the Areas and inside a Keep box the
+  /// element writes nothing, so what stands there is left alone, as it is without a claim.
   private void refuseClaimedData(int column, int y) {
+    int area = areaNumberAt(column, y);
+    if (area == 0 || keepNumberAt(column, y) > 0) {
+      return;
+    }
     int x = worldX[column];
     int z = worldZ[column];
     boolean hasData;
@@ -441,13 +446,8 @@ final class Ground implements HistoryRules {
           cell(x, y, z));
     }
     if (hasData) {
-      int number = areaNumberAt(column, y);
       throw stop(
-          "The survey found a block that can store data in Area "
-              + (number > 0 ? number : areaId[column] + 1)
-              + ": "
-              + captured
-              + ".",
+          "The survey found a block that can store data in Area " + area + ": " + captured + ".",
           column,
           y);
     }

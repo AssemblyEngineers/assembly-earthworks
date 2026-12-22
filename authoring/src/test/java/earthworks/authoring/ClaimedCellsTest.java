@@ -8,8 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Stop;
@@ -304,6 +308,29 @@ final class ClaimedCellsTest {
       assertEquals(Optional.of(List.of(BRICKS)), over(removed, cell));
       assertEquals("minecraft:dirt", world.apply(removed).get(cell));
     }
+
+    @Test
+    void flowingWaterInACellGivenBackStops() throws Exception {
+      fit(platform(7).giveBack(5, 5, 6, 6, AIR));
+      world.captureState(FILLED, new BlockState("minecraft:water", Map.of("level", "1")));
+
+      var stop = stop(world.solve());
+
+      assertEquals(
+          "The planned change cannot replace minecraft:water {level=1} with minecraft:dirt.",
+          stop.reason());
+    }
+
+    @Test
+    void waterSourceInACellGivenBackNeedsNoNewerSolution() throws Exception {
+      fit(platform(7).giveBack(5, 5, 6, 6, AIR));
+      world.captureState(FILLED, WaterBodies.SOURCE);
+
+      var solution = solved(world.solve());
+
+      assertEquals(6, version(solution));
+      assertEquals(Optional.of(List.of("minecraft:water")), over(solution, FILLED));
+    }
   }
 
   /// The saved ground keeps the original from before the structure, whatever stands there.
@@ -396,6 +423,18 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void originalThatLeavesPropertiesOutTakesTheRegistrysDefaults() throws Exception {
+      var bare = new BlockState(GRASS.block(), Map.of());
+      var cell = new Position(5, 5, 5);
+      fit(platform(7).hold(5, 5, 5, 5, bare));
+      world.captureBlock(cell, BRICKS);
+
+      var solution = solved(world.solve());
+
+      assertEquals(GRASS, savedOriginal(solution, cell));
+    }
+
+    @Test
     void claimedCellThatHoldsDataStops() throws Exception {
       fit(platform(7).hold(5, 5, 9, 9, AIR));
       world.captureBlock(5, 9, 5, "minecraft:chest");
@@ -406,6 +445,27 @@ final class ClaimedCellsTest {
           "The survey found a block that can store data in Area 1: minecraft:chest.",
           stop.reason());
       assertEquals(Ground.cell(5, 9, 5), stop.box());
+    }
+
+    @Test
+    void claimedCellThatHoldsDataStopsAtTheTopOfAnAreaAndNotAboveIt() throws Exception {
+      world.limitAreaTo(new Box(new Position(0, 0, 0), new Position(10, 10, 10)));
+      fit(platform(7).hold(5, 5, 10, 11, AIR));
+      world.captureBlock(5, 11, 5, "minecraft:chest");
+
+      solved(world.solve());
+
+      world.captureBlock(5, 10, 5, "minecraft:chest");
+      assertEquals(Ground.cell(5, 10, 5), stop(world.solve()).box());
+    }
+
+    @Test
+    void claimedCellThatHoldsDataInAKeepBoxIsLeftAlone() throws Exception {
+      world.keep(new Box(new Position(1, 0, 1), new Position(1, 12, 1)));
+      fit(platform(7).hold(1, 1, 9, 9, AIR));
+      world.captureBlock(1, 9, 1, "minecraft:chest");
+
+      solved(world.solve());
     }
   }
 
@@ -502,6 +562,75 @@ final class ClaimedCellsTest {
       assertEquals(Ground.cell(5, 6, 5), stop.box());
       assertEquals(
           Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 1)), stop.subject());
+    }
+
+    @Test
+    void claimsThatDifferOnlyInDefaultPropertiesMerge() throws Exception {
+      var full = world.registerFormation("full", platform(7).hold(5, 5, 5, 5, GRASS));
+      var bare = new BlockState(GRASS.block(), Map.of());
+      var partial = world.registerFormation("short", Formation.builder().hold(5, 5, 5, 5, bare));
+      world.fitFormations(full, partial);
+
+      solved(world.solve());
+    }
+
+    @Test
+    void conflictingOriginalsAreReportedWithTheirProperties() throws Exception {
+      var snowy = new BlockState(GRASS.block(), Map.of("snowy", "true"));
+      var first = world.registerFormation("first", platform(7).hold(5, 5, 5, 5, GRASS));
+      var second = world.registerFormation("second", Formation.builder().hold(5, 5, 5, 5, snowy));
+      world.fitFormations(first, second);
+
+      var stop = stop(world.solve());
+
+      assertEquals(
+          "Two formations in Landforms to fit claim this block with different originals:"
+              + " minecraft:grass_block {snowy=false} and minecraft:grass_block {snowy=true}."
+              + " Details: conflicting claims.",
+          stop.reason());
+    }
+
+    @Test
+    void originalWithAPropertyItsBlockLacksStopsAtItsFit() throws Exception {
+      var odd = new BlockState(GRASS.block(), Map.of("colour", "red"));
+      fit(platform(7).hold(5, 5, 5, 5, odd));
+
+      var stop = stop(world.solve());
+
+      assertEquals("The block minecraft:grass_block has no property colour.", stop.reason());
+      assertEquals(
+          Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 0)), stop.subject());
+    }
+
+    @Test
+    void originalThatTheRegistryLacksStaysAsClaimed() throws Exception {
+      world.forgetBlock("mod:lantern");
+      world.keep(new Box(new Position(1, 0, 1), new Position(1, 12, 1)));
+      var unknown = new BlockState("mod:lantern", Map.of());
+      fit(platform(7).hold(1, 1, 6, 6, unknown));
+
+      solved(world.solve());
+    }
+
+    @Test
+    void claimsAreCutToTheSitesHeight() throws Exception {
+      fit(platform(7).giveBack(5, 5, -3, 0, STONE).giveBack(5, 5, 12, 40, AIR));
+      for (int y : List.of(-1, 0, 12, 13)) {
+        world.captureBlock(5, y, 5, BRICKS);
+      }
+
+      solved(world.solve());
+
+      var query = world.lastSupportQuery();
+      assertEquals(Set.of(new Position(5, 0, 5)), givenBackIn(query.replaced().keySet()));
+      assertEquals(Set.of(new Position(5, 12, 5)), givenBackIn(query.removed()));
+    }
+
+    /// The cells of the claimed column below or above the platform's own work.
+    private Set<Position> givenBackIn(Collection<Position> cells) {
+      return cells.stream()
+          .filter(at -> at.x() == 5 && at.z() == 5 && (at.y() < 1 || at.y() > 10))
+          .collect(Collectors.toSet());
     }
 
     @Test
