@@ -30,8 +30,9 @@ import org.assemblyengine.extension.api.space.Position;
 /// A cell that the accepted solution only put back is judged by what [#open] finds there. Showing
 /// its original, or other air or natural ground, it leaves the history and is like any cell that
 /// the structure never wrote. Showing what the accepted solve saw, it is given back again. Showing
-/// any other block, its record waits: this solve does not restore or claim the cell, or stop at it,
-/// and a write there follows the block rules alone and keeps the saved original.
+/// any other block, its record waits in the store, and the solve treats the cell as one that the
+/// structure never wrote: a write there takes the captured block as the original and replaces the
+/// record.
 ///
 /// A solver opens one per solve, tells it every cell it will write, and calls [#finish()] once. It
 /// then writes the returned restorations and source guards into its own payload, and returns
@@ -183,8 +184,8 @@ public final class GroundHistory {
   }
 
   /// Checks that the captured block at a cell can be restored from a block state, and that it is
-  /// the original or what the accepted solve left there. A cell without history, or one being given
-  /// back whose record waits, passes unless it holds data.
+  /// the original or what the accepted solve left there. A cell without history passes unless it
+  /// holds data.
   ///
   /// @param cell the cell to check
   /// @throws Refusal if the block holds data or changed since the saved solution was accepted
@@ -271,7 +272,7 @@ public final class GroundHistory {
       var original = history.originalState(cell);
       if (writes.containsKey(cell)) {
         formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
-      } else if (!history.isSetAside(cell)) {
+      } else {
         formation.giveBack(cell.x(), cell.z(), cell.y(), cell.y(), original);
       }
     }

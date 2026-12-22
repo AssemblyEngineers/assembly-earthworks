@@ -14,7 +14,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
@@ -45,7 +44,7 @@ final class LeafWriteStatesTest {
         new Capture(
             Map.of(at(1), leaf(7, true, false), at(3), leaf(1), at(5), leaf(2), removedLog, LOG));
 
-    LeafWriteStates.record(history, capture, Set.of());
+    LeafWriteStates.record(history, capture);
 
     assertEquals(Optional.of(leaf(2, false, true)), writeAt(history, at(2)).applied());
     assertEquals(Optional.of(leaf(4)), writeAt(history, at(4)).applied());
@@ -59,20 +58,6 @@ final class LeafWriteStatesTest {
   }
 
   @Test
-  void countsTheCapturedBlockRatherThanTheTargetAtACellSetAside() {
-    var history = new IntactGround(0, 12);
-    var waiting = new Write(LOG, AIR);
-    addWrite(history, at(0), LOG, waiting);
-    addWrite(history, at(1), AIR, new Write(leaf(1), AIR));
-    var capture = new Capture(Map.of(at(0), STONE));
-
-    LeafWriteStates.record(history, capture, Set.of(new SolvedWriter.Cell(0, 0, 7)));
-
-    assertEquals(Optional.of(leaf(7)), writeAt(history, at(1)).applied());
-    assertEquals(waiting, writeAt(history, at(0)));
-  }
-
-  @Test
   void leavesMaskedDistanceInPlaceAndPreservesTheTargetOfAKeptLeaf() {
     var history = new IntactGround(0, 12);
     var kept = leaf(5, true, false);
@@ -81,7 +66,7 @@ final class LeafWriteStatesTest {
     addWrite(history, at(1), AIR, new Write(kept, AIR));
     addWrite(history, at(3), AIR, new Write(BARE_LEAF, AIR));
 
-    LeafWriteStates.record(history, capture, Set.of());
+    LeafWriteStates.record(history, capture);
 
     assertEquals(new Write(leaf(6), leaf(1), Optional.of(leaf(1))), writeAt(history, at(0)));
     assertEquals(Optional.of(kept), writeAt(history, at(1)).applied());
