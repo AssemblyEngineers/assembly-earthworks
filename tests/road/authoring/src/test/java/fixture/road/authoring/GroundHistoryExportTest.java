@@ -5,11 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import earthworks.authoring.Formation;
 import earthworks.authoring.GroundHistory;
 import earthworks.authoring.GroundHistory.Changes;
 import earthworks.authoring.GroundHistory.Restoration;
 import earthworks.authoring.GroundHistory.SourceGuard;
 import earthworks.authoring.Refusal;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -223,6 +227,89 @@ final class GroundHistoryExportTest {
 
   private static Stop stopAt(String reason, Position cell) {
     return new Stop(reason, new Box(cell, cell), SUBJECT);
+  }
+
+  /// The claims that a finished history declares in a formation.
+  private static List<Formation.Claim> claims(GroundHistory history) {
+    var formation = Formation.builder();
+    history.addClaimsTo(formation);
+    var bytes = new ByteArrayOutputStream();
+    try {
+      formation.writeTo(bytes);
+    } catch (IOException impossible) {
+      throw new UncheckedIOException(impossible);
+    }
+    return Formation.decode(ByteBuffer.wrap(bytes.toByteArray())).claims();
+  }
+
+  private static Formation.Claim claim(
+      Position cell, BlockState original, Formation.Holding holding) {
+    int y = (int) cell.y();
+    return new Formation.Claim((int) cell.x(), (int) cell.z(), y, y, original, holding);
+  }
+
+  /// The finished history of a solve that writes bricks at these cells.
+  private GroundHistory finished(Position... cells) {
+    var history = open();
+    for (var cell : cells) {
+      history.write(cell, BRICKS);
+    }
+    history.finish();
+    return history;
+  }
+
+  @Nested
+  class Claiming {
+    @Test
+    void writtenCellsAreHeldAndVacatedOnesGivenBackWithTheirSavedOriginals() {
+      world.put(WEST, GRASS);
+      apply(accept(BRICKS, WEST, MIDDLE), BRICKS);
+
+      var claimed = claims(finished(MIDDLE, EAST));
+
+      assertEquals(
+          List.of(
+              claim(WEST, GRASS, Formation.Holding.GIVING_BACK),
+              claim(MIDDLE, DIRT, Formation.Holding.HELD),
+              claim(EAST, DIRT, Formation.Holding.HELD)),
+          claimed);
+    }
+
+    @Test
+    void cellThatAlreadyShowsItsOriginalIsNotClaimed() {
+      accept(BRICKS, WEST);
+
+      var claimed = claims(finished(EAST));
+
+      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claimed);
+    }
+
+    @Test
+    void halfThatStaysVacantUntilItsPartnerIsUncoveredIsStillGivenBack() {
+      var lower = new Position(5, -60, 6);
+      var upper = new Position(5, -59, 6);
+      world.put(lower, tallGrass("lower"));
+      world.put(upper, tallGrass("upper"));
+      apply(accept(BRICKS, lower, upper), BRICKS);
+      apply(accept(BRICKS, upper), BRICKS);
+      world.put(lower, AIR);
+
+      var claimed = claims(finished(upper));
+
+      assertEquals(
+          List.of(
+              claim(lower, tallGrass("lower"), Formation.Holding.GIVING_BACK),
+              claim(upper, tallGrass("upper"), Formation.Holding.HELD)),
+          claimed);
+    }
+
+    @Test
+    void historyThatIsNotFinishedCannotClaim() {
+      var history = open();
+      history.write(WEST, BRICKS);
+
+      assertThrows(IllegalStateException.class, () -> history.addClaimsTo(Formation.builder()));
+    }
   }
 
   @Nested

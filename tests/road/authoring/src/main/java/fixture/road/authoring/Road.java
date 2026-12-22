@@ -1,6 +1,7 @@
 package fixture.road.authoring;
 
 import earthworks.authoring.Formation;
+import earthworks.authoring.Refusal;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -8,6 +9,8 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import org.assemblyengine.authoring.api.Authoring;
 import org.assemblyengine.authoring.api.AuthoringRegistry;
+import org.assemblyengine.authoring.api.Outcome;
+import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.SolverDeclaration;
 import org.assemblyengine.extension.api.Element;
@@ -27,11 +30,34 @@ public final class Road implements Authoring {
         new SolverDeclaration(
             new Name("structure"), List.of(new Name("fixture_structure")), new Structure()));
     registry.solver(
-        new SolverDeclaration(new Name("pier"), List.of(new Name("fixture_pier")), new Pier()));
+        new SolverDeclaration(new Name("pier"), List.of(new Name("fixture_pier")), Pier.pier()));
+    // An abutment saves its blocks and publishes its formation in two proposals, one member each.
+    var abutment = List.of(new Name("fixture_abutment"));
+    registry.solver(new SolverDeclaration(new Name("abutment"), abutment, Pier.abutment()));
+    registry.solver(
+        new SolverDeclaration(
+            new Name("abutment_formation"), abutment, (problem, _) -> publishAbutment(problem)));
+  }
+
+  /// The abutment's platform and openings, with the claims of the blocks its solver would write.
+  private static Outcome publishAbutment(Problem problem) {
+    try {
+      var history = Pier.plan(problem);
+      history.finish();
+      var builder = pins(problem.element());
+      history.addClaimsTo(builder);
+      return formation(problem.element(), builder, "Abutment platform and claimed cells");
+    } catch (Refusal refused) {
+      return refused.stopped();
+    }
+  }
+
+  private static Solution solveFormation(Element road) {
+    return formation(road, pins(road), "Frozen road stations");
   }
 
   /// Pins walking clearance at stations and severs the listed westward grade adjacencies.
-  private static Solution solveFormation(Element road) {
+  private static Formation.Builder pins(Element road) {
     var builder = Formation.builder();
     // The road profile reserves three walkable cells above each station's finished grade.
     int stationClearance = 3;
@@ -69,17 +95,18 @@ public final class Road implements Authoring {
       }
     }
 
+    return builder;
+  }
+
+  private static Solution formation(Element element, Formation.Builder builder, String summary) {
     var payload = new ByteArrayOutputStream();
     try {
       builder.writeTo(payload);
     } catch (IOException failure) {
       throw new UncheckedIOException(
-          "Could not encode formation for road " + road.name().text(), failure);
+          "Could not encode the formation of " + element.name().text(), failure);
     }
     return new Solution(
-        new Name("formation"),
-        ByteBuffer.wrap(payload.toByteArray()),
-        "Frozen road stations",
-        List.of());
+        new Name("formation"), ByteBuffer.wrap(payload.toByteArray()), summary, List.of());
   }
 }

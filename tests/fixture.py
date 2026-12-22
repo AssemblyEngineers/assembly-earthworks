@@ -860,6 +860,185 @@ def verify_dependent_history(runtime, target, road_jar):
         print("dependent history stop:", json.dumps(stop, sort_keys=True))
 
 
+DIRT = {"block": "minecraft:dirt", "properties": {}}
+AIR = {"block": "minecraft:air", "properties": {}}
+# The abutment's platform holds two blocks of fill over the intact top at Y -61.
+ABUTMENT_TOP = -59
+ABUTMENT_STATIONS = [[x, ABUTMENT_TOP, z] for x in range(5, 11) for z in range(5, 8)]
+
+
+def abutment_cells(z):
+    """A column from the ground to above the platform, and the lining of an opening beside it."""
+    return [(5, y, z) for y in range(-62, -56)] + [(7, y, z) for y in (-62, -61)]
+
+
+# A plan over blocks that already stand writes nothing. The Earthwork's guarded fill also skips the
+# structure's block at a held cell.
+STANDING = [("AE5007", "abutment"), ("AE5007", "grade"), ("AE5008", "grade")]
+
+
+def answer(payload):
+    """A payload with one fit, without that fit's digest and the checksum.
+
+    The Engine digests a fitted element with its solved files, and each file records what its solve
+    observed. Solving the structure again over its own blocks changes those observations, so the
+    digest changes while everything Earthworks decided stays.
+    """
+    fits_at = 4 + 1 + 32
+    assert struct.unpack_from(">I", payload, fits_at)[0] == 1, payload[:80]
+    digest_at = fits_at + 4
+    return payload[:digest_at] + payload[digest_at + 32 : -4]
+
+
+class AbutmentSite:
+    """A road fixture site whose earthwork fits an abutment that another component builds."""
+
+    def __init__(self, ae, target, directory, road_jar):
+        self.ae = ae
+        self.site = road_site(ae, target, directory, road_jar)
+        self.registry, self.pristine = world(
+            self.site, "stone", solids=(BRICKS["block"], PLANKS["block"])
+        )
+        (self.site / "grade.ae").write_text(
+            "earthwork grade {\n"
+            "  areas = [{ box = { min = [2,-64,2] max = [13,-52,10] } }]\n"
+            "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [abutment]\n}\n"
+        )
+
+    def design(self, cells, opening=None):
+        opened = (
+            f" openings = {json.dumps([opening])} opening_to = {opening[1] + 1}" if opening else ""
+        )
+        (self.site / "abutment.ae").write_text(
+            f"fixture_abutment abutment {{ cells = {json.dumps([list(c) for c in cells])}"
+            f" stations = {ABUTMENT_STATIONS}{opened} }}\n"
+        )
+
+    def inputs(self, capture):
+        return "--registry", self.registry, "--snapshot", capture
+
+    def solve(self, element, solver, component, capture, expect=0):
+        return run(
+            self.ae, self.site, "solve", element, "--component", component, "--solver", solver,
+            *self.inputs(capture), expect=expect,
+        )[-1]["result"]
+
+    def publish(self, capture):
+        """Solve and accept the abutment's blocks and then its formation."""
+        for solver, member in (("abutment", "solved"), ("abutment_formation", "formation")):
+            result = self.solve("abutment", solver, "roadfixture", capture)
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(self.site, result, "abutment", member, "roadfixture")
+
+    def solve_both(self, capture):
+        """Publish the abutment, then solve and accept the earthwork and return its payload."""
+        self.publish(capture)
+        grade = self.solve("grade", "earthwork", "earthworks", capture)
+        assert grade["outcome"] == "done" and not grade["report"]["stops"], grade
+        accept_fixture(self.site, grade, "grade", "solved", "earthworks")
+        return solved_payload(self.site, "grade", "solved")
+
+    def plan(self, capture, findings=()):
+        """The cells that the plan changes, and the capture that shows them changed."""
+        event = run(self.ae, self.site, "plan", *self.inputs(capture))[-1]
+        assert event["event"] == "finished", event
+        found = [(f["code"], f["name"]) for f in event["findings"]]
+        assert found == list(findings), event
+        changes = planned_changes(self.site / event["path"])
+        return changes, changed_capture(self.site, capture, changes)
+
+
+def verify_claimed_cells(runtime, target, road_jar):
+    """An earthwork solves again after the structure it fits has been built, moved or removed.
+
+    The road fixture's abutment wins the cells it shares with the earthwork. It stands partly in the
+    ground, partly above its platform and partly inside an opening, and publishes its claims from
+    its ground history.
+    """
+    verify_built_and_moved_abutment(runtime, target, road_jar)
+    verify_removed_abutment(runtime, target, road_jar)
+
+
+def verify_built_and_moved_abutment(runtime, target, road_jar):
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar)
+        standing, opening = abutment_cells(6), [7, -62, 6]
+        fixture.design(standing, opening)
+
+        before = fixture.solve_both(fixture.pristine)
+        assert before.startswith(b"AEWS\4"), before[:5]
+        formation = solved_payload(fixture.site, "abutment", "formation")
+        assert formation[:5] == b"AEFM\3", formation[:5]
+        changes, built = fixture.plan(fixture.pristine)
+        assert {cell: changes[cell] for cell in standing} == {c: BRICKS for c in standing}, changes
+
+        after = fixture.solve_both(built)
+        assert solved_payload(fixture.site, "abutment", "formation") == formation
+        assert answer(after) == answer(before), "the earthwork's answer changed"
+        again, unchanged = fixture.plan(built, findings=STANDING)
+        assert unchanged == built, again
+        print("claimed cells: the same", len(answer(after)), "byte answer after building")
+
+        blocked = (9, -58, 6)
+        obstructed = changed_capture(fixture.site, built, {blocked: PLANKS})
+        stopped = fixture.solve("grade", "earthwork", "earthworks", obstructed, expect=1)
+        assert stopped["outcome"] == "stopped" and not stopped["edit"], stopped
+        (stop,) = stopped["report"]["stops"]
+        assert stop == {
+            "reason": "The survey found a built or unknown block in Area 1: minecraft:oak_planks.",
+            "box": {"min": list(blocked), "max": list(blocked)},
+            "subject": {"element": "grade", "member": "areas", "row": 0, "field": "box"},
+        }, stop
+        print("unclaimed block stop:", json.dumps(stop, sort_keys=True))
+
+        moved = abutment_cells(7)
+        fixture.design(moved, [7, -62, 7])
+        payload = fixture.solve_both(built)
+        assert payload.startswith(b"AEWS\10"), payload[:5]
+        changes, relocated = fixture.plan(built)
+        # The earthwork's ground stands where the abutment did, as if the abutment had never
+        # been there.
+        ground = earthwork_alone(runtime, Path(tmp) / "alone", target, road_jar)
+        assert all(changes[cell] != BRICKS for cell in standing), changes
+        wanted = {**ground, **{cell: BRICKS for cell in moved}}
+        assert relocated == changed_capture(fixture.site, fixture.pristine, wanted), changes
+        print("claimed cells: a moved abutment leaves", len(standing), "cells of earthwork ground")
+
+
+def earthwork_alone(runtime, directory, target, road_jar):
+    """What the earthwork changes on untouched ground beside an abutment with no cells."""
+    directory.mkdir()
+    fixture = AbutmentSite(runtime / "ae", target, directory, road_jar)
+    fixture.design([])
+    fixture.solve_both(fixture.pristine)
+    # An abutment with no cells writes nothing, which the plan reports.
+    changes, _ = fixture.plan(fixture.pristine, findings=[("AE5007", "abutment")])
+    return changes
+
+
+def verify_removed_abutment(runtime, target, road_jar):
+    """An abutment built over an earthwork's fill, then removed, leaves the fill."""
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar)
+        ground = earthwork_alone(runtime, Path(tmp) / "alone", target, road_jar)
+        filled = changed_capture(fixture.site, fixture.pristine, ground)
+        fixture.design([])
+        fixture.solve_both(fixture.pristine)
+
+        over_fill = [(x, y, 6) for x in (6, 8) for y in range(-60, -56)]
+        fixture.design(over_fill)
+        fixture.solve_both(filled)
+        _, built = fixture.plan(filled)
+        assert built != filled
+
+        fixture.design([])
+        removal = fixture.solve_both(built)
+        assert removal.startswith(b"AEWS\10"), removal[:5]
+        changes, restored = fixture.plan(built)
+        assert restored == filled, changes
+        print("claimed cells: a removed abutment leaves the earthwork's fill")
+
+
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
 CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
@@ -1022,6 +1201,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_opening_crossing(runtime, site, road_jar)
             verify_dependent_exports(runtime, site, road_jar)
             verify_dependent_history(runtime, site, road_jar)
+            verify_claimed_cells(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)

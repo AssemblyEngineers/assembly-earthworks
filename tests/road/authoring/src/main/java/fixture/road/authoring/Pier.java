@@ -24,12 +24,28 @@ import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Position;
 
 /// Stands in for a dependent's structure that builds blocks: stone bricks at each of its cells. It
-/// keeps the ground it covers in its own store, so that moving it gives the old cells back.
+/// keeps the ground it covers in its own store, so that moving it gives the old cells back. An
+/// abutment is the same structure with a payload that tells its vacated cells apart.
 final class Pier implements Solver {
   private static final Name CELLS = new Name("cells");
   private static final Name SOLVED = new Name("solved");
-  private static final int PAYLOAD_VERSION = 1;
+  private static final int PIER_PAYLOAD = 1;
+  private static final int ABUTMENT_PAYLOAD = 2;
   private static final BlockState BRICKS = new BlockState("minecraft:stone_bricks", Map.of());
+
+  private final boolean abutment;
+
+  private Pier(boolean abutment) {
+    this.abutment = abutment;
+  }
+
+  static Pier pier() {
+    return new Pier(false);
+  }
+
+  static Pier abutment() {
+    return new Pier(true);
+  }
 
   @Override
   public Outcome solve(Problem problem, Job job) {
@@ -40,13 +56,19 @@ final class Pier implements Solver {
     }
   }
 
-  private static Solution build(Problem problem) {
+  /// The history of one solve, told every cell and not yet finished.
+  static GroundHistory plan(Problem problem) {
     Element pier = problem.element();
     var store = new StoreName(Optional.of(pier.name()), "ground.aeground");
     var history = GroundHistory.open(problem, SOLVED, store, List.of());
     for (Position cell : pier.positions(CELLS)) {
       history.write(cell, BRICKS);
     }
+    return history;
+  }
+
+  private Solution build(Problem problem) {
+    var history = plan(problem);
     var changes = history.finish();
 
     var payload = encode(changes);
@@ -60,15 +82,17 @@ final class Pier implements Solver {
   }
 
   /// Writes the layout that the engine part's lowerer reads.
-  private static ByteBuffer encode(Changes changes) {
+  private ByteBuffer encode(Changes changes) {
     var bytes = new ByteArrayOutputStream();
     try (var data = new DataOutputStream(bytes)) {
-      data.writeByte(PAYLOAD_VERSION);
+      data.writeByte(abutment ? ABUTMENT_PAYLOAD : PIER_PAYLOAD);
       data.writeInt(changes.sourceGuards().size() + changes.restorations().size());
       for (var guard : changes.sourceGuards()) {
+        if (abutment) data.writeByte(0);
         change(data, guard.cell(), BRICKS, guard.predecessor());
       }
       for (var restoration : changes.restorations()) {
+        if (abutment) data.writeByte(1);
         change(data, restoration.cell(), restoration.original(), restoration.predecessor());
       }
     } catch (IOException impossible) {

@@ -158,8 +158,11 @@ def accept_fixture(site, result, element, member, component):
             (store,) = stores
             updates.append(ground_update(site, stage, solved, store, element, component))
         else:
+            # A formation solver that reads its component's store is offered it with no file.
             require(
-                component in {"roadfixture", "grade_markers"} and member == "formation" and not stores,
+                component in {"roadfixture", "grade_markers"}
+                and member == "formation"
+                and not any(store["files"] for store in stores),
                 "Unexpected fixture offer",
             )
         replace_files(site / ".ae", updates)

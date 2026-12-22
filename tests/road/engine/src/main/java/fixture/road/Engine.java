@@ -13,8 +13,9 @@ import org.assemblyengine.extension.api.SpatialClass;
 import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.lowering.Lowerer;
 
-/// Registers a fixture road and structure that act through solved data rather than emitted forms,
-/// and a pier that builds the blocks its solver chose.
+/// Registers a fixture road and structure that act through solved data rather than emitted forms, a
+/// pier that builds the blocks its solver chose, and an abutment that builds them as a structure an
+/// earthwork fits.
 public final class Engine implements Component, Lowerer {
   @Override
   public void register(Registry registry) {
@@ -52,6 +53,24 @@ public final class Engine implements Component, Lowerer {
             List.of(),
             List.of(),
             new PierLowerer(pierGround)));
+    var abutmentBody =
+        registry.role(
+            new RoleDeclaration(new Name("abutment_body"), SpatialClass.BODY, Scope.UNSCOPED));
+    registry.elementKind(
+        new ElementKind(
+            new Name("fixture_abutment"),
+            List.of(
+                new Member(new Name("cells"), Member.Type.POSITIONS),
+                // A road's members, so that one method pins both formations.
+                new Member(new Name("stations"), Member.Type.POSITIONS),
+                Member.optional(new Name("west_faces"), Member.Type.POSITIONS),
+                Member.optional(new Name("openings"), Member.Type.POSITIONS),
+                Member.optional(new Name("opening_to"), Member.Type.INTEGER),
+                Member.solvedDataFile(new Name("formation")),
+                Member.solvedDataFile(new Name("solved"))),
+            List.of(),
+            List.of(),
+            new PierLowerer(abutmentBody, pierGround)));
   }
 
   /// Leaves the world unchanged: only the solved formations participate in fixture solves.
