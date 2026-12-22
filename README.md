@@ -711,7 +711,10 @@ two-block plant such as tall grass, and the whole column of bamboo, cactus, suga
 vines or a big dripleaf with its stem. The solve stops where one of those outside cells
 cannot lose the plant, and names it: a cell outside the Areas, in a Keep area or a
 protection, claimed by a structure, holding or touching water, or recorded in the saved
-ground as another block.
+ground as another block. A claim does not stop it where the opening has already cleared that
+cell, or fill has since covered the plant, so a structure may keep such a cell, unless its
+claim says that it found the plant there. A plant that `extra_natural` lists counts as
+ground and is not taken whole.
 
 A plant which this earthwork itself planted in an opening, on a cell whose first block was
 another, still stops the solve. Apply the design without the opening first, then add the
