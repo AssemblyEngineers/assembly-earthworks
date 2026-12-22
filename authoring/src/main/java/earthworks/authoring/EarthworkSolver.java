@@ -58,8 +58,8 @@ final class EarthworkSolver implements Solver {
       job.progress(SURVEY_COMPLETE, TOTAL_PHASES);
 
       var rules = new Grade(ground, element);
-      var nonFormationFits = applyFittedFormations(fits, ground, rules);
-      int[] candidate = prepareSurface(problem, element, ground, rules, nonFormationFits);
+      var fitted = applyFittedFormations(fits, ground, rules);
+      int[] candidate = prepareSurface(problem, element, ground, rules, fitted.geometry());
       var check = new TerrainCheck(ground, rules);
       job.progress(RULES_COMPLETE, TOTAL_PHASES);
 
@@ -111,21 +111,30 @@ final class EarthworkSolver implements Solver {
     }
   }
 
-  /// Installs formation pins in fit order before shaping the rest of the fitted geometry.
-  private static List<FitReader> applyFittedFormations(
+  /// What is left of the fits once their formations are installed: the geometry still to shape.
+  private record Fitted(List<FitReader> geometry) {}
+
+  /// Installs formation pins in fit order before shaping the rest of the fitted geometry. A
+  /// formation whose rows are all outside the Areas stops the solve at its fit. One that has only
+  /// claims has no row to be outside.
+  private static Fitted applyFittedFormations(
       List<FitReader.Saved> fits, Ground ground, Grade rules) {
-    var nonFormationFits = new ArrayList<FitReader>();
+    var geometry = new ArrayList<FitReader>();
     for (var saved : fits) {
       var fit = saved.fit();
       var formation = saved.require();
-      if (formation.isPresent()) {
-        var decoded = formation.get();
-        rules.formation(decoded.rows(), decoded.openings(), fit.subject(ground));
-      } else {
-        nonFormationFits.add(fit);
+      if (formation.isEmpty()) {
+        geometry.add(fit);
+        continue;
+      }
+      var decoded = formation.get();
+      var subject = fit.subject(ground);
+      var outside = rules.formation(decoded.rows(), decoded.openings(), subject);
+      if (outside.isPresent() && outside.get().isWholeFormation()) {
+        throw outside.get().refusal(fit.element().name(), subject);
       }
     }
-    return nonFormationFits;
+    return new Fitted(geometry);
   }
 
   /// Repairs and smooths intact ground, shapes the land, then pins basin beds to that candidate.

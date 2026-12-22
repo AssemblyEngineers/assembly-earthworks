@@ -1004,17 +1004,23 @@ final class CapturedWorld {
   Name registerFormation(String name, Formation.Builder formation) throws IOException {
     var bytes = new ByteArrayOutputStream();
     formation.writeTo(bytes);
+    return registerFormationFile(name, bytes.toByteArray());
+  }
+
+  /// Registers the bytes of a formation file as they are, which may not be a valid formation.
+  Name registerFormationFile(String name, byte[] file) {
     var fit = new Name(name);
     named.put(
         fit,
         proxy(
             Element.class,
             (method, args) -> {
-              if (!method.equals("dataFile")) {
-                throw new AssertionError(method);
+              if (method.equals("name")) {
+                return fit;
               }
+              assertEquals("dataFile", method);
               requireMember(args, "formation");
-              return ByteBuffer.wrap(bytes.toByteArray());
+              return ByteBuffer.wrap(file.clone());
             }));
     return fit;
   }

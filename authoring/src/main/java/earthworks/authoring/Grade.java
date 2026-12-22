@@ -1,6 +1,5 @@
 package earthworks.authoring;
 
-import static earthworks.authoring.Ground.cell;
 import static earthworks.authoring.Ground.name;
 
 import java.math.BigInteger;
@@ -221,33 +220,38 @@ final class Grade {
   }
 
   /// Installs fitted pins and face cuts from one declared fit that has no openings.
-  void formation(List<Formation.Row> rows, StopSubject subject) {
-    formation(rows, List.of(), subject);
+  Optional<OutsideRows> formation(List<Formation.Row> rows, StopSubject subject) {
+    return formation(rows, List.of(), subject);
   }
 
-  /// Installs fitted pins, face cuts and openings from one declared fit.
-  void formation(List<Formation.Row> rows, List<Formation.Opening> openings, StopSubject subject) {
-    pinFittedRows(rows, subject);
+  /// Installs fitted pins, face cuts and openings from one declared fit, in the columns that the
+  /// Areas cover. A row or opening in any other column has no effect: this earthwork surveys no
+  /// ground there to pin or to check it against.
+  ///
+  /// @return the rows that are outside, or empty when every row is inside
+  Optional<OutsideRows> formation(
+      List<Formation.Row> rows, List<Formation.Opening> openings, StopSubject subject) {
+    var outside = pinFittedRows(rows, subject);
     for (var opening : openings) {
-      mergeOpening(opening, subject);
+      int column = surveyedGround.at(opening.x(), opening.z());
+      if (column >= 0) {
+        mergeOpening(opening, column, subject);
+      }
     }
+    return OutsideRows.of(outside, rows.size());
   }
 
-  /// Pins each fitted column at its top and records its clearance and faces.
-  private void pinFittedRows(List<Formation.Row> rows, StopSubject subject) {
+  /// Pins each fitted column at its top and records its clearance and faces. Returns the rows that
+  /// no Area covers, which pin nothing. A stop numbers a row by its place among all of them.
+  private List<Formation.Row> pinFittedRows(List<Formation.Row> rows, StopSubject subject) {
+    var outside = new ArrayList<Formation.Row>();
     int rowNumber = 0;
     for (var row : rows) {
       rowNumber++;
       int column = surveyedGround.at(row.x(), row.z());
       if (column < 0) {
-        throw new Refusal(
-                "Fitted surface data under Landforms to fit has a row outside Areas (row "
-                    + rowNumber
-                    + ", Y "
-                    + row.topY()
-                    + ").",
-                cell(row.x(), row.topY(), row.z()))
-            .at(subject);
+        outside.add(row);
+        continue;
       }
       isFittedFormation[column] = true;
       try {
@@ -262,11 +266,11 @@ final class Grade {
             .at(subject);
       }
     }
+    return outside;
   }
 
   /// Each fitted column can hold one inclusive opening band. Identical requests share that band.
-  private void mergeOpening(Formation.Opening opening, StopSubject subject) {
-    int column = surveyedGround.at(opening.x(), opening.z());
+  private void mergeOpening(Formation.Opening opening, int column, StopSubject subject) {
     requireClearableOpening(opening, column, subject);
 
     if (hasOpening[column]
