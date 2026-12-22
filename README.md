@@ -472,37 +472,37 @@ capture.
 After a plan, solve the structure and the earthwork again as before. `GroundHistory.open`
 judges each cell that the accepted solution only gave back by the block there:
 
-- At its original, the cell leaves the history.
 - At the block the accepted solve saw, it is given back again, as after a plan applied in
   part or not at all.
-- At other air or natural ground, such as the earthwork's, it leaves the history.
-- At any other block, its record waits. The solve neither restores it nor stops at it, and a
-  later solve judges it again. A write there follows the rules for a new cell and keeps the
-  saved original.
+- At its original, or other air or natural ground, it leaves the history.
+- At any other block, its record waits for a later solve. A write there is that of a new
+  cell, so dropping the cell again puts that block back.
 
-So an old block that changes before you apply, such as copper that oxidizes, is not removed
-and does not stop the structure's solve, though an earthwork that fits the structure stops
-at it as at any built block that nothing claims. A hole that a player digs there stays
-unless an earthwork fills it. Another structure's natural block on a vacated cell reads as
-ground too: removing that structure puts back what it found there, and nothing then removes
-that.
+So an old block that changes before you apply, such as copper that oxidizes, is not
+removed, though an earthwork that fits the structure stops at it as at any unclaimed built
+block. A hole that a player digs there stays unless an earthwork fills it. Another
+structure's natural block there reads as ground, and its log is taken as the original if
+this one draws over it, so either can outlast both structures. Apply only a plan made
+after the last solve you accepted, since an older plan's blocks can stay for good in cells
+that the newer solution gives back.
 
 A changed block at a cell the accepted solution writes still stops the solve. The air that
-stands in for one half of a plant is such a write, so a solve stops once ground is there.
-Roll that plan back to get out. A write of the original over the structure's own block, such
-as dirt over bricks where dirt was, is judged as a cell given back.
+stands in for one half of a plant is such a write, so roll back a plan that puts ground
+there. A write of the original over the structure's own block, such as dirt over bricks,
+is judged as a cell given back.
 
 Where the ground put on a vacated cell is the block the structure had there, air included,
-the structure keeps giving the cell back. If the earthwork later stops covering it, the next
-plan puts the saved original there, even where that is fill since removed. A moved structure
-has no way out. For a removed one, take it out of `fits` and delete the element with its
-solved files and store once every stage of the removal plan is applied. Rolling that plan
-back then needs those files, even if it is the newest.
+the structure keeps giving the cell back, and puts its original there if the earthwork
+later stops covering it, even fill since removed. A moved structure has no way out. For a
+removed one, take it out of `fits` and delete its element, solved files and store once
+every stage of the removal plan is applied. Rolling that plan back then needs those files,
+even if it is the newest.
 
-Otherwise `ae rollback` of the newest plan needs nothing more if you have accepted no solve
-since. After a later solve, also put back every solved file and store from when you made
-that plan. With the newer files, old blocks stay for good at cells the history has let go,
-and a solve can stop at a block the plan had changed in a cell the newer solution writes.
+Otherwise `ae rollback` of the newest plan needs nothing more if you have accepted no
+solve since. After a later solve, also put back every solved file and store from when you
+made that plan. With the newer files, old blocks stay for good at cells the history has
+let go and can stay at cells that wait, and a solve can stop at a block the plan had
+changed in a cell the newer solution writes.
 
 ### Compatibility
 
