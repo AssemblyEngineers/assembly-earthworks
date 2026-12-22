@@ -122,6 +122,13 @@ final class ClaimedCellsTest {
     return Ground.contains(box, cell.x(), cell.y(), cell.z());
   }
 
+  private static byte[] storedBytes(Solution solution) {
+    var data = solution.storeFiles().getFirst().data();
+    var bytes = new byte[data.remaining()];
+    data.get(bytes);
+    return bytes;
+  }
+
   private static IntactGround savedGround(Solution solution) {
     var store = solution.storeFiles().getFirst().data();
     return IntactGround.decode(store, solution.data(), 0, 12);
@@ -252,6 +259,29 @@ final class ClaimedCellsTest {
       assertEquals(8, version(solution));
       assertEquals(
           Optional.of(List.of("minecraft:oak_log")), over(solution, new Position(5, 4, 5)));
+    }
+
+    @Test
+    void treeBlocksGivenBackInACutGiveTheSameAnswerOnEverySolve() throws Exception {
+      var log = new Position(5, 4, 5);
+      var leaves = new Position(4, 4, 5);
+      fit(platform(3).giveBack(5, 5, 4, 4, DIRT).giveBack(4, 5, 4, 4, DIRT));
+      world.captureBlock(log, "minecraft:oak_log");
+      world.captureBlock(leaves, "minecraft:oak_leaves");
+
+      var first = solved(world.solve());
+      world.acceptProposal(first);
+      var second = solved(world.solve());
+      world.acceptProposal(second);
+      var third = solved(world.solve());
+
+      for (var again : List.of(second, third)) {
+        assertArrayEquals(bytes(first), bytes(again));
+        assertArrayEquals(storedBytes(first), storedBytes(again));
+      }
+      assertEquals(8, version(third));
+      assertEquals(Optional.of(List.of("minecraft:oak_log")), over(third, log));
+      assertEquals(Optional.of(List.of("minecraft:oak_leaves")), over(third, leaves));
     }
 
     @Test

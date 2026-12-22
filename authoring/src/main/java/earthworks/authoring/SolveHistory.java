@@ -305,7 +305,9 @@ final class SolveHistory {
   }
 
   /// A planting guard needs accepted ownership as well as the permission and exact state checked by
-  /// touch. A placement that consumes the cut still uses its own guard.
+  /// touch. A claimed cell never takes one: the tree state there is the structure's, so the cell
+  /// stays guarded as given back on every solve. A placement that consumes the cut still uses its
+  /// own guard.
   private void recordCut(Ground survey, Layered row, Set<Cell> placementCells) {
     if (row.targetY() >= row.intactY()) return;
     var column = acceptedOriginals.columns.get(key(row.x(), row.z()));
@@ -316,6 +318,7 @@ final class SolveHistory {
       boolean ordinary = cutAllows(survey, captured.block());
       if (!needsGuard(survey, cell, captured, ordinary) || placementCells.contains(cell)) continue;
       if (previous != null
+          && survey.claim(cell.x(), cell.y(), cell.z()).isEmpty()
           && !captured.equals(column.original(cell.y()))
           && matchesFormerPlanting(cell, captured, previous)) {
         sourceGuards.add(new SourceGuard(cell, captured));
