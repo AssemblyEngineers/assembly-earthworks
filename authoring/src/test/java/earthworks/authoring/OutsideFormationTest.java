@@ -108,6 +108,15 @@ final class OutsideFormationTest {
     }
 
     @Test
+    void aStopNumbersItsRowAmongAllOfThem() throws Exception {
+      fitRoad(Formation.builder().column(1, 5, 9, 0).column(8, 5, RAISED, 0));
+
+      var reason = stop(world.solve()).reason();
+
+      assertTrue(reason.endsWith(" See fitted surface row 2 under Landforms to fit."), reason);
+    }
+
+    @Test
     void aClaimOnTheBoundaryHidesTheStructureFromTheSurvey() throws Exception {
       world.captureBlock(8, 6, 5, "minecraft:stone_bricks");
       fitRoad(Formation.builder().hold(8, 5, 6, 6, originalState(Ground.AIR)));
