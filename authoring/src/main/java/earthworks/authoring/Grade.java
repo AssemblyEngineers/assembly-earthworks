@@ -294,9 +294,10 @@ final class Grade {
 
   /// Checks that Earthworks may clear every cell of the opening under the fitted surface.
   ///
-  /// A cell of the band must be air, or natural ground that lies at or below the intact surface and
-  /// that the work may write. Anything else, such as vegetation, a fluid or a structure, stops the
-  /// job at that cell.
+  /// A cell of the band must be air, a dry plant, or natural ground that lies at or below the
+  /// intact surface, and the work must be able to write what it takes. Anything else, such as a
+  /// built block, a fluid or a waterlogged plant, stops the job at that cell. Vegetation clearing
+  /// later decides whether the plants and trees here can be taken.
   private void requireClearableOpening(Formation.Opening opening, int column, StopSubject subject) {
     int intactY = surveyedGround.intactTopY[column];
     if (opening.fromY() < surveyedGround.minY) {
@@ -332,8 +333,12 @@ final class Grade {
 
     for (int y = opening.fromY(); y <= opening.toY(); y++) {
       String block = surveyedGround.block(column, y);
+      boolean isDryPlant =
+          Forest.organism(block)
+              && !surveyedGround.waterAt(
+                  surveyedGround.worldX[column], y, surveyedGround.worldZ[column]);
       boolean isClearable =
-          Ground.air(block) || y <= intactY && surveyedGround.natural.contains(block);
+          Ground.air(block) || isDryPlant || y <= intactY && surveyedGround.natural.contains(block);
       if (!isClearable) {
         throw surveyedGround
             .stop(

@@ -337,6 +337,10 @@ final class TerrainCheck {
         if (clear != null) {
           throw stopped(cell, "An opening clear has no ground to remove.");
         }
+        // A plant taken from below the surface leaves an excavation, as the ground does.
+        if (y <= row.intactY() && !air(surveyedGround.block(column, y))) {
+          verifyDryExcavation(column, y, "opening");
+        }
         continue;
       }
       if (clear == null ? !exact.sources().contains(cell) : !expectedClear(clear, existing)) {
