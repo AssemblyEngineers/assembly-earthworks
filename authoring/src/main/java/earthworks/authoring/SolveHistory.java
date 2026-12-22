@@ -77,14 +77,20 @@ final class SolveHistory {
   }
 
   /// Opens an earthwork's history beside its own solved payload.
-  static SolveHistory openForSolve(Problem problem, StoreJob job) {
-    return open(problem, job, name("solved"), true);
+  static SolveHistory openForSolve(Problem problem, StoreJob job, List<Formation.Claim> claims) {
+    return open(problem, job, name("solved"), true, claims);
   }
 
   /// Admits accepted originals only with their matching payload and captured height range. Only an
   /// earthwork's payload holds the footprint and planting evidence that [AcceptedSolution] reads. A
   /// dependent's payload has its own layout, so its digest is all that binds it to the history.
-  static SolveHistory open(Problem problem, StoreJob job, Name solved, boolean earthworkPayload) {
+  /// Only an earthwork has fitted structures, so a dependent passes no claims.
+  static SolveHistory open(
+      Problem problem,
+      StoreJob job,
+      Name solved,
+      boolean earthworkPayload,
+      List<Formation.Claim> claims) {
     Element element = problem.element();
     var accepted = job.accepted();
     boolean hasSolved = element.has(solved);
@@ -117,7 +123,7 @@ final class SolveHistory {
       var intact = IntactGround.decode(accepted.get(), payload, minY, maxY);
       var acceptedSolution = earthworkPayload ? new AcceptedSolution(payload) : null;
       if (acceptedSolution != null) {
-        acceptedSolution.releaseCompletedRetirements(intact);
+        acceptedSolution.releaseCompletedRetirements(intact, claims);
       }
       return new SolveHistory(intact, job, acceptedSolution, problem);
     } catch (IllegalArgumentException invalidHistory) {
@@ -397,8 +403,9 @@ final class SolveHistory {
         .at(rules.solvedSubject());
   }
 
-  /// An unclaimed cell that already equals its original needs no write permission or history. For a
-  /// pending restoration, retain the exact predecessor that this solve witnessed there.
+  /// An unwritten cell that already equals its original needs no write permission or history,
+  /// unless a claim names another block for it. For a pending restoration, retain the exact
+  /// predecessor that this solve witnessed there.
   private List<Restoration> planRestorations(HistoryRules rules) {
     var restorations = new ArrayList<Restoration>();
     var columns = acceptedOriginals.columns.entrySet().iterator();
@@ -425,7 +432,9 @@ final class SolveHistory {
         }
         var original = column.original(y);
         var captured = state(x, y, z);
-        if (isOriginal(rules, original, captured)) {
+        // A structure that gives the cell back restores the block it claims. Where that is not this
+        // element's original, only a restoration here puts the original back in the same plan.
+        if (isOriginal(rules, original, captured) && !claimsAnother(rules, x, y, z, original)) {
           writes.remove();
           continue;
         }
@@ -468,10 +477,13 @@ final class SolveHistory {
       column = column.withOriginal(rules.minY(), y, original);
       acceptedOriginals.columns.put(columnKey, column);
     }
-    // A held cell's block belongs to the structure and is no evidence of what this element left
-    // there. Witnessing the original means that a block still standing after its claim is gone is
-    // reported as a change, not restored over.
-    var witnessed = held(rules, x, y, z) ? original : captured;
+    // A block in a held cell that history cannot account for is the structure's, and is no evidence
+    // of what this element left there. Witnessing the original means that such a block still
+    // standing after its claim is gone is reported as a change, not restored over.
+    var cell = Cell.fromWorldCoordinates(x, y, z);
+    boolean structures =
+        held(rules, x, y, z) && !isAccounted(rules, cell, original, captured, previous);
+    var witnessed = structures ? original : captured;
     column.writes().put(y, new Write(target, witnessed));
     return witnessed;
   }
@@ -479,6 +491,12 @@ final class SolveHistory {
   private static boolean held(HistoryRules rules, int x, int y, int z) {
     var claim = rules.claim(x, y, z);
     return claim.isPresent() && claim.get().holding() == Formation.Holding.HELD;
+  }
+
+  private static boolean claimsAnother(
+      HistoryRules rules, int x, int y, int z, BlockState original) {
+    var claim = rules.claim(x, y, z);
+    return claim.isPresent() && !claim.get().original().equals(original);
   }
 
   /// Initializes the complete column runs required by the store format.
@@ -525,10 +543,9 @@ final class SolveHistory {
       BlockState captured,
       Write previous) {
     verifyRestorable(x, y, z, original);
+    var cell = Cell.fromWorldCoordinates(x, y, z);
     if (rules.claim(x, y, z).isPresent()
-        || isOriginal(rules, original, captured)
-        || matchesAcceptedWrite(Cell.fromWorldCoordinates(x, y, z), captured, original, previous)
-        || matchesSettledWrite(rules, captured, previous)) {
+        || isAccounted(rules, cell, original, captured, previous)) {
       return;
     }
 
@@ -543,6 +560,15 @@ final class SolveHistory {
                 + ".",
             cell(x, y, z))
         .at(rules.solvedSubject());
+  }
+
+  /// Whether the captured state is the original, or what an accepted write of this element or the
+  /// game after it left there.
+  private boolean isAccounted(
+      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+    return isOriginal(rules, original, captured)
+        || matchesAcceptedWrite(cell, captured, original, previous)
+        || matchesSettledWrite(rules, captured, previous);
   }
 
   private static boolean isOriginal(HistoryRules rules, BlockState original, BlockState captured) {
@@ -615,7 +641,7 @@ final class SolveHistory {
     return alternatives;
   }
 
-  private static String describe(BlockState state) {
+  static String describe(BlockState state) {
     return state.block() + (state.properties().isEmpty() ? "" : " " + state.properties());
   }
 }

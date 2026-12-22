@@ -35,6 +35,7 @@ final class ClaimedCellsTest {
   private static final BlockState STONE = originalState("minecraft:stone");
   private static final String BRICKS = "minecraft:stone_bricks";
   private static final Position FILLED = new Position(5, 6, 5);
+  static final int NO_PLATFORM = 0;
 
   private final CapturedWorld world = new CapturedWorld();
 
@@ -43,9 +44,10 @@ final class ClaimedCellsTest {
     world.allowSlopes(1);
   }
 
-  private static Formation.Builder platform(int top) {
+  /// A road platform of nine columns around (5, 5), or nothing for [#NO_PLATFORM].
+  static Formation.Builder platform(int top) {
     var formation = Formation.builder();
-    for (int x = 4; x <= 6; x++) {
+    for (int x = 4; top != NO_PLATFORM && x <= 6; x++) {
       for (int z = 4; z <= 6; z++) {
         formation.column(x, z, top, 3);
       }
@@ -263,8 +265,44 @@ final class ClaimedCellsTest {
       fit(Formation.builder().giveBack(5, 5, 6, 6, DIRT));
 
       var retired = solved(world.solve());
+      world.acceptProposal(retired);
+      var again = solved(world.solve());
 
-      assertEquals(Optional.empty(), over(retired, FILLED));
+      assertArrayEquals(bytes(retired), bytes(again));
+      assertEquals(Optional.of(List.of(Ground.AIR)), over(again, FILLED));
+    }
+
+    @Test
+    void retiredCutUnderTheStructuresStoneOutranksItsRestoration() throws Exception {
+      // The cut to Y 2 removes the stone at Y 3, and the structure then builds with stone there.
+      var wall = new Position(5, 3, 5);
+      world.fitRoadOnly(platform(2));
+      var cut = solved(world.solve());
+      world.apply(cut).forEach(world::captureBlock);
+      world.acceptProposal(cut);
+      world.captureBlock(wall, "minecraft:stone");
+      fit(Formation.builder().giveBack(5, 5, 3, 3, AIR));
+
+      var retired = solved(world.solve());
+      world.acceptProposal(retired);
+      var again = solved(world.solve());
+
+      assertArrayEquals(bytes(retired), bytes(again));
+      assertEquals("minecraft:stone", world.apply(again).get(wall));
+    }
+
+    @Test
+    void cellGivenBackIsRestoredWhenItsFitIsRemovedBeforeThePlan() throws Exception {
+      var cell = new Position(5, 4, 5);
+      fit(platform(3).giveBack(5, 5, 4, 4, DIRT));
+      world.captureBlock(cell, BRICKS);
+      world.acceptProposal(solved(world.solve()));
+      world.fitNothing();
+
+      var removed = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(BRICKS)), over(removed, cell));
+      assertEquals("minecraft:dirt", world.apply(removed).get(cell));
     }
   }
 
@@ -329,6 +367,32 @@ final class ClaimedCellsTest {
       var stop = stop(world.solve());
 
       assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    }
+
+    @Test
+    void groundItAppliedUnderAHeldClaimStaysItsOwnOnceTheClaimIsGone() throws Exception {
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      var top = new Position(5, 7, 5);
+      // Raising the platform changes the target there. This proposal is accepted and never applied.
+      fit(platform(8).hold(5, 5, 7, 7, GRASS));
+      world.acceptProposal(solved(world.solve()));
+      fit(platform(8));
+
+      var raised = solved(world.solve());
+
+      assertEquals("minecraft:dirt", world.apply(raised).get(top));
+    }
+
+    @Test
+    void heldCellWhoseOriginalNoWriteMayReplaceNeedsNoGuard() throws Exception {
+      world.allowShoreChange();
+      world.captureBlock(5, 5, 5, "minecraft:kelp");
+      fit(platform(7).hold(5, 5, 5, 5, originalState("minecraft:kelp")));
+
+      solved(world.solve());
     }
 
     @Test

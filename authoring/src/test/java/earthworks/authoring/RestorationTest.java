@@ -106,7 +106,7 @@ final class RestorationTest {
         retiredColumn, new IntactGround.Column(original, new TreeMap<>(Map.of(5, noOp))));
     var legacy = IntactGround.decode(ground.encode(payload), payload, 0, 12);
 
-    new AcceptedSolution(payload).releaseCompletedRetirements(legacy);
+    new AcceptedSolution(payload).releaseCompletedRetirements(legacy, List.of());
 
     assertEquals(Map.of(5, noOp, 7, awaitingRestore), legacy.columns.get(activeColumn).writes());
     assertFalse(legacy.columns.containsKey(retiredColumn));

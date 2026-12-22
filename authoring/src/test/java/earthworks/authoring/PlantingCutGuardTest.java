@@ -90,7 +90,8 @@ final class PlantingCutGuardTest {
     var ground = storedWrites(Map.of(5, new IntactGround.Write(GRASS, GRASS)));
     var failure =
         assertThrows(
-            IllegalArgumentException.class, () -> accepted.releaseCompletedRetirements(ground));
+            IllegalArgumentException.class,
+            () -> accepted.releaseCompletedRetirements(ground, List.of()));
     assertTrue(
         failure.getMessage().contains("a source guard predecessor is not a water source"),
         failure::getMessage);
@@ -132,11 +133,42 @@ final class PlantingCutGuardTest {
     var ground = storedWrites(Map.of(5, noOp, 6, noOp));
     var accepted = new AcceptedSolution(ByteBuffer.wrap(payload));
 
-    accepted.releaseCompletedRetirements(ground);
+    accepted.releaseCompletedRetirements(ground, List.of());
 
     assertEquals(Set.of(5), ground.columns.get(Ground.key(4, 5)).writes().keySet());
     assertEquals(TRUNK, accepted.plantingCutPredecessor(PLANTED_CELL));
     assertEquals(Map.of(), accepted.plantingPlacements());
+  }
+
+  @Test
+  void heldCellTakesNoPlantingGuardSoTheAnswerStaysOnceTheStructureStands() throws Exception {
+    world.raisedPadAt(4, 4);
+    world.captureBlock(4, 5, 5, TRUNK.block());
+    var planting = new Placement(PLANTED_CELL, BARE_LOG);
+    var payload =
+        ByteBuffer.wrap(encode(List.of(CUT), List.of(), List.of(planting), List.of(), List.of()));
+    accept(payload, Map.of(5, new IntactGround.Write(TRUNK, GRASS)));
+    var pier = Formation.builder().hold(4, 5, 5, 5, GRASS);
+    world.fitFormations(world.registerFormation("pier", pier));
+    var standing = assertInstanceOf(Solution.class, world.solve());
+
+    world.captureBlock(4, 5, 5, "minecraft:stone_bricks");
+    var built = assertInstanceOf(Solution.class, world.solve());
+
+    assertEquals(standing.data(), built.data());
+  }
+
+  /// Accepts a payload together with the saved ground that binds to it.
+  private void accept(ByteBuffer payload, Map<Integer, IntactGround.Write> writes)
+      throws IOException {
+    var store = storedWrites(writes).encode(payload);
+    world.acceptProposal(
+        new Solution(
+            SOLVED,
+            payload,
+            "",
+            List.of(),
+            List.of(new StoreFile(CapturedStore.ground(GRADE), store))));
   }
 
   @Test
@@ -165,14 +197,7 @@ final class PlantingCutGuardTest {
     world.raisedPadAt(4, 4);
     world.captureBlock(4, 5, 5, TRUNK.block());
     var payload = ByteBuffer.wrap(encode(rows, List.of(), placements, List.of(), List.of()));
-    var store = storedWrites(Map.of(5, previous)).encode(payload);
-    world.acceptProposal(
-        new Solution(
-            SOLVED,
-            payload,
-            "",
-            List.of(),
-            List.of(new StoreFile(CapturedStore.ground(GRADE), store))));
+    accept(payload, Map.of(5, previous));
 
     var stopped = assertInstanceOf(Stopped.class, world.solve());
 
