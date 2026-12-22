@@ -34,17 +34,23 @@ final class AcceptedSolution {
     this.payload = payload.asReadOnlyBuffer();
   }
 
-  /// Whether the payload is complete and has a type and version that this reader knows. It makes
-  /// the same checks in the same order as the lowerer, which refuses any other payload as stale so
-  /// that a solve can replace it.
-  static boolean readable(ByteBuffer solved) {
-    ByteBuffer data;
+  /// Whether the payload is all there: long enough for its type and version, with a checksum that
+  /// passes. Whatever wrote it, the saved ground beside it holds the digest of these bytes.
+  static boolean intact(ByteBuffer solved) {
     try {
-      data = verifiedBody(solved);
+      return verifiedBody(solved).remaining() > WORD;
     } catch (IllegalArgumentException damaged) {
       return false;
     }
-    if (data.remaining() <= WORD || data.getInt() != AEWS_MAGIC) return false;
+  }
+
+  /// Whether the payload is intact and of a type and version that this reader knows. It makes the
+  /// same checks in the same order as the lowerer, which refuses any other payload as stale so that
+  /// a solve can replace it.
+  static boolean readable(ByteBuffer solved) {
+    if (!intact(solved)) return false;
+    var data = verifiedBody(solved);
+    if (data.getInt() != AEWS_MAGIC) return false;
 
     int version = Byte.toUnsignedInt(data.get());
     return version >= UNIFORM_VERSION && version <= LAYERED_CLAIM_GUARDS_VERSION;

@@ -122,8 +122,9 @@ public final class GroundHistory {
   /// The height range of the site bounds is part of the store. A store saved under another range
   /// cannot be loaded.
   ///
-  /// When the solved payload fails your own check, so that your lowerer refuses it as stale, call
-  /// [#openWithoutDigestCheck] instead.
+  /// A payload that was written whole still matches its store, whether or not you can read it, so a
+  /// complete payload of a type or version that you do not know comes here too. Only for one that
+  /// is incomplete or has a wrong checksum, call [#openWithoutDigestCheck] instead.
   ///
   /// @param problem the dependent's solve
   /// @param solved the dependent's solved data-file member, whose payload the store binds to
@@ -140,17 +141,17 @@ public final class GroundHistory {
   }
 
   /// Loads the accepted history as [#open] does, without comparing the digest that binds the store
-  /// to the solved payload. It lets a solve replace a payload that the dependent can no longer
-  /// read.
+  /// to the solved payload. It lets a solve replace a payload that is damaged.
   ///
-  /// Call it only when the payload at `solved` fails your own check of its type, its version, its
-  /// completeness or its checksum. Your lowerer refuses the same payloads as `stale_solution`,
-  /// since the Engine runs no solver while a lowerer refuses in other words. Earthworks cannot read
-  /// your payload and takes your answer on trust.
+  /// Call it only when the payload at `solved` is incomplete or has a wrong checksum, so that its
+  /// digest means nothing. Your lowerer refuses such a payload as `stale_solution`, since the
+  /// Engine runs no solver while a lowerer refuses in other words. Earthworks cannot read your
+  /// payload and takes your answer on trust.
   ///
-  /// Do not call it for a payload that passes your check. A digest that does not match then means
-  /// that one of the two files was restored without the other, and [#open] stops. Do not call it to
-  /// get past another stop of [#open] either, which this gives too.
+  /// Do not call it for a complete payload, including one whose type or version you do not know, as
+  /// after a downgrade. Its store holds its digest, and a digest that does not match means that one
+  /// of the two files was restored without the other, where [#open] stops. Do not call it to get
+  /// past another stop of [#open] either, which this gives too.
   ///
   /// The store is the only record left of what the structure replaced. A block that does not fit
   /// its cell there stops the solve, but nothing shows that the store came from the same solve as
@@ -159,7 +160,7 @@ public final class GroundHistory {
   /// payload could show to be yours.
   ///
   /// @param problem the dependent's solve
-  /// @param solved the dependent's solved data-file member, whose payload cannot be read
+  /// @param solved the dependent's solved data-file member, whose payload is damaged
   /// @param store the dependent's own store file
   /// @param replaceable block IDs this structure may replace beyond natural ground
   /// @return the history of this solve
@@ -167,8 +168,7 @@ public final class GroundHistory {
   ///   of Earthworks, or the capture misses a cell being given back
   public static GroundHistory openWithoutDigestCheck(
       Problem problem, Name solved, StoreName store, Collection<String> replaceable) {
-    return load(
-        problem, solved, store, replaceable, SolveHistory.SavedSolution.UNREADABLE_DEPENDENT);
+    return load(problem, solved, store, replaceable, SolveHistory.SavedSolution.DAMAGED_DEPENDENT);
   }
 
   private static GroundHistory load(

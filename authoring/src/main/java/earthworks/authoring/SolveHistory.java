@@ -60,9 +60,10 @@ final class SolveHistory {
   private final IntactGround acceptedOriginals;
   private final StoreJob job;
   private final AcceptedSolution acceptedSolution;
-  // Set when an earthwork has a solved payload that cannot be read. The evidence in it then counts
-  // as absent: no legacy record is released as finished and no tree is taken for earlier planting.
-  private final boolean lostEvidence;
+  // The accepted writes beside a solved payload of an earthwork that cannot be read, as they stood
+  // before this solve replaced any. The evidence in such a payload counts as absent: no legacy
+  // record is released as finished and no tree is taken for earlier planting.
+  private final Map<Cell, Write> writesWithoutEvidence = new HashMap<>();
   private final PlantingPredecessors acceptedPlantings;
   private final DefaultBlockStates defaults;
   // Job-local membership keeps the first captured-state check separate from persisted history.
@@ -88,20 +89,25 @@ final class SolveHistory {
     this.acceptedOriginals = acceptedOriginals;
     this.job = job;
     this.acceptedSolution = acceptedSolution;
-    this.lostEvidence = lostEvidence;
+    if (lostEvidence) {
+      for (var cell : trackedCells()) {
+        var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+        writesWithoutEvidence.put(cell, column.writes().get(cell.y()));
+      }
+    }
     acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
     defaults = new DefaultBlockStates(problem);
   }
 
   /// What the history may take from the solved payload beside it.
   enum SavedSolution {
-    /// An earthwork's own. The history binds to it and [AcceptedSolution] reads it, unless it
-    /// cannot be read, in which case neither happens.
+    /// An earthwork's own. The history binds to it while it is intact, and [AcceptedSolution] reads
+    /// it while it is readable.
     EARTHWORK,
     /// A dependent's. Its layout is its own, so the digest is all that binds it to the history.
     DEPENDENT,
-    /// A dependent's that failed the dependent's own check, so it binds nothing.
-    UNREADABLE_DEPENDENT
+    /// A dependent's that is incomplete or has a wrong checksum, so it binds nothing.
+    DAMAGED_DEPENDENT
   }
 
   /// Opens an earthwork's history beside its own solved payload.
@@ -110,11 +116,12 @@ final class SolveHistory {
   }
 
   /// Admits accepted originals only with their solved payload beside them and at the captured
-  /// height range. The payload must also match by digest, except where it cannot be read. The store
-  /// is then the only record of what was replaced, and each of its cells is still checked against
-  /// the capture. Only an earthwork's payload holds the footprint and planting evidence that
-  /// [AcceptedSolution] reads, and only an earthwork has fitted structures, so a dependent passes
-  /// no claims.
+  /// height range. The payload must also match by digest unless it is incomplete or has a wrong
+  /// checksum. Any other payload was written whole, so the store beside it holds its digest whether
+  /// or not this solver reads it. Without the match, the store is the only record of what was
+  /// replaced, and each of its cells is still checked against the capture. Only an earthwork's
+  /// payload holds the footprint and planting evidence that [AcceptedSolution] reads, and only an
+  /// earthwork has fitted structures, so a dependent passes no claims.
   static SolveHistory open(
       Problem problem,
       StoreJob job,
@@ -134,7 +141,9 @@ final class SolveHistory {
 
     var payload = element.dataFile(solved);
     boolean lostEvidence = kind == SavedSolution.EARTHWORK && !AcceptedSolution.readable(payload);
-    boolean compared = kind != SavedSolution.UNREADABLE_DEPENDENT && !lostEvidence;
+    boolean compared =
+        kind == SavedSolution.DEPENDENT
+            || kind == SavedSolution.EARTHWORK && AcceptedSolution.intact(payload);
     var intact =
         savedGround(
             accepted.get(), compared ? Optional.of(payload) : Optional.empty(), minY, maxY, bounds);
@@ -612,15 +621,25 @@ final class SolveHistory {
     if (rules.guardsPredecessor(captured) && !unchanged) {
       return Optional.of(new SourceGuard(cell, captured));
     }
-    throw explainLostEvidence(cannotReplace(rules, cell, captured, target), original, captured);
+    var refused = cannotReplace(rules, cell, captured, target);
+    // The payload could have shown a planting here, or the pending removal of one.
+    var write = writesWithoutEvidence.get(cell);
+    boolean undecided =
+        write != null
+            && !captured.equals(original)
+            && (isTreeOf(write.target(), captured)
+                || CLEAR.equals(write.target()) && Forest.vanillaTreeBlock(captured.block()));
+    throw undecided ? explainLostEvidence(refused) : refused;
   }
 
-  /// Only the Saved solution identifies earlier planting, so without it a stop on a tree block that
-  /// is not the saved original says how to get that evidence back.
-  private Refusal explainLostEvidence(Refusal refused, BlockState original, BlockState captured) {
-    if (!lostEvidence || captured.equals(original) || !Forest.vanillaTreeBlock(captured.block())) {
-      return refused;
-    }
+  private static boolean isTreeOf(BlockState recorded, BlockState captured) {
+    return recorded.block().equals(captured.block()) && Forest.vanillaTreeBlock(captured.block());
+  }
+
+  /// Only the Saved solution identifies earlier planting. A stop on a block that it could have
+  /// identified says how to get it back. Elsewhere the saved ground has already answered, and
+  /// following that advice would gain nothing.
+  private static Refusal explainLostEvidence(Refusal refused) {
     return refused.withReason(
         "Restore the Saved solution and Saved ground from version control. The Saved solution cannot"
             + " be read, so Earthworks cannot tell whether it planted this block. "
@@ -812,7 +831,11 @@ final class SolveHistory {
                     + ".",
                 cell(x, y, z))
             .at(rules.solvedSubject());
-    throw explainLostEvidence(changed, original, captured);
+    // A saved prediction is compared alone, so only a write without one leaves the question open.
+    var write = writesWithoutEvidence.get(cell);
+    boolean undecided =
+        write != null && write.applied().isEmpty() && isTreeOf(write.target(), captured);
+    throw undecided ? explainLostEvidence(changed) : changed;
   }
 
   /// Whether the captured state is the original, or what an accepted write of this element or the
