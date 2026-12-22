@@ -117,22 +117,24 @@ final class ReplacedPlantTest {
     assertEquals(Ground.AIR, at(crown));
   }
 
-  /// A formation's opening removes ground, not a plant, so it takes only the block the survey saw.
+  /// A formation's opening removes ground by the same rule, so it takes the block that a cut left.
   @Test
-  void openingStopsAtGroundThatTheEarthworkRewrote() throws Exception {
+  void openingTakesGroundThatTheEarthworkRewrote() throws Exception {
     world.allowSlopes(1);
     world.fitFormations(world.registerFormation("pier", Formation.builder().column(5, 5, 2, 3)));
-    plan(assertInstanceOf(Solution.class, world.solve()));
+    var cut = plan(assertInstanceOf(Solution.class, world.solve()));
+    var rewritten = new Position(5, 1, 5);
+    assertEquals("minecraft:dirt", at(rewritten));
     world.fitFormations(
         world.registerFormation(
             "pier", Formation.builder().column(5, 5, 4, 3).opening(5, 5, 1, 2)));
 
-    var stopped = assertInstanceOf(Stopped.class, world.solve());
+    var opened = plan(assertInstanceOf(Solution.class, world.solve()));
 
-    var stop = stopped.stops().getFirst();
-    assertEquals(
-        "The planned change cannot replace minecraft:dirt with minecraft:air.", stop.reason());
-    assertEquals(Ground.cell(5, 1, 5), stop.box());
+    assertEquals(Ground.AIR, at(rewritten));
+    rollBack(opened);
+    rollBack(cut);
+    assertEquals("minecraft:stone", at(rewritten));
   }
 
   @ParameterizedTest
