@@ -388,6 +388,13 @@ def verify_example(ae, site):
     solve_example(ae, site, inputs)
 
 
+def with_extra_byte(solution):
+    """A solved file whose payload breaks its format under a checksum that is right."""
+    start = 13 + struct.unpack_from(">I", solution, 9)[0]
+    payload = solution[start:-4] + b"\0"
+    return solution[:start] + payload + struct.pack(">I", zlib.crc32(payload))
+
+
 def restore_golden_design(site):
     """The old hand-written payload is for lowerer tests, never a saved interactive solve."""
     shutil.copyfile(FIXTURE / "grade.ae", site / "grade.ae")
@@ -1632,7 +1639,9 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
         assert_stale_plan(ae, site, plan[1:])
         docs.write_text(design)
         solved.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
-        rejected("AE3003", "checksum")
+        assert_stale_plan(ae, site, plan[1:])
+        solved.write_bytes(with_extra_byte(data))
+        rejected("AE3003", "Delete the Saved solution and Saved ground, then solve again.")
         solved.unlink()
         verify_terrace(ae, site, plan[1:])
 
