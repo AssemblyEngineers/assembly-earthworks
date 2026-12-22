@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,20 +41,21 @@ final class SavedFilesTest {
       new BlockState("minecraft:grass_block", Map.of("snowy", "false"));
   private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
   private static final BlockState TRUNK = new BlockState("minecraft:oak_log", Map.of("axis", "y"));
-  private static final String RESTORE_BOTH =
-      "Restore the Saved solution and Saved ground from version control.";
+  private static final String RESTORE_PAIR =
+      "Restore the Saved solution and Saved ground accepted for the last applied plan. Before"
+          + " restoring older ones, roll back the plans applied since.";
   private static final String MISMATCHED_PAIR =
-      "Restore the Saved solution and Saved ground from the same commit, then solve again. Saved"
-          + " ground could not be loaded with the Saved solution. Details: intact-ground store:"
-          + " does not match solved file";
+      RESTORE_PAIR
+          + " Saved ground could not be loaded with the Saved solution. Details: intact-ground"
+          + " store: does not match solved file";
   private static final String CHANGED = "This block changed since the Saved solution was accepted.";
   private static final String DAMAGED_GROUND =
-      RESTORE_BOTH
-          + " If you cannot, delete both and solve again. The blocks there now then count as"
-          + " original ground, so a later removal does not bring back what was first replaced. The"
-          + " Saved ground is damaged. Details: intact-ground store: ";
+      RESTORE_PAIR
+          + " If there is no pair to restore, delete both and solve again. The blocks there now then"
+          + " count as original ground, so a later removal does not bring back what was first"
+          + " replaced. The Saved ground is damaged. Details: intact-ground store: ";
   private static final String EXPLAINED =
-      RESTORE_BOTH
+      RESTORE_PAIR
           + " The Saved solution cannot be read, so Earthworks cannot tell whether it planted this"
           + " block. ";
   private static final String CANNOT_REMOVE_TRUNK =
@@ -237,8 +239,9 @@ final class SavedFilesTest {
       var stop = stopped();
 
       assertEquals(
-          "Update Earthworks, or restore the Saved solution and Saved ground from before that"
-              + " version wrote them. A later version of Earthworks wrote the Saved ground."
+          "Update Earthworks, or restore an older Saved solution and Saved ground after rolling"
+              + " back the plans applied since they were accepted. A later version of Earthworks"
+              + " wrote the Saved ground."
               + " Details: intact-ground store: version "
               + version,
           stop.summary());
@@ -271,8 +274,81 @@ final class SavedFilesTest {
     var stop = stopped();
 
     assertTrue(
-        stop.summary().startsWith("Restore the Saved ground paired with the Saved solution"),
-        stop::summary);
+        stop.summary().startsWith(RESTORE_PAIR + " The Saved ground is missing."), stop::summary);
+  }
+
+  @Test
+  void savedGroundWithoutItsSolutionStops() {
+    acceptPadAt(4);
+    world.removeAcceptedMember();
+
+    var stop = stopped();
+
+    assertTrue(
+        stop.summary().startsWith(RESTORE_PAIR + " The Saved solution is missing."), stop::summary);
+  }
+
+  /// The pair of the last applied plan gives everything back, with a damaged solved file too. An
+  /// older pair matches by digest and stops nothing, but its ground does not list what the later
+  /// plan wrote, so it gives everything back only once that plan is rolled back.
+  @Test
+  void onlyThePairOfTheLastAppliedPlanGivesEverythingBack() throws Exception {
+    var originals = new HashMap<Position, String>();
+    world.raisedPadAt(3);
+    var first = solved();
+    build(first, originals);
+    var afterFirst = captured(originals);
+    world.raisedPadsAt(3, 7);
+    var second = solved();
+    var changedBySecond = build(second, originals);
+    var built = captured(originals);
+    var beforeSecond = new HashMap<>(built);
+    for (var cell : changedBySecond.keySet()) {
+      beforeSecond.put(cell, afterFirst.getOrDefault(cell, originals.get(cell)));
+    }
+    var damaged = read(second.data(), UnreadableSolution.CHANGED_BYTE.damage);
+
+    assertEquals(0, leftAfterRemoval(second, built, originals));
+    var current = with(second, damaged, second.storeFiles().getFirst().data());
+    assertEquals(0, leftAfterRemoval(current, built, originals));
+    assertTrue(leftAfterRemoval(first, built, originals) > 0, "the older ground lists too little");
+    assertEquals(0, leftAfterRemoval(first, beforeSecond, originals));
+  }
+
+  /// Applies the plan of a solution to the capture, keeping the block that each cell held before
+  /// any plan.
+  private Map<Position, String> build(Solution solution, Map<Position, String> originals)
+      throws Exception {
+    var changed = world.apply(solution);
+    for (var cell : changed.keySet()) {
+      originals.putIfAbsent(cell, world.block(cell.x(), cell.y(), cell.z()));
+    }
+    changed.forEach(world::captureBlock);
+    world.acceptProposal(solution);
+    return changed;
+  }
+
+  private Map<Position, String> captured(Map<Position, String> cells) {
+    var blocks = new HashMap<Position, String>();
+    for (var cell : cells.keySet()) {
+      blocks.put(cell, world.block(cell.x(), cell.y(), cell.z()));
+    }
+    return blocks;
+  }
+
+  /// Removes the design beside an accepted pair over a capture, and counts the cells that do not
+  /// get their original block back.
+  private long leftAfterRemoval(
+      Solution accepted, Map<Position, String> capture, Map<Position, String> originals)
+      throws Exception {
+    capture.forEach(world::captureBlock);
+    world.removePads();
+    world.acceptProposal(accepted);
+    build(solved(), new HashMap<>());
+    var now = captured(originals);
+    return originals.keySet().stream()
+        .filter(cell -> !now.get(cell).equals(originals.get(cell)))
+        .count();
   }
 
   /// The saved solution is the only evidence that this element planted a tree, so without it the
@@ -339,39 +415,82 @@ final class SavedFilesTest {
     world.captureBlock(4, 5, 5, TRUNK.block());
     accept(payload, 5, TRUNK, new IntactGround.Write(TRUNK, GRASS));
     replaceSolution(world.accepted(), UnreadableSolution.LATER_VERSION);
-    var problem = world.problem();
-    var history = SolveHistory.openForSolve(problem, new CapturedStore(problem), List.of());
+    var history = history();
+    var cut = new Layered(4, 5, 5, 4, 0, List.of());
 
     var refused =
         assertThrows(
-            Refusal.class, () -> history.checkWrite(world.survey(), new Cell(4, 5, 5), AIR));
+            Refusal.class,
+            () ->
+                history.recordWritesAndPlanRestorations(
+                    world.survey(), List.of(cut), List.of(), List.of(), List.of()));
 
     assertEquals(CANNOT_REMOVE_TRUNK, refused.getMessage());
   }
 
-  /// A tree of another kind than the recorded one stands where planting was recorded without a
-  /// prediction. Only a record of that tree could have been evidence for it.
+  /// Only a cut asks the solved file about planting. The removal of a plant stops on a planted log
+  /// with a readable file too, so restoring files would gain nothing there.
+  @Test
+  void removalOfAPlantOnAPlantedLogStopsWithoutTheExplanation() throws IOException {
+    var payload = plantedCut();
+    world.captureBlock(4, 5, 5, TRUNK.block());
+    accept(payload, 5, new IntactGround.Write(TRUNK, GRASS));
+    replaceSolution(world.accepted(), UnreadableSolution.LATER_VERSION);
+    var history = history();
+    var plant = new Placement(new Cell(4, 5, 5), new BlockState("minecraft:short_grass", Map.of()));
+
+    var refused =
+        assertThrows(
+            Refusal.class,
+            () ->
+                history.recordWritesAndPlanRestorations(
+                    world.survey(), List.of(), List.of(plant), List.of(), List.of()));
+
+    assertEquals(CANNOT_REMOVE_TRUNK, refused.getMessage());
+  }
+
+  /// The explanation is given only where the file could have accepted the block that stands:
+  /// planting of that block, without a prediction, whose state the file fills in or whose leaf
+  /// distance it recomputes. A solve meets an original tree in a cut before it asks the history, so
+  /// these cases ask the history.
   @ParameterizedTest
   @CsvSource({
-    "minecraft:oak_log, minecraft:oak_log, false, true",
-    "minecraft:oak_log, minecraft:birch_log, false, false",
-    "minecraft:oak_log, minecraft:oak_log, true, false",
-    "minecraft:grass_block, minecraft:oak_log, false, false",
-    "minecraft:basalt, minecraft:basalt, false, false",
+    "oak_log, oak_log[axis=y], false, false, true, true",
+    "oak_leaves[distance=1], oak_leaves[distance=3], false, false, true, true",
+    "oak_log[axis=y], oak_log[axis=x], false, false, true, false",
+    "oak_leaves[distance=1], oak_leaves[distance=3], true, false, true, false",
+    "oak_leaves[distance=1], oak_leaves[distance=3], false, true, true, false",
+    "oak_log, birch_log[axis=y], false, false, true, false",
+    "grass_block, oak_log[axis=y], false, false, true, false",
+    "basalt, basalt[axis=x], false, false, true, false",
+    "oak_log, oak_log[axis=x], false, false, false, false",
   })
   void changedBlockIsExplainedOnlyWhereTheSolutionCouldHaveDecided(
-      String recorded, String captured, boolean predicted, boolean explained) throws IOException {
+      String recorded,
+      String captured,
+      boolean predicted,
+      boolean overItself,
+      boolean lost,
+      boolean explained)
+      throws IOException {
     var payload = plantedCut();
-    // The captured axis differs from the record's, so that the two never match by themselves.
-    world.captureState(new Position(4, 5, 5), new BlockState(captured, axis(captured, "x")));
-    var target = new BlockState(recorded, axis(recorded, "y"));
+    world.captureState(new Position(4, 5, 5), state(captured));
+    var target = state(recorded);
     var write = new IntactGround.Write(target, GRASS);
-    accept(payload, 5, predicted ? write.withApplied(target) : write);
-    replaceSolution(world.accepted(), UnreadableSolution.LATER_VERSION);
+    var original = overItself ? target : GRASS;
+    accept(payload, 5, original, predicted ? write.withApplied(target) : write);
+    if (lost) {
+      replaceSolution(world.accepted(), UnreadableSolution.LATER_VERSION);
+    }
+    var history = history();
 
-    var stop = stopped();
+    var refused =
+        assertThrows(
+            Refusal.class, () -> history.checkPredecessor(world.survey(), new Cell(4, 5, 5)));
 
-    assertTrue(stop.summary().startsWith(explained ? EXPLAINED + CHANGED : CHANGED), stop::summary);
+    assertTrue(
+        refused.getMessage().startsWith(explained ? EXPLAINED + CHANGED : CHANGED),
+        refused::getMessage);
   }
 
   /// The footprint in the solution shows that a legacy record is a finished restoration. Without it
@@ -440,8 +559,16 @@ final class SavedFilesTest {
     }
   }
 
-  private static Map<String, String> axis(String block, String axis) {
-    return block.endsWith("_log") || block.endsWith("basalt") ? Map.of("axis", axis) : Map.of();
+  private SolveHistory history() {
+    var problem = world.problem();
+    return SolveHistory.openForSolve(problem, new CapturedStore(problem), List.of());
+  }
+
+  /// A vanilla block written as `name` or `name[property=value]`.
+  private static BlockState state(String written) {
+    var parts = written.split("[\\[=\\]]");
+    var properties = parts.length == 1 ? Map.<String, String>of() : Map.of(parts[1], parts[2]);
+    return new BlockState("minecraft:" + parts[0], properties);
   }
 
   private void damageGround(Solution accepted, UnaryOperator<byte[]> damage) {

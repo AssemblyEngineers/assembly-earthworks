@@ -487,6 +487,15 @@ final class CapturedWorld {
     return pad;
   }
 
+  void raisedPadsAt(int first, int second) {
+    raisedPadAt(first);
+    members.put("pads", List.of(Ground.cell(first, PAD_TOP, 5), Ground.cell(second, PAD_TOP, 5)));
+  }
+
+  void removePads() {
+    members.remove("pads");
+  }
+
   void captureBlock(int x, int y, int z, String block) {
     captureBlock(new Position(x, y, z), block);
   }
@@ -575,6 +584,11 @@ final class CapturedWorld {
     assertEquals(1, solution.storeFiles().size());
     acceptedGround = solution.storeFiles().getFirst();
     acceptSolution(solution);
+  }
+
+  /// Leaves the saved ground without its solved file.
+  void removeAcceptedMember() {
+    members.remove("solved");
   }
 
   void clearAcceptedSolution() {
