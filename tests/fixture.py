@@ -1714,6 +1714,120 @@ CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writ
 WATER_YS = (-62, -61)
 
 
+# A road along X 1 to 14 at Z 7 to 9 over the plain, whose top dirt block is at Y -61. It is raised
+# a block near each end and six over the middle, which no earthwork covers.
+LONG_ROAD = {
+    (x, z): -55 if 6 <= x <= 9 else -60 if x in (2, 3, 12, 13) else -61
+    for x in range(1, 15)
+    for z in range(7, 10)
+}
+LONG_ROAD_ENDS = {
+    # The earthwork's Area in X, the columns that it raises and the box of the rows outside it.
+    "west": ((0, 5), (2, 3), "from 6 -61 7 to 14 -55 9"),
+    "east": ((10, 15), (12, 13), "from 1 -61 7 to 9 -55 9"),
+}
+
+
+def assert_both_ends_stale(ae, site, inputs):
+    """A plan refuses the earthworks at both ends of the road."""
+    event = run(ae, site, "plan", *inputs, expect=1)[-1]
+    assert event["event"] == "refused" and event["reason"] == "needs_solve", event
+    stale = sorted(
+        f["name"] for f in event["findings"] if f["code"] == "AE3005" and f["cause"] == "stale"
+    )
+    assert stale == sorted(LONG_ROAD_ENDS), event
+
+
+def verify_long_road(runtime, target, road_jar):
+    """An earthwork at each end of a long road fits all of it and shapes its own end.
+
+    The road's formation holds rows that neither earthwork covers. Each solve report counts the rows
+    outside its Areas, both plans apply together, and a change to any row makes both earthworks
+    stale, while solving them again gives the edits that their own rows ask for.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = road_site(ae, target, Path(tmp), road_jar)
+        inputs = selectors(site, "stone")
+
+        def road(rows):
+            stations = [[x, y, z] for (x, z), y in sorted(rows.items())]
+            (site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
+            result = run(
+                ae, site, "solve", "road", "--component", "roadfixture", "--solver", "stations",
+                *inputs,
+            )[-1]["result"]
+            assert result["outcome"] == "done", result
+            accept_fixture(site, result, "road", "formation", "roadfixture")
+
+        def accept_end(end, result, box):
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            report = f" Fit 1, road: 27 of 42 rows are outside the Areas, {box}."
+            assert result["report"]["summary"].endswith(report), result["report"]
+            accept_fixture(site, result, end, "solved", "earthworks")
+            return solved_payload(site, end, "solved")
+
+        def solve_end(end):
+            result = run(
+                ae, site, "solve", end, "--component", "earthworks", "--solver", "earthwork",
+                *inputs,
+            )[-1]["result"]
+            return accept_end(end, result, LONG_ROAD_ENDS[end][2])
+
+        def planned():
+            event = run(ae, site, "plan", *inputs)[-1]
+            assert event["event"] == "finished", event
+            # The fixture road lowers no forms, so its only finding is that it wrote nothing.
+            assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+            return planned_changes(site / event["path"])
+
+        for end, ((west, east), _, _) in LONG_ROAD_ENDS.items():
+            (site / f"{end}.ae").write_text(
+                f"earthwork {end} {{\n"
+                f"  areas = [{{ box = {{ min = [{west},-64,5] max = [{east},-52,11] }} }}]\n"
+                "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
+            )
+        road(LONG_ROAD)
+        before = {end: solve_end(end) for end in LONG_ROAD_ENDS}
+        changes = planned()
+        raised = {
+            (x, z) for _, columns, _ in LONG_ROAD_ENDS.values() for x in columns for z in (7, 8, 9)
+        }
+        assert {(x, z) for x, _, z in changes} == raised, sorted(changes)
+        assert all(changes[x, -60, z] == DIRT for x, z in raised), changes
+        print("long road: an earthwork at each end solves and plans", len(changes), "cells")
+
+        # One byte of the Y of a row that neither earthwork covers, in the accepted formation alone.
+        formation = site / "data/solved/road.formation"
+        accepted = formation.read_bytes()
+        low_byte = accepted.index(b"AEFM\1") + 9 + 20 * sorted(LONG_ROAD).index((8, 8)) + 11
+        edited = bytearray(accepted)
+        edited[low_byte] ^= 1
+        formation.write_bytes(edited)
+        assert_both_ends_stale(ae, site, inputs)
+        formation.write_bytes(accepted)
+        assert planned() == changes
+
+        # The road moves over the middle and at one column of the east end, far from the west one.
+        road({**LONG_ROAD, (8, 8): -54, (13, 8): -61})
+        assert_both_ends_stale(ae, site, inputs)
+        refused = run(
+            ae, site, "solve", "west", "--component", "earthworks", "--solver", "earthwork",
+            *inputs, expect=1,
+        )[-1]
+        assert refused["event"] == "refused" and refused["result"] is None, refused
+        moved = {"west": "from 6 -61 7 to 14 -54 9", "east": "from 1 -61 7 to 9 -54 9"}
+        after = {}
+        for result in run(ae, site, "solve", "--stale", *inputs)[-1]["review"]:
+            solved = result["edit"]["documentChanges"][0]
+            end = solved["designUri"].rsplit("/", 1)[-1].removesuffix(".ae")
+            after[end] = accept_end(end, result, moved[end])
+        assert answer(after["west"]) == answer(before["west"]), "the west earthwork's edits changed"
+        assert answer(after["east"]) != answer(before["east"]), "the east earthwork missed its row"
+        assert {(x, z) for x, _, z in planned()} == raised - {(13, 8)}
+        print("long road: a change at the far end makes both stale, and one review solves them")
+
+
 def engine_band(runtime, low, high, corners):
     """The columns of the Engine's walked path band, from the pinned runtime's own extension API."""
     out = subprocess.run(
@@ -1877,6 +1991,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_opening_after_build(runtime, site, road_jar)
             verify_opening_through_cave_plants(runtime, site, road_jar)
             verify_structure_where_a_plant_was_cleared(runtime, site, road_jar)
+            verify_long_road(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
