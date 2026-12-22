@@ -244,7 +244,7 @@ final class SolverTest {
       var check = new TerrainCheck(ground, world.grading(ground));
       var outside = new SolvedWriter.Layered(20, 5, GRASS_TOP, GRASS_TOP + 1, 0, List.of());
 
-      var failure = assertThrows(Ground.Refusal.class, () -> check.verify(List.of(outside)));
+      var failure = assertThrows(Refusal.class, () -> check.verify(List.of(outside)));
 
       assertEquals("No Area covers the terrain change at X 20, Z 5.", failure.getMessage());
       assertEquals(
@@ -258,7 +258,7 @@ final class SolverTest {
       var check = new TerrainCheck(ground, world.grading(ground));
       var emptyFill = new SolvedWriter.Layered(5, 5, GRASS_TOP, GRASS_TOP + 1, 0, List.of());
 
-      var failure = assertThrows(Ground.Refusal.class, () -> check.verify(List.of(emptyFill)));
+      var failure = assertThrows(Refusal.class, () -> check.verify(List.of(emptyFill)));
 
       assertTrue(
           failure.getMessage().contains("The fill has a gap below its surface."),
@@ -273,7 +273,7 @@ final class SolverTest {
       var check = new TerrainCheck(ground, world.grading(ground));
       var dryCut = new SolvedWriter.Layered(5, 5, GRASS_TOP, GRASS_TOP - 1, 0, List.of());
 
-      var failure = assertThrows(Ground.Refusal.class, () -> check.verify(List.of(dryCut)));
+      var failure = assertThrows(Refusal.class, () -> check.verify(List.of(dryCut)));
 
       assertTrue(
           failure.getMessage().contains("The cut touches water, lava or another wet block."),
@@ -294,7 +294,7 @@ final class SolverTest {
       var sand = new BlockState("minecraft:sand", Map.of());
       var oldBerm =
           new SolvedWriter.Layered(5, 5, 5, 6, 0, List.of(new SolvedWriter.Run(5, 6, sand)));
-      var soilFailure = assertThrows(Ground.Refusal.class, () -> check.verify(List.of(oldBerm)));
+      var soilFailure = assertThrows(Refusal.class, () -> check.verify(List.of(oldBerm)));
       assertTrue(
           soilFailure.getMessage().contains("The soil should use minecraft:grass_block"),
           soilFailure.getMessage());
@@ -324,7 +324,7 @@ final class SolverTest {
       var ground = world.survey();
       var check = new TerrainCheck(ground, world.grading(ground));
 
-      var refusal = assertThrows(Ground.Refusal.class, () -> check.verify(oldRows));
+      var refusal = assertThrows(Refusal.class, () -> check.verify(oldRows));
 
       assertTrue(refusal.getMessage().startsWith("The soil should use"), refusal.getMessage());
     }
@@ -529,7 +529,7 @@ final class SolverTest {
       Arrays.fill(grade.terraceSlopeByColumn, new Rational(1, 3));
       var check = new TerrainCheck(ground, grade);
       Arrays.fill(grade.terraceSlopeByColumn, null);
-      var refusal = assertThrows(Ground.Refusal.class, () -> check.verify(rows));
+      var refusal = assertThrows(Refusal.class, () -> check.verify(rows));
 
       assertTrue(
           refusal.getMessage().startsWith("The terrain exceeds the Terrace slope of 1/3."),
@@ -708,8 +708,7 @@ final class SolverTest {
       grade.water = new WaterBodies(ground);
       grade.formation(List.of(new Formation.Row(5, 5, 5, 1, 0)), ground.subject("fits"));
       var refusal =
-          assertThrows(
-              Ground.Refusal.class, () -> grade.water.add(shape, 5, grade, ground.intactTopY));
+          assertThrows(Refusal.class, () -> grade.water.add(shape, 5, grade, ground.intactTopY));
       assertTrue(
           refusal.getMessage().contains("span from Urban Infrastructure"), refusal.getMessage());
     }
@@ -727,7 +726,7 @@ final class SolverTest {
       sources.removeLast();
       var missing =
           assertThrows(
-              Ground.Refusal.class,
+              Refusal.class,
               () ->
                   check.verify(
                       new TerrainEdits(rows, TerrainEdits.Vegetation.NONE, List.of(), sources),
@@ -755,7 +754,7 @@ final class SolverTest {
       var loweredBank = Materials.choose(ground, target, roadGrade);
       var gap =
           assertThrows(
-              Ground.Refusal.class,
+              Refusal.class,
               () ->
                   new TerrainCheck(ground, roadGrade)
                       .verify(

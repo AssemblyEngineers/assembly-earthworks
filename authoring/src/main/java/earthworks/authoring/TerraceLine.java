@@ -1,6 +1,5 @@
 package earthworks.authoring;
 
-import static earthworks.authoring.Ground.Refusal;
 import static earthworks.authoring.Ground.name;
 
 import java.util.BitSet;

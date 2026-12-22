@@ -34,8 +34,7 @@ class TerrainCheckProfileTest {
     }
     var rows = Materials.choose(ground, ground.intactTopY, grade);
 
-    var stop =
-        assertThrows(Ground.Refusal.class, () -> new TerrainCheck(ground, grade).verify(rows));
+    var stop = assertThrows(Refusal.class, () -> new TerrainCheck(ground, grade).verify(rows));
 
     var subject = Optional.of(ground.subject("fill_slope"));
     if (hasFace) {
@@ -82,8 +81,7 @@ class TerrainCheckProfileTest {
     surface[ground.at(2, 1)] = 7;
     var rows = Materials.choose(ground, surface, grade);
 
-    var stop =
-        assertThrows(Ground.Refusal.class, () -> new TerrainCheck(ground, grade).verify(rows));
+    var stop = assertThrows(Refusal.class, () -> new TerrainCheck(ground, grade).verify(rows));
 
     assertEquals(
         new Stop(
@@ -102,8 +100,7 @@ class TerrainCheckProfileTest {
     var grade = world.grading(ground);
     twoTerraces(grade);
 
-    var stop =
-        assertThrows(Ground.Refusal.class, () -> new TerrainCheck(ground, grade).verify(List.of()));
+    var stop = assertThrows(Refusal.class, () -> new TerrainCheck(ground, grade).verify(List.of()));
 
     if (secondHeight == 5) {
       assertEquals(
@@ -144,8 +141,7 @@ class TerrainCheckProfileTest {
     grade.hasPin[pinned] = true;
     grade.pinnedTopY[pinned] = 4;
 
-    var stop =
-        assertThrows(Ground.Refusal.class, () -> new TerrainCheck(ground, grade).verify(List.of()));
+    var stop = assertThrows(Refusal.class, () -> new TerrainCheck(ground, grade).verify(List.of()));
 
     if (pinnedX == 0) {
       assertEquals(

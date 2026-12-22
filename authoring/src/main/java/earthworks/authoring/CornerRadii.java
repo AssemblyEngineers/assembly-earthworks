@@ -1,6 +1,5 @@
 package earthworks.authoring;
 
-import earthworks.authoring.Ground.Refusal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -10,18 +9,20 @@ import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 
-/// The `radius` member of a channel, terrace edge, ridge or valley: one radius for each corner
-/// between the first and the last point, read as the Engine's
-/// [org.assemblyengine.extension.api.space.Path] takes it.
+/// The `radius` member of a line: one radius for each corner between the first and the last point,
+/// read as the Engine's [org.assemblyengine.extension.api.space.Path] takes it. Channels, terrace
+/// edges, ridges and valleys hold it, and a dependent's kind with a line can declare the same
+/// member.
 ///
 /// Every entry reaches the path as it was written. A list of the wrong length, a negative entry or
 /// one past the path's bound stops the solve at the member instead of being trimmed, padded or
 /// clamped.
-final class CornerRadii {
-  static final Name MEMBER = new Name("radius");
+public final class CornerRadii {
+  /// The member's name, which a kind declares as a list of integers.
+  public static final Name MEMBER = new Name("radius");
 
   /// The largest radius the Engine's walked path takes, 2 to the 25.
-  static final long MAX_RADIUS = 33_554_432;
+  public static final long MAX_RADIUS = 33_554_432;
 
   private CornerRadii() {}
 
@@ -31,14 +32,14 @@ final class CornerRadii {
   /// A line of fewer than two points has no corners between its ends and is given 0 at each point,
   /// so that the kind's own stop names its points.
   ///
-  /// @param element the line's element
+  /// @param element the line's element, whose kind declares [#MEMBER]
   /// @param points how many points the line has
   /// @param pointsLabel the Inspector label of the element's points, which the stop names
   /// @param where the box a stop concerns
   /// @return one radius for each point, for [Line#Line(List, List)]
   /// @throws Refusal when the entries do not match the inner corners, or one is below 0 or above
   ///   the path's bound
-  static List<Long> read(Element element, int points, String pointsLabel, Box where) {
+  public static List<Long> read(Element element, int points, String pointsLabel, Box where) {
     String elementName = element.name().text();
     int innerCorners = points - 2;
     if (innerCorners < 0 || !element.has(MEMBER)) {

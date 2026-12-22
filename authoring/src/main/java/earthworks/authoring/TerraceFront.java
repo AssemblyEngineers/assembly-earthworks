@@ -40,7 +40,7 @@ final class TerraceFront {
           Math.addExact(vertical, Math.multiplyExact(benchRunColumns, baseRisePerStep));
     } catch (ArithmeticException overflow) {
       var refusal =
-          new Ground.Refusal(
+          new Refusal(
               "The terrace grade exceeds its numeric limit with "
                   + baseLabel
                   + " "

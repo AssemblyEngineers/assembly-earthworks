@@ -8,7 +8,6 @@ import static earthworks.authoring.Ground.shortId;
 
 import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.Forest.Tree;
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SolvedWriter.Layered;
 import java.util.ArrayList;
 import java.util.HashMap;

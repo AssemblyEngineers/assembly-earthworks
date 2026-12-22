@@ -11,7 +11,6 @@ import static earthworks.authoring.Ground.key;
 import static earthworks.authoring.Ground.shortId;
 
 import earthworks.authoring.Forest.ForestCell;
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;

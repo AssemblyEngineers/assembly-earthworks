@@ -122,9 +122,10 @@ The individual checks can run on their own.
 | --- | --- |
 | `./gradlew fixtureTests` | Python tests for runtime selection, fixture publication, acceptance and session framing |
 | `./gradlew :engine:test :authoring:test` | Payloads, forms, grading, formations, openings, water and saved history without an installed runtime |
+| `./gradlew :roadAuthoring:test` | The [exports a dependent's solver uses](#check-radii-stop-and-read-site-settings), called from the road fixture without an installed runtime |
 | `./gradlew publicationTest` | [Stages the packages](#publish-a-release) and compares their jars with the assembled ones byte for byte, without an installed runtime |
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
-| `./gradlew planTest` | Runs the formation and legacy road examples, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
+| `./gradlew planTest` | Runs the formation and legacy road examples, solves the road fixture's structure for its settings and stops, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
 | `./gradlew restorationSchemaTest retainedValleyTest` | Exact restoration across registry schemas and guarded removal of former plantings in a retained valley |
 
@@ -272,6 +273,38 @@ modules from `build/api-repository/`. That directory holds no Engine APIs. A bui
 `-PapiRepository` names one directory for every API needs the `earthworks` and
 `earthworks-authoring` directories from `org/assemblyengine/` copied into it.
 
+### Check radii, stop and read site settings
+
+A dependent's solver can use the same radius check, stops and site settings as Earthworks.
+These exports are newer than 0.1.0.
+
+- [`CornerRadii.read`](authoring/src/main/java/earthworks/authoring/CornerRadii.java) reads
+  the `radius` member of a line and returns one radius for each point. Declare
+  `CornerRadii.MEMBER` on your kind as an optional list of integers and label it
+  **Corner radii**, the name the stop uses. A list of the wrong length, or an entry below `0`
+  or above `CornerRadii.MAX_RADIUS`, raises a `Refusal` that names the member.
+- [`Refusal`](authoring/src/main/java/earthworks/authoring/Refusal.java) holds a reason, an
+  inclusive box and, after `at`, the member to change. Catch it in your solver and return
+  `stopped()` as the outcome.
+- [`SiteDefaults.read(problem)`](authoring/src/main/java/earthworks/authoring/SiteDefaults.java)
+  reads the site's `earthworks` settings, including the clear and replant policy, for an
+  element of any component. The `read(element)` overload works for Earthworks' own kinds
+  alone, because an element resolves a setting against its own component.
+
+```java
+try {
+  var radii = CornerRadii.read(element, points.size(), "Path points", problem.bounds());
+  var clearing = SiteDefaults.read(problem).clearPolicy();
+  return propose(points, radii, clearing);
+} catch (Refusal refused) {
+  return refused.stopped();
+}
+```
+
+Here `propose` stands for your own solver. The road fixture's
+[structure](tests/road/authoring/src/main/java/fixture/road/authoring/Structure.java) is a
+complete one.
+
 ### Compatibility
 
 The public API is the exported package `earthworks.authoring`. Below 1.0, a patch release
@@ -388,6 +421,8 @@ earthwork grade {
 An unaccepted or unreadable formation stops the earthwork solve at the corresponding
 `fits` row. The [fixture check](tests/fixture.py) exercises both cases and loads the
 [road fixture](tests/road/) declared against extension API 0.5.11 and authoring API 0.2.0.
+That fixture also holds the structure that
+[checks radii, stops and reads site settings](#check-radii-stop-and-read-site-settings).
 
 ## Landscape work
 

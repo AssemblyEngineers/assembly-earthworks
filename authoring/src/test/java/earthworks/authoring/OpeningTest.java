@@ -139,8 +139,7 @@ final class OpeningTest {
       check.verify(planned, (x, y, z) -> WaterBodies.Climate.STABLE);
       var refusal =
           assertThrows(
-              Ground.Refusal.class,
-              () -> check.verify(edits, (x, y, z) -> WaterBodies.Climate.STABLE));
+              Refusal.class, () -> check.verify(edits, (x, y, z) -> WaterBodies.Climate.STABLE));
 
       assertTrue(refusal.getMessage().contains("conflicting edits"), refusal::getMessage);
       assertEquals(Ground.cell(4, BED_Y + 1, 5), refusal.box);
@@ -293,8 +292,7 @@ final class OpeningTest {
           ground.subject("fits"));
 
       var refusal =
-          assertThrows(
-              Ground.Refusal.class, () -> grade.water.add(channel, 5, grade, ground.intactTopY));
+          assertThrows(Refusal.class, () -> grade.water.add(channel, 5, grade, ground.intactTopY));
 
       assertTrue(refusal.getMessage().contains("is too low"), refusal::getMessage);
     }
@@ -311,8 +309,7 @@ final class OpeningTest {
           ground.subject("fits"));
 
       var refusal =
-          assertThrows(
-              Ground.Refusal.class, () -> grade.water.add(lake, 5, grade, ground.intactTopY));
+          assertThrows(Refusal.class, () -> grade.water.add(lake, 5, grade, ground.intactTopY));
 
       assertTrue(refusal.getMessage().contains("overlaps a fitted road"), refusal::getMessage);
     }
@@ -336,7 +333,7 @@ final class OpeningTest {
       var check = new TerrainCheck(ground, grade);
       var rows = Materials.choose(ground, grade.clamp(ground.intactTopY), grade);
 
-      var refusal = assertThrows(Ground.Refusal.class, () -> check.verify(rows));
+      var refusal = assertThrows(Refusal.class, () -> check.verify(rows));
 
       assertTrue(refusal.getMessage().contains("opening clear is missing"), refusal::getMessage);
       assertEquals(Ground.cell(5, 4, 5), refusal.box);
@@ -465,7 +462,7 @@ final class OpeningTest {
       var filled = new Layered(5, 5, 5, 10, 0, 6, 8, List.of(new Run(6, 10, dirt)));
       var check = new TerrainCheck(ground, grade);
 
-      var refusal = assertThrows(Ground.Refusal.class, () -> check.verify(List.of(filled)));
+      var refusal = assertThrows(Refusal.class, () -> check.verify(List.of(filled)));
 
       assertTrue(refusal.getMessage().contains("into an opening"), refusal::getMessage);
     }
@@ -484,7 +481,7 @@ final class OpeningTest {
       var shifted = new Layered(5, 5, 5, 10, 0, 6, 7, List.of(new Run(8, 10, dirt)));
       var check = new TerrainCheck(ground, grade);
 
-      var refusal = assertThrows(Ground.Refusal.class, () -> check.verify(List.of(shifted)));
+      var refusal = assertThrows(Refusal.class, () -> check.verify(List.of(shifted)));
 
       assertTrue(refusal.getMessage().contains("different opening"), refusal::getMessage);
     }
@@ -503,7 +500,7 @@ final class OpeningTest {
       var gapped = new Layered(5, 5, 5, 10, 0, 6, 8, List.of(new Run(10, 10, dirt)));
       var check = new TerrainCheck(ground, grade);
 
-      var refusal = assertThrows(Ground.Refusal.class, () -> check.verify(List.of(gapped)));
+      var refusal = assertThrows(Refusal.class, () -> check.verify(List.of(gapped)));
 
       assertTrue(refusal.getMessage().contains("gap below its surface"), refusal::getMessage);
     }

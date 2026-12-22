@@ -73,8 +73,7 @@ final class TerraceFlatWidthTest {
     var grade = world.grading(ground);
     int[] surface = ground.intactTopY.clone();
 
-    var refused =
-        assertThrows(Ground.Refusal.class, () -> world.traceTerraces(ground, grade, surface));
+    var refused = assertThrows(Refusal.class, () -> world.traceTerraces(ground, grade, surface));
 
     assertWidthStop(refused.stop(), 2);
     assertEquals(Ground.cell(22, 6, 9), refused.stop().box());

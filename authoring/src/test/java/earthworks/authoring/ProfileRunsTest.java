@@ -47,7 +47,7 @@ final class ProfileRunsTest {
       assertTrue(check.lowers(), "the saved solution lowers");
       return;
     }
-    var refusal = assertThrows(Ground.Refusal.class, check::verify);
+    var refusal = assertThrows(Refusal.class, check::verify);
 
     var stop = refusal.stop();
     int destination = failure.destination();
@@ -78,7 +78,7 @@ final class ProfileRunsTest {
       PreparedCheck check;
       try {
         check = new Strip(profile, axis).prepare();
-      } catch (Ground.Refusal noDonor) {
+      } catch (Refusal noDonor) {
         // A changed patch without untouched ground beside it has no materials to save.
         continue;
       }
@@ -181,7 +181,7 @@ final class ProfileRunsTest {
       try {
         verify();
         return true;
-      } catch (Ground.Refusal refused) {
+      } catch (Refusal refused) {
         return refused.stop().reason().startsWith("The terrain exceeds the") ? false : null;
       }
     }

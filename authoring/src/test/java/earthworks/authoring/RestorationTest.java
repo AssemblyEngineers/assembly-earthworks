@@ -218,8 +218,7 @@ final class RestorationTest {
 
     var failure =
         assertThrows(
-            Ground.Refusal.class,
-            () -> check.verifyRestorations(footprint, List.of(RESTORE_GRASS)));
+            Refusal.class, () -> check.verifyRestorations(footprint, List.of(RESTORE_GRASS)));
 
     assertEquals(Ground.cell(4, 5, 5), failure.box);
     assertTrue(failure.getMessage().contains("conflicting edits"), failure::getMessage);

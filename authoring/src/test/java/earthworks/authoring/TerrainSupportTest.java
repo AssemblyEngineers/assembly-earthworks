@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.IntactGround.Column;
 import earthworks.authoring.IntactGround.Run;
 import earthworks.authoring.IntactGround.Write;

@@ -609,6 +609,74 @@ def run_studio_preview(runtime, site, scratch, probe, *arguments):
     )
 
 
+def road_site(ae, target, directory, road_jar):
+    """An empty copy of the fixture site that also uses the installed road fixture."""
+    site = directory / "site"
+    shutil.copytree(target, site)
+    for stale in ("grade.ae", "data"):
+        path = site / stale
+        shutil.rmtree(path) if path.is_dir() else path.unlink()
+    (site / "site.ae").write_text(
+        'site earthworks_gate {\n  language = 1\n  uses = ["earthworks", "roadfixture"]\n'
+        '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n'
+    )
+    run(ae, site, "component", "add", "--file", str(road_jar))
+    return site
+
+
+def verify_dependent_exports(runtime, target, road_jar):
+    """Another component's solver reads Earthworks' settings and stops as Earthworks does.
+
+    The road fixture's structure reads the site's vegetation policy for an element of its own kind,
+    checks its corner radii and raises a located refusal, all through the installed Earthworks jar.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = road_site(ae, target, Path(tmp), road_jar)
+        inputs = selectors(site, "stone")
+
+        def solve(members, settings="", expect=0):
+            (site / "gate.ae").write_text(f"fixture_structure gate {{ {members} }}\n{settings}")
+            return run(
+                ae, site, "solve", "gate", "--component", "roadfixture", "--solver", "structure",
+                *inputs, expect=expect,
+            )[-1]["result"]
+
+        turn = "points = [[2, -61, 2], [8, -61, 2], [8, -61, 8]]"
+        for settings, policy in (
+            ("", "clear = changed and replant = match"),
+            ("settings earthworks { clear = all replant = none }\n", "clear = all and replant = none"),
+        ):
+            result = solve(f"{turn} radius = [3]", settings)
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            assert result["report"]["summary"] == f"Structure laid with {policy}.", result
+            print("dependent solve:", result["report"]["summary"])
+
+        crossing = "points = [[2, -61, 4], [10, -61, 4], [10, -61, 9], [6, -61, 9], [6, -61, 1]]"
+        for members, reason, box, subject in (
+            (
+                f"{turn} radius = [-3]",
+                "Corner radius 1 for gate is -3 blocks. Use 0 for a sharp corner or a positive"
+                " radius.",
+                {"min": [0, -64, 0], "max": [15, 8, 15]},
+                {"element": "gate", "member": "radius", "row": 0},
+            ),
+            (
+                crossing,
+                "The structure's line crosses itself.",
+                {"min": [6, -61, 4], "max": [6, -61, 4]},
+                {"element": "gate", "member": "points"},
+            ),
+        ):
+            result = solve(members, expect=1)
+            assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], (
+                result
+            )
+            (stop,) = result["report"]["stops"]
+            assert stop == {"reason": reason, "box": box, "subject": subject}, stop
+            print("dependent stop:", json.dumps(stop, sort_keys=True))
+
+
 def verify_opening_crossing(runtime, target, road_jar):
     """A channel crosses a road through a hand-written opening, solved, accepted and planned for real.
 
@@ -618,17 +686,8 @@ def verify_opening_crossing(runtime, target, road_jar):
     The fill count must agree in the solve report, Studio preview and actual plan writes.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        site = Path(tmp) / "site"
         ae = runtime / "ae"
-        shutil.copytree(target, site)
-        for stale in ("grade.ae", "data"):
-            path = site / stale
-            shutil.rmtree(path) if path.is_dir() else path.unlink()
-        (site / "site.ae").write_text(
-            'site earthworks_gate {\n  language = 1\n  uses = ["earthworks", "roadfixture"]\n'
-            '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n'
-        )
-        run(ae, site, "component", "add", "--file", str(road_jar))
+        site = road_site(ae, target, Path(tmp), road_jar)
         inputs = crossing_world(site)
 
         stations = [[x, -58, z] for x in range(2, 8) for z in (5, 6)]
@@ -877,6 +936,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
         verify_curved_channel(runtime, site)
         if road_jar is not None:
             verify_opening_crossing(runtime, site, road_jar)
+            verify_dependent_exports(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)

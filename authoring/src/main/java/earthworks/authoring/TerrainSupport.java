@@ -2,7 +2,6 @@ package earthworks.authoring;
 
 import static earthworks.authoring.Ground.air;
 
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SolvedWriter.Restoration;
 import java.util.ArrayList;
 import java.util.Collections;

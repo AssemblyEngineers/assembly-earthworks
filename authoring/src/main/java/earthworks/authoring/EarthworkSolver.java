@@ -3,7 +3,6 @@ package earthworks.authoring;
 import static earthworks.authoring.Ground.name;
 import static earthworks.authoring.Ground.optionalBoxes;
 
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SolvedWriter.Layered;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -16,7 +15,6 @@ import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Solver;
-import org.assemblyengine.authoring.api.Stopped;
 import org.assemblyengine.authoring.api.StoreFile;
 import org.assemblyengine.extension.api.Element;
 
@@ -97,7 +95,7 @@ final class EarthworkSolver implements Solver {
           historyEdits.sourceGuards());
       return freeze(element, ground, edits, history, job, ByteBuffer.wrap(bytes.toByteArray()));
     } catch (Refusal refused) {
-      return new Stopped(refused.getMessage(), List.of(refused.stop()));
+      return refused.stopped();
     } catch (IOException impossible) {
       throw new UncheckedIOException(
           "Unable to encode the in-memory solution and history for earthwork "

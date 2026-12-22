@@ -7,7 +7,6 @@ import static earthworks.authoring.Ground.cell;
 import static earthworks.authoring.Ground.name;
 import static earthworks.authoring.Ground.shortId;
 
-import earthworks.authoring.Ground.Refusal;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Placement;
 import earthworks.authoring.SolvedWriter.Run;

@@ -100,7 +100,7 @@ final class GroundAreaCoverageTest {
     Box unrepresentable = box(overflow, 13, 0, overflow, 13, 0);
     world.declareAreas(List.of(Ground.cell(0, 0, 0), outsideSite, unrepresentable));
 
-    var stopped = assertThrows(Ground.Refusal.class, world::survey).stop();
+    var stopped = assertThrows(Refusal.class, world::survey).stop();
 
     assertEquals(outsideSite, stopped.box());
     assertEquals(subject("areas", 1), stopped.subject());
@@ -113,7 +113,7 @@ final class GroundAreaCoverageTest {
     Box invalid = box(0, 13, overflow, overflow, 13, overflow);
     world.declareAreas(List.of(Ground.cell(0, 0, 0), invalid));
 
-    var stopped = assertThrows(Ground.Refusal.class, world::survey).stop();
+    var stopped = assertThrows(Refusal.class, world::survey).stop();
 
     assertEquals(invalid, stopped.box());
     assertEquals(subject("areas", 1), stopped.subject());
@@ -127,7 +127,7 @@ final class GroundAreaCoverageTest {
     world.setSiteBounds(site);
     world.declareAreas(List.of(box(0, 0, 0, overflow, 0, 0)));
 
-    var stopped = assertThrows(Ground.Refusal.class, world::survey).stop();
+    var stopped = assertThrows(Refusal.class, world::survey).stop();
 
     assertEquals(site, stopped.box());
     assertTrue(stopped.subject().isEmpty());

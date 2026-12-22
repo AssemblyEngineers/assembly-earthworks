@@ -2,7 +2,6 @@ package earthworks.authoring;
 
 import static earthworks.authoring.Ground.name;
 
-import earthworks.authoring.Ground.Refusal;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.BitSet;

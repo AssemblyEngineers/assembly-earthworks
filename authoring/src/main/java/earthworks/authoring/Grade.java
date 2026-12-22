@@ -3,7 +3,6 @@ package earthworks.authoring;
 import static earthworks.authoring.Ground.cell;
 import static earthworks.authoring.Ground.name;
 
-import earthworks.authoring.Ground.Refusal;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
