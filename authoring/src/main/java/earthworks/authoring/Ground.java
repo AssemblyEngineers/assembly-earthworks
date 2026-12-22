@@ -224,7 +224,7 @@ final class Ground implements HistoryRules {
   private final AreaCoverage[] areaCoverage;
   private final WorldView intactWorld;
   private final SnapshotWorld capturedWorld;
-  private final SurveyClaims claims;
+  final SurveyClaims claims;
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
   // Without such a sample the level is Integer.MIN_VALUE; it is not a per-body water surface.
   int waterLevel = Integer.MIN_VALUE;

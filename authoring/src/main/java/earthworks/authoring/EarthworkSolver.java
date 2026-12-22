@@ -117,8 +117,11 @@ final class EarthworkSolver implements Solver {
   private record Fitted(List<FitReader> geometry, List<String> outsideReports) {}
 
   /// Installs formation pins in fit order before shaping the rest of the fitted geometry. A
-  /// formation whose rows are all outside the Areas stops the solve at its fit. One that has only
-  /// claims has no row to be outside.
+  /// formation with nothing that takes effect here, no row inside the Areas and no claim, stops the
+  /// solve at its fit. One with no rows at all has none to be outside and never stops.
+  ///
+  /// An opening needs no test of its own: a formation file holds none without a row in its column,
+  /// so an opening inside the Areas has a row inside too.
   private static Fitted applyFittedFormations(
       List<FitReader.Saved> fits, Ground ground, Grade rules) {
     var geometry = new ArrayList<FitReader>();
@@ -137,7 +140,7 @@ final class EarthworkSolver implements Solver {
         continue;
       }
       var name = fit.element().name();
-      if (outside.get().isWholeFormation()) {
+      if (outside.get().isWholeFormation() && !ground.claims.takesEffect(fit.row())) {
         throw outside.get().refusal(name, subject);
       }
       outsideReports.add(outside.get().report(fit.row(), name));
