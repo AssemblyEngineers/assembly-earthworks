@@ -1369,6 +1369,10 @@ TALL_PLANT_FAMILY = {
     "traits": {
         **PLANT_FAMILY["traits"],
         "support": [{"direction": "down", "when": {"half": "lower"}}],
+        "partner": [
+            {"direction": "up", "when": {"half": "lower"}},
+            {"direction": "down", "when": {"half": "upper"}},
+        ],
     },
 }
 # Plants on the plain, whose top dirt block is at Y -58, under the middle of the platform.
@@ -1491,17 +1495,34 @@ PLANTS_UNDER_ROAD = {
 }
 
 
-class RaisedRoad:
-    """A road fixture site whose earthwork fits a road raised over grass, tall grass and a tree."""
+SUGAR_CANE = {"block": "minecraft:sugar_cane", "properties": {}}
+# Under a road level with a plain whose top is at Y -57: the upper half of this tall grass and the
+# base of this sugar cane are the only parts that an opening from Y -62 to Y -60 holds.
+PLANTS_BESIDE_AN_OPENING = {
+    (7, -63, 7): {"block": TALL_GRASS, "properties": {"half": "lower"}},
+    (7, -62, 7): {"block": TALL_GRASS, "properties": {"half": "upper"}},
+    (8, -60, 7): SUGAR_CANE,
+    (8, -59, 7): SUGAR_CANE,
+}
 
-    def __init__(self, ae, target, directory, road_jar):
+
+class RaisedRoad:
+    """A road fixture site whose earthwork fits a road over plants, by default grass, tall grass and
+    a tree on the plain.
+    """
+
+    def __init__(
+        self, ae, target, directory, road_jar, plants=PLANTS_UNDER_ROAD, ground_y=-61
+    ):
         self.ae = ae
         self.site = road_site(ae, target, directory, road_jar)
         self.registry, untouched = world(
             self.site,
             "stone",
+            ground_y=ground_y,
             extra={
                 GRASS_PLANT["block"]: PLANT_FAMILY,
+                SUGAR_CANE["block"]: PLANT_FAMILY,
                 TALL_GRASS: TALL_PLANT_FAMILY,
                 OAK_LOG["block"]: tree_block({"axis": ["x", "y", "z"]}, {"axis": "y"}),
                 OAK_LEAF["block"]: tree_block(
@@ -1514,7 +1535,7 @@ class RaisedRoad:
                 ),
             },
         )
-        self.pristine = changed_capture(self.site, untouched, PLANTS_UNDER_ROAD)
+        self.pristine = changed_capture(self.site, untouched, plants)
         (self.site / "grade.ae").write_text(
             "earthwork grade {\n"
             "  areas = [{ box = { min = [0,-64,0] max = [15,-44,15] } }]\n"
@@ -1616,6 +1637,31 @@ def verify_opening_after_build(runtime, target, road_jar):
                 "opening after build: from Y", opening_from, len(changes),
                 "cells changed, embankment and first ground restored",
             )
+
+
+def verify_opening_through_cave_plants(runtime, target, road_jar):
+    """An opening under the ground takes each plant that it cuts whole.
+
+    The pinned Engine refuses a plan that leaves half of a two-block plant, or that takes the block
+    under a plant that it does not write.
+    """
+    level = -57
+    with tempfile.TemporaryDirectory() as tmp:
+        road = RaisedRoad(
+            runtime / "ae", target, Path(tmp), road_jar, PLANTS_BESIDE_AN_OPENING, level
+        )
+        culvert = [[x, -62, z] for x, z in RAISED_ROAD if x in (7, 8)]
+        road.publish(road.pristine, level, culvert, -60)
+        opened = road.earthwork(road.pristine)
+        changes = planned_changes(opened)
+        assert {cell: changes.get(cell) for cell in PLANTS_BESIDE_AN_OPENING} == {
+            cell: AIR for cell in PLANTS_BESIDE_AN_OPENING
+        }, changes
+
+        applied = changed_capture(road.site, road.pristine, changes)
+        assert planned_changes(road.earthwork(applied, "grade")) == {}
+        assert changed_capture(road.site, applied, replaced_states(opened)) == road.pristine
+        print("opening through cave plants:", len(changes), "cells changed, plants restored")
 
 
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
@@ -1785,6 +1831,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_claimed_cells(runtime, site, road_jar)
             verify_raised_formation(runtime, site, road_jar)
             verify_opening_after_build(runtime, site, road_jar)
+            verify_opening_through_cave_plants(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
