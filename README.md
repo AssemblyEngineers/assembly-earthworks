@@ -344,15 +344,27 @@ with the cell as its box and your solved member as its subject.
 - The captured block is natural, or is an earlier write of this structure that still matches
   the accepted record. Natural means the built-in rock and soil, the site's `extra_natural`
   blocks and the IDs you passed to `open`. A write of air also takes air. Any other write
-  also takes air and vanilla vegetation, which includes logs and leaves that a builder placed. A cell that already holds exactly its target is
-  accepted too, since the plan changes nothing there.
-- The block can be restored from its block state. One that can hold data is always refused,
-  as the captured block and as the target.
+  also takes air and vanilla vegetation, which includes logs and leaves that a builder
+  placed. A cell that already holds exactly its target is accepted too, since the plan
+  changes nothing there.
+- The block can be restored from its block state. A captured block that holds data is always
+  refused, and so is a vanilla target that can hold data.
 
 A target may leave out properties, which then take the registry's defaults. The plan and the
-game set how a wall, fence, pane, gate or stair joins its neighbors, so an earlier write still
-matches when only that changed. `finish` stops when the structure would cover, or give back,
-only one block of a two-block plant.
+game change some properties of a standing block, and a block still matches its record when only
+those changed. They are the ways a block joins its neighbors, the snow on it, a leaf's distance
+from a log, redstone power, and whether a door or gate is open. A rail that was laid another
+way does not match.
+
+`finish` stops when the structure would place only one block of a door or another two-block
+block, or would cover only one block of a standing plant. When the structure uncovers one block
+of a plant and still covers the other, the cell becomes air, and the plant comes back once both
+are uncovered.
+
+A solver cannot ask which values a property takes, or whether a modded block can hold data. A
+target that is wrong in either way passes the solve and the plan refuses it. The Engine then
+refuses the next solve for the same reason, so put back the solution and the store that you had
+before that solve.
 
 `finish` returns what your lowerer needs. Each written cell has one source guard, which names
 the block the solve captured there. Emit the write as a `Form.GuardedSolid` over that block ID
@@ -363,8 +375,8 @@ restoration names a cell the new design no longer writes. Put its `original` ove
 The store binds to your payload by digest and to the height of the site bounds. Keep the two
 together: a solve that finds only one of them, or two that do not match, stops. Every solve
 must write the whole structure, since a tracked cell that it leaves out is restored. If both
-files are deleted while the structure stands, the next solve takes the structure's own blocks
-for the original ground.
+files are deleted while the structure stands, the original ground is lost: the next solve takes
+the structure's own blocks for it, or stops at one that is not at its target.
 
 `originalBlock` reads the block at a cell from before the structure wrote there, for a
 solver that surveys under its own work. The solution goes stale when such a block

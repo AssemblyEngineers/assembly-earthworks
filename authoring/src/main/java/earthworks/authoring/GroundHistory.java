@@ -7,7 +7,6 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -71,10 +70,27 @@ public final class GroundHistory {
     }
   }
 
-  /// Properties the plan or the game sets from the neighbors of a wall, fence, pane, gate or stair.
-  /// No solver can predict them, so they are no evidence that something else changed the block.
-  private static final Set<String> NEIGHBOR_PROPERTIES =
-      Set.of("north", "east", "south", "west", "up", "in_wall", "shape");
+  private static final BlockState AIR = new BlockState(Ground.AIR, Map.of());
+
+  /// Properties that the plan or the game sets on a standing block: how it joins its neighbors, the
+  /// snow on it, its distance from a log, its redstone power, and whether a door or gate is open.
+  /// They are no evidence that something else replaced the block. A stair's `shape` also belongs
+  /// here, but a rail's does not, since it is the way the builder laid the rail.
+  private static final Set<String> SETTLED_PROPERTIES =
+      Set.of(
+          "north",
+          "east",
+          "south",
+          "west",
+          "up",
+          "down",
+          "in_wall",
+          "snowy",
+          "distance",
+          "power",
+          "powered",
+          "lit",
+          "open");
 
   private final Problem problem;
   private final StoreName store;
@@ -206,9 +222,13 @@ public final class GroundHistory {
   /// Records the writes and plans a restoration for every tracked cell that none of them claimed. A
   /// cell that already shows its original is released instead.
   ///
+  /// One half of a two-block plant cannot stand while the structure still covers the other. Its
+  /// cell becomes air and stays tracked, and both halves come back once neither is covered.
+  ///
   /// @return the restorations and source guards for the solved payload
   /// @throws Refusal if a vacated cell may not be restored, or changed since the saved solution was
-  ///   accepted, or if the change would leave half of a two-block plant
+  ///   accepted, if a write places one half of a two-block block, or if one would leave half of a
+  ///   standing one
   /// @throws IllegalStateException if called twice
   public Changes finish() {
     requireOpen();
@@ -245,52 +265,89 @@ public final class GroundHistory {
       var captured = history.record(rules, at, write.getValue());
       guards.add(new SourceGuard(position(at), captured));
     }
-    var restorations = new ArrayList<Restoration>();
-    for (var retired : history.finishFootprint(rules)) {
-      restorations.add(
-          new Restoration(position(retired.cell()), retired.predecessor(), retired.original()));
-    }
-    verifyWholeBlocks(guards, restorations);
-    return new Changes(restorations, guards);
-  }
-
-  /// A plan refuses a block that needs its other half and loses it. Covering one half must take the
-  /// other as well, and one half can be put back only when no write still covers the other.
-  private void verifyWholeBlocks(List<SourceGuard> guards, List<Restoration> restorations) {
-    var restored = new HashSet<Position>();
-    for (var restoration : restorations) {
-      restored.add(restoration.cell());
-      var other = otherHalf(restoration.cell(), restoration.original());
-      if (other.isPresent() && writes.containsKey(cellAt(other.get()))) {
-        throw halfLeft(restoration.cell(), restoration.original());
-      }
+    var retired = history.finishFootprint(rules);
+    var planned = new HashMap<Cell, BlockState>(writes);
+    for (var cell : retired) {
+      planned.put(cell.cell(), cell.original());
     }
     for (var guard : guards) {
-      var other = otherHalf(guard.cell(), guard.predecessor());
-      if (other.isPresent()
-          && !restored.contains(other.get())
-          && !writes.containsKey(cellAt(other.get()))) {
-        throw halfLeft(guard.cell(), guard.predecessor());
-      }
+      verifyWholeBlocks(guard, planned);
+    }
+    return new Changes(restorations(retired, planned), guards);
+  }
+
+  /// A plan refuses a write of one half without the other, and a write that takes one half and
+  /// leaves the other standing.
+  private void verifyWholeBlocks(SourceGuard guard, Map<Cell, BlockState> planned) {
+    var at = cellAt(guard.cell());
+    var target = planned.get(at);
+    if (isLoneHalf(at, target, planned)) {
+      throw new Refusal(
+              "The structure would place half of "
+                  + target.block()
+                  + " here. Place both of its blocks.",
+              new Box(guard.cell(), guard.cell()))
+          .at(rules.subject);
+    }
+    var covered = guard.predecessor();
+    var other = otherHalf(at, covered);
+    if (other.isEmpty() || planned.containsKey(other.get())) {
+      return;
+    }
+    var stays = history.capturedState(other.get());
+    if (completes(at, covered, stays) && !completes(at, target, stays)) {
+      throw new Refusal(
+              "The structure would leave half of "
+                  + covered.block()
+                  + ". Cover both of its blocks or neither.",
+              new Box(guard.cell(), guard.cell()))
+          .at(rules.subject);
     }
   }
 
-  /// Stairs and trapdoors have a half too, but theirs is top or bottom and stands by itself.
-  private static Optional<Position> otherHalf(Position at, BlockState state) {
-    return switch (state.properties().getOrDefault("half", "")) {
-      case "lower" -> Optional.of(new Position(at.x(), at.y() + 1, at.z()));
-      case "upper" -> Optional.of(new Position(at.x(), at.y() - 1, at.z()));
-      default -> Optional.empty();
-    };
+  /// Turns the restoration of a lone half into a removal and keeps its cell in the history, so that
+  /// the saved half is still there to put back with the other one.
+  private List<Restoration> restorations(
+      List<SolvedWriter.Restoration> retired, Map<Cell, BlockState> planned) {
+    var restorations = new ArrayList<Restoration>();
+    for (var cell : retired) {
+      var original = cell.original();
+      if (isLoneHalf(cell.cell(), original, planned)) {
+        history.record(rules, cell.cell(), AIR);
+        original = AIR;
+        if (Ground.air(cell.predecessor().block())) {
+          continue;
+        }
+      }
+      restorations.add(new Restoration(position(cell.cell()), cell.predecessor(), original));
+    }
+    return restorations;
   }
 
-  private Refusal halfLeft(Position cell, BlockState state) {
-    return new Refusal(
-            "The structure would leave half of "
-                + state.block()
-                + ". Cover both of its blocks or neither.",
-            new Box(cell, cell))
-        .at(rules.subject);
+  /// Whether a planned state is half of a block whose other cell will not hold the other half.
+  private boolean isLoneHalf(Cell at, BlockState state, Map<Cell, BlockState> planned) {
+    return otherHalf(at, state)
+        .filter(other -> {
+          var there = planned.get(other);
+          return !completes(at, state, there != null ? there : history.capturedState(other));
+        })
+        .isPresent();
+  }
+
+  /// Whether the state at the other cell of a half is its other half.
+  private static boolean completes(Cell at, BlockState half, BlockState there) {
+    return there.block().equals(half.block())
+        && otherHalf(at, half).flatMap(other -> otherHalf(other, there)).equals(Optional.of(at));
+  }
+
+  /// The cell that holds the other half of a door or a two-block plant. Stairs and trapdoors have a
+  /// half too, but theirs is top or bottom and stands by itself.
+  private static Optional<Cell> otherHalf(Cell at, BlockState state) {
+    return switch (state.properties().getOrDefault("half", "")) {
+      case "lower" -> Optional.of(new Cell(at.x(), at.z(), at.y() + 1));
+      case "upper" -> Optional.of(new Cell(at.x(), at.z(), at.y() - 1));
+      default -> Optional.empty();
+    };
   }
 
   private void requireOpen() {
@@ -390,14 +447,17 @@ public final class GroundHistory {
     }
 
     @Override
-    public boolean isPlacedForm(BlockState target, BlockState captured) {
-      return target.block().equals(captured.block())
-          && ownProperties(target).equals(ownProperties(captured));
+    public boolean isSettledForm(BlockState recorded, BlockState captured) {
+      return recorded.block().equals(captured.block())
+          && ownProperties(recorded).equals(ownProperties(captured));
     }
 
     private static Map<String, String> ownProperties(BlockState state) {
       var own = new HashMap<>(state.properties());
-      own.keySet().removeAll(NEIGHBOR_PROPERTIES);
+      own.keySet().removeAll(SETTLED_PROPERTIES);
+      if (own.containsKey("half")) {
+        own.remove("shape");
+      }
       return own;
     }
 

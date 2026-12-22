@@ -145,6 +145,11 @@ final class SolveHistory {
         : state(cell.x(), cell.y(), cell.z());
   }
 
+  /// The state that this solve captured at a cell.
+  BlockState capturedState(Cell cell) {
+    return state(cell.x(), cell.y(), cell.z());
+  }
+
   /// Uses the final targets and verified capture witnesses after restorations have been selected.
   void checkSupport(Problem problem, List<Restoration> restorations) {
     TerrainSupport.check(problem, acceptedOriginals, restorations, defaults);
@@ -327,14 +332,17 @@ final class SolveHistory {
         .ifPresent(sourceGuards::add);
   }
 
-  /// A guard miss is harmless when the cell is already at its target. A source that differs from
-  /// the saved original can only reach here through accepted predecessor evidence.
+  /// A guard miss is harmless when the cell is already at its target, or held it when this element
+  /// first claimed the cell and only the game changed it since. A source that is no longer the
+  /// saved original can only reach here through accepted predecessor evidence.
   private Optional<SourceGuard> requireGuard(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, BlockState target) {
-    if (captured.equals(target) && defaults.isExact(target)) {
+    boolean unchanged = isOriginal(rules, original, captured);
+    boolean atTarget = captured.equals(target) || unchanged && original.equals(target);
+    if (atTarget && defaults.isExact(target)) {
       return Optional.empty();
     }
-    if (rules.guardsPredecessor(captured) && !captured.equals(original)) {
+    if (rules.guardsPredecessor(captured) && !unchanged) {
       return Optional.of(new SourceGuard(cell, captured));
     }
     throw new Refusal(
@@ -369,7 +377,7 @@ final class SolveHistory {
         }
         var original = column.original(y);
         var captured = state(x, y, z);
-        if (original.equals(captured)) {
+        if (isOriginal(rules, original, captured)) {
           writes.remove();
           continue;
         }
@@ -455,9 +463,9 @@ final class SolveHistory {
       BlockState captured,
       Write previous) {
     verifyRestorable(x, y, z, original);
-    if (captured.equals(original)
+    if (isOriginal(rules, original, captured)
         || matchesAcceptedWrite(Cell.fromWorldCoordinates(x, y, z), captured, original, previous)
-        || matchesPlacedForm(rules, captured, original, previous)) {
+        || matchesSettledWrite(rules, captured, previous)) {
       return;
     }
 
@@ -474,12 +482,17 @@ final class SolveHistory {
         .at(rules.solvedSubject());
   }
 
-  /// A target equal to its original is no evidence that this element wrote the captured block.
-  private static boolean matchesPlacedForm(
-      HistoryRules rules, BlockState captured, BlockState original, Write previous) {
+  private static boolean isOriginal(HistoryRules rules, BlockState original, BlockState captured) {
+    return captured.equals(original) || rules.isSettledForm(original, captured);
+  }
+
+  /// The witness counts too, since a neighbor can change the old block before the accepted write is
+  /// applied.
+  private static boolean matchesSettledWrite(
+      HistoryRules rules, BlockState captured, Write previous) {
     return previous != null
-        && !previous.target().equals(original)
-        && rules.isPlacedForm(previous.target(), captured);
+        && (rules.isSettledForm(previous.target(), captured)
+            || rules.isSettledForm(previous.witnessed(), captured));
   }
 
   /// Neither the captured cell nor its original may need data a block state cannot restore.
