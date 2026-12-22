@@ -27,6 +27,11 @@ import org.assemblyengine.extension.api.space.Position;
 /// moved or redrawn structure gives back what it covered and replaces only natural ground and its
 /// own earlier blocks. It tracks ground with the code and store format that earthworks use.
 ///
+/// A cell that the accepted solution only put back stays in the history until a capture settles it.
+/// [#open] drops it when the capture shows its original, shows a block that the accepted solve did
+/// not see there, or shows that the plan was applied: every block that solution changed with a
+/// write stands. A dropped cell is like any other that the structure never wrote.
+///
 /// A solver opens one per solve, tells it every cell it will write, and calls [#finish()] once. It
 /// then writes the returned restorations and source guards into its own payload, and returns
 /// [#encode(ByteBuffer)] of that payload as a store file of the same solution. The payload and the
@@ -109,7 +114,8 @@ public final class GroundHistory {
   }
 
   /// Loads the accepted history, or starts an empty one when neither the solved member nor the
-  /// store file exists yet.
+  /// store file exists yet. Loading drops the cells that the capture settles, so it reads captured
+  /// blocks and every later call agrees on which cells are tracked.
   ///
   /// The height range of the site bounds is part of the store. A store saved under another range
   /// cannot be loaded.
@@ -120,7 +126,8 @@ public final class GroundHistory {
   /// @param replaceable block IDs this structure may replace beyond natural ground, which is the
   ///   built-in rock and soil and the site's `extra_natural` blocks
   /// @return the history of this solve
-  /// @throws Refusal if only one of the pair exists, the two do not match or the store is damaged
+  /// @throws Refusal if only one of the pair exists, the two do not match, the store is damaged or
+  ///   the capture misses a tracked cell that loading reads, which would stop [#finish()] too
   public static GroundHistory open(
       Problem problem, Name solved, StoreName store, Collection<String> replaceable) {
     var subject = new StopSubject(problem.element().name(), solved);
@@ -129,7 +136,9 @@ public final class GroundHistory {
       var history = SolveHistory.open(problem, job, solved, false, List.of());
       var natural = Ground.naturalGround(SiteDefaults.extraNatural(problem));
       natural.addAll(replaceable);
-      return new GroundHistory(problem, store, history, new Rules(problem, natural, subject));
+      var rules = new Rules(problem, natural, subject);
+      history.releaseSettledRestorations(rules);
+      return new GroundHistory(problem, store, history, rules);
     } catch (Refusal refused) {
       throw refused.at(subject);
     }
@@ -243,7 +252,7 @@ public final class GroundHistory {
   /// and each vacated cell that the history still tracks is given back. Either carries the block
   /// saved from before the structure first wrote there.
   ///
-  /// A vacated cell that already shows its original is released, so nothing claims it.
+  /// A vacated cell that has left the history, or already shows its original, is not claimed.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or

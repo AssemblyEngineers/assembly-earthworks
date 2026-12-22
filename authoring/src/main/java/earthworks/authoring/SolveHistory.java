@@ -142,6 +142,73 @@ final class SolveHistory {
     }
   }
 
+  /// Drops each pending restoration of a dependent's accepted solution that this capture settles. A
+  /// pending restoration is a tracked cell that the solution puts back instead of writing. It is
+  /// settled unless the cell still shows what that solve witnessed and nothing shows that its plan
+  /// was applied. A dropped cell is untracked, so this runs before anything reads the history. A
+  /// solve reads every tracked cell by its finish, so reading them here refuses no other capture.
+  void releaseSettledRestorations(HistoryRules rules) {
+    boolean applied = wasApplied(rules);
+    var columns = acceptedOriginals.columns.entrySet().iterator();
+    while (columns.hasNext()) {
+      var entry = columns.next();
+      long columnKey = entry.getKey();
+      int x = (int) (columnKey >> 32);
+      int z = (int) columnKey ^ Integer.MIN_VALUE;
+      var column = entry.getValue();
+
+      var writes = column.writes().entrySet().iterator();
+      while (writes.hasNext()) {
+        var previous = writes.next();
+        int y = previous.getKey();
+        if (!isPendingRestoration(rules, column.original(y), previous.getValue())) {
+          continue;
+        }
+        // The witness is never the original, so a cell that shows its original is settled here.
+        var captured = state(x, y, z);
+        if (applied || !isOriginal(rules, previous.getValue().witnessed(), captured)) {
+          writes.remove();
+        }
+      }
+      if (column.writes().isEmpty()) {
+        columns.remove();
+      }
+    }
+  }
+
+  /// Whether the capture shows that the accepted plan was applied: the solution changes a block
+  /// with at least one write, and every such write stands. A plan is applied whole. Restorations
+  /// prove nothing, since the ground of an earthwork takes their place.
+  private boolean wasApplied(HistoryRules rules) {
+    boolean changes = false;
+    for (var entry : acceptedOriginals.columns.entrySet()) {
+      long columnKey = entry.getKey();
+      int x = (int) (columnKey >> 32);
+      int z = (int) columnKey ^ Integer.MIN_VALUE;
+      var column = entry.getValue();
+      for (var cell : column.writes().entrySet()) {
+        var write = cell.getValue();
+        if (isPendingRestoration(rules, column.original(cell.getKey()), write)
+            || isOriginal(rules, write.target(), write.witnessed())) {
+          continue;
+        }
+        if (!isOriginal(rules, write.target(), state(x, cell.getKey(), z))) {
+          return false;
+        }
+        changes = true;
+      }
+    }
+    return changes;
+  }
+
+  /// A restoration records the original as its target over another block. A write of the original
+  /// over another block records the same and counts as one, since the store cannot tell them apart.
+  /// A write of the original over itself stays a write.
+  private static boolean isPendingRestoration(
+      HistoryRules rules, BlockState original, Write previous) {
+    return previous.target().equals(original) && !isOriginal(rules, original, previous.witnessed());
+  }
+
   /// Reads accepted originals at prior writes and current ground at unowned elevations.
   String originalBlock(int x, int y, int z, WorldView current) {
     return acceptedOriginals.block(x, y, z, current);
