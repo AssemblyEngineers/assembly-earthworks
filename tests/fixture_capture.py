@@ -34,6 +34,16 @@ def planned_changes(plan):
     }
 
 
+def replaced_states(plan):
+    """Return the state that the plan records at each changed cell, which a rollback writes back."""
+    return {
+        tuple(cell["at"]): cell["from"]
+        for page in (plan / "cells").glob("*.json")
+        for cell in json.loads(page.read_bytes())
+        if cell["kind"] in ("clear", "write")
+    }
+
+
 def changed_capture(site, snapshot, changes):
     """Replace cells in a synthetic one-chunk snapshot and save it under its content digest."""
     captures = site / ".ae/snapshots"
