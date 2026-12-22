@@ -417,10 +417,12 @@ The earthwork that fits the formation treats them as follows.
 - It stops at a claimed cell whose block stores data, unless the cell is outside every Area
   or inside a Keep box, and at a built block that nothing claims.
 
-If you accept a solve that restores a cell being given back and remove the fit before applying
-the plan, the next solve still restores that cell, since the accepted solution already took it
-back. It does not restore a cell that it had left to the structure's restoration. Without its
-claim a block still standing there is read like any other, so a built one stops the solve.
+Suppose you accept a solve that restores a cell being given back, then remove the fit before
+applying the plan. If the cell already shows its saved original, the next solve writes nothing
+there and drops the cell from the saved ground. If it does not, and still holds the block that
+the accepted solve saw there, the next solve restores it. The next solve does not restore a cell
+that the accepted one had left to the structure's restoration. Without its claim a block still
+standing there is read like any other, so a built one stops the solve.
 
 A structure's blocks win only as `STRUCTURE` or `ENVELOPE` parts that are not air. A
 `STRUCTURE` part is one of a role of class `BODY`, `SURFACE`, `OVERLAY`, `EDGE` or `FIXTURE`.
