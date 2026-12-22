@@ -23,9 +23,10 @@ interface HistoryRules {
   /// block rules alone would refuse.
   boolean guardsPredecessor(BlockState captured);
 
-  /// Whether the captured state is an accepted write as the plan and the game leave it beside its
-  /// neighbors, for a write that history does not recognize by itself.
-  boolean isPlacedForm(BlockState target, BlockState captured);
+  /// Whether the captured state is a recorded one that only the game changed since, for a state
+  /// that history does not recognize by itself. A recorded state is an original, a witness or the
+  /// target of an accepted write.
+  boolean isSettledForm(BlockState recorded, BlockState captured);
 
   /// What a stop calls the accepted work that left a block behind.
   String acceptedWork();

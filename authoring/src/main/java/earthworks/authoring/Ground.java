@@ -482,7 +482,7 @@ final class Ground implements HistoryRules {
 
   /// An earthwork writes no block that connects to its neighbors, and history predicts its leaves.
   @Override
-  public boolean isPlacedForm(BlockState target, BlockState captured) {
+  public boolean isSettledForm(BlockState recorded, BlockState captured) {
     return false;
   }
 

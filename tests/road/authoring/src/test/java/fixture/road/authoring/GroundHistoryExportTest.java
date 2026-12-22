@@ -72,8 +72,21 @@ final class GroundHistoryExportTest {
       new BlockState(
           "minecraft:oak_stairs",
           Map.of("facing", "north", "half", "bottom", "shape", "straight", "waterlogged", "false"));
+  private static final BlockState RAIL =
+      new BlockState("minecraft:rail", Map.of("shape", "north_south"));
+  private static final BlockState GATE =
+      new BlockState(
+          "minecraft:oak_fence_gate",
+          Map.of("facing", "north", "in_wall", "false", "open", "false", "powered", "false"));
+  private static final BlockState DOOR =
+      new BlockState("minecraft:oak_door", Map.of("facing", "north", "half", "lower"));
   private static final Map<String, BlockState> DEFAULTS =
-      Map.of(WALL.block(), WALL, STAIRS.block(), STAIRS);
+      Map.of(
+          WALL.block(), WALL,
+          STAIRS.block(), STAIRS,
+          RAIL.block(), RAIL,
+          GATE.block(), GATE,
+          DOOR.block(), DOOR);
 
   private static final Position WEST = new Position(5, -61, 6);
   private static final Position MIDDLE = new Position(6, -61, 6);
@@ -356,27 +369,137 @@ final class GroundHistoryExportTest {
     }
 
     @Test
-    void halfOfAPlantCanBeNeitherCoveredNorPutBackAlone() {
-      var lower = new Position(5, -60, 6);
-      var upper = new Position(5, -59, 6);
-      world.put(lower, tallGrass("lower"));
-      world.put(upper, tallGrass("upper"));
-      var covering = open();
-      covering.write(lower, BRICKS);
+    void acceptedChangeThatIsNotAppliedYetSurvivesANewNeighbor() {
+      var bare = state(WALL.block());
+      apply(accept(bare, WEST), WALL);
+      accept(BRICKS, WEST);
+      world.put(WEST, with(WALL, "west", "low"));
 
-      var covered = refusal(covering::finish);
-      apply(accept(BRICKS, lower, upper), BRICKS);
-      var shrinking = open();
-      shrinking.write(lower, BRICKS);
-      var restored = refusal(shrinking::finish);
-      var whole = accept(BRICKS, EAST);
+      var again = accept(BRICKS, WEST);
+      var moved = accept(BRICKS, EAST);
+
+      assertEquals(List.of(new SourceGuard(WEST, with(WALL, "west", "low"))), again.sourceGuards());
+      assertEquals(
+          List.of(new Restoration(WEST, with(WALL, "west", "low"), DIRT)), moved.restorations());
+    }
+
+    @Test
+    void restoredGroundThatOnlyTheGameChangedIsReleased() {
+      world.put(WEST, with(GRASS, "snowy", "false"));
+      apply(accept(BRICKS, WEST), BRICKS);
+      apply(accept(BRICKS, EAST), BRICKS);
+      world.put(WEST, with(GRASS, "snowy", "true"));
+
+      var changes = accept(BRICKS, EAST);
+
+      assertEquals(List.of(), changes.restorations());
+    }
+
+    @Test
+    void builtWallAtItsTargetMayJoinANeighborButIsNeverReplaced() {
+      world.put(WEST, WALL);
+      accept(state(WALL.block()), WEST);
+      world.put(WEST, with(WALL, "east", "low"));
+
+      accept(state(WALL.block()), WEST);
+      var history = open();
+      var stop = refusal(() -> history.write(WEST, BRICKS));
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+      assertEquals(List.of(), history.finish().restorations());
+    }
+
+    @Test
+    void railLaidAnotherWayStops() {
+      apply(accept(RAIL, WEST), RAIL);
+      world.put(WEST, with(RAIL, "shape", "south_east"));
+      var history = open();
+
+      var stop = refusal(() -> history.write(WEST, RAIL));
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+    }
+
+    @Test
+    void gateThatAPlayerOpenedCanBeSolvedAgain() {
+      apply(accept(GATE, WEST), GATE);
+      world.put(WEST, with(GATE, "open", "true"));
+
+      assertEquals(1, accept(GATE, WEST).sourceGuards().size());
+    }
+  }
+
+  @Nested
+  class Halves {
+    private static final Position LOWER = new Position(5, -60, 6);
+    private static final Position UPPER = new Position(5, -59, 6);
+    private static final Position ABOVE = new Position(5, -58, 6);
+
+    private void plant() {
+      world.put(LOWER, tallGrass("lower"));
+      world.put(UPPER, tallGrass("upper"));
+    }
+
+    @Test
+    void coveringOneHalfOfAStandingPlantStops() {
+      plant();
+      var covering = open();
+      covering.write(LOWER, BRICKS);
+
+      var stop = refusal(covering::finish);
+
+      assertEquals(
+          stopAt(
+              "The structure would leave half of minecraft:tall_grass. Cover both of its blocks or"
+                  + " neither.",
+              LOWER),
+          stop);
+    }
+
+    @Test
+    void halfWithoutItsPartnerCanBeCovered() {
+      world.put(LOWER, tallGrass("lower"));
+
+      assertEquals(1, accept(BRICKS, LOWER).sourceGuards().size());
+    }
+
+    @Test
+    void structureRaisedOffAPlantLeavesAirAndGivesBothHalvesBackLater() {
+      plant();
+      apply(accept(BRICKS, LOWER, UPPER), BRICKS);
+
+      var raised = accept(BRICKS, UPPER, ABOVE);
+      world.put(LOWER, AIR);
+      world.put(ABOVE, BRICKS);
+      var again = accept(BRICKS, UPPER, ABOVE);
+      var gone = accept(BRICKS, EAST);
+
+      assertEquals(List.of(new Restoration(LOWER, BRICKS, AIR)), raised.restorations());
+      assertEquals(List.of(), again.restorations());
+      assertEquals(
+          List.of(
+              new Restoration(LOWER, AIR, tallGrass("lower")),
+              new Restoration(UPPER, BRICKS, tallGrass("upper")),
+              new Restoration(ABOVE, BRICKS, AIR)),
+          gone.restorations());
+    }
+
+    @Test
+    void doorNeedsBothOfItsBlocks() {
+      var alone = open();
+      alone.write(LOWER, DOOR);
+      var twice = open();
+      twice.write(LOWER, DOOR);
+      twice.write(UPPER, DOOR);
+      var whole = open();
+      whole.write(LOWER, DOOR);
+      whole.write(UPPER, with(DOOR, "half", "upper"));
 
       String reason =
-          "The structure would leave half of minecraft:tall_grass. Cover both of its blocks or"
-              + " neither.";
-      assertEquals(stopAt(reason, lower), covered);
-      assertEquals(stopAt(reason, upper), restored);
-      assertEquals(2, whole.restorations().size());
+          "The structure would place half of minecraft:oak_door here. Place both of its blocks.";
+      assertEquals(stopAt(reason, LOWER), refusal(alone::finish));
+      assertEquals(new Box(LOWER, LOWER), refusal(twice::finish).box());
+      assertEquals(2, whole.finish().sourceGuards().size());
     }
   }
 
