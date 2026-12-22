@@ -648,12 +648,36 @@ a captured donor box and `replant_slope` to limit destination grade. With `clear
 set `replant = match` on the element to enable matching. Vegetation recognition uses
 the pinned vanilla traits. Keep unrecognized vegetation in `keep` to protect it.
 
-Under a fitted formation the earthwork leaves vegetation alone only up to the lower of the
-formation's top and the intact ground. Where a formation is raised, the plants in the space it
-fills are removed and the trees there are felled whole, as in any other filled column, and a
-tree that cannot be taken whole stops the solve with the usual reason. Nothing is replanted on
-a formation. Logs, leaves and plants that someone placed there without a claim are treated the
-same way. A structure keeps its own through [claims](#claim-the-cells-a-structure-holds).
+A fitted formation decides which vegetation goes by the intact ground of each of its columns:
+the highest natural block there, which is rock, soil or one of the site's `extra_natural`
+blocks, as the saved ground holds it. Logs, leaves and plants are not natural. A log set flush
+into the surface therefore counts as standing on the ground below it, and a formation at its
+height is raised there. Logs of one kind that touch face to face are one tree, so such a floor
+of oak logs is felled whole, past the formation's columns too.
+
+At and below the lower of a fitted column's top and its intact ground, the earthwork removes no
+vegetation. A log or leaf there keeps its tree from being felled: the tree stays, or the solve
+stops where the tree has to go or the work needs that cell. In a cut, vegetation buried in the
+ground between the top and the intact ground stops the solve.
+
+Where the top is above the intact ground (a raised column) or below it (a cut), every plant
+such as grass, a flower or a sapling that stands above the intact ground is removed, at any
+height. In a raised column, fill takes the cells up to the top. A tree is felled whole if one
+of its logs or leaves stands directly on the intact ground, or lies between the lower of the
+two heights and the top of the formation's clearance. Leaves higher up that belong to another
+tree stay. Where the top is at the intact ground, only the clearance is cleared: a plant or
+tree that reaches into it goes, and what is wholly above it stays, so with no clearance the
+grass on that ground stays. `clear = all` adds nothing in a fitted column: it clears no plant
+there and no tree rooted there. It can still clear a tree rooted elsewhere whose crown hangs
+over the formation.
+
+Leaves and vines whose trunk the survey did not capture are never removed by themselves, and
+one in the space that has to be cleared stops the solve. Leaves that a standing trunk still
+supports stay too, and stop the solve where the fill would take one. So does a tree that has
+to go and cannot be taken whole, and an opening above the intact ground that holds a plant.
+Nothing is replanted on a formation. Logs, leaves and plants that someone placed there without
+a claim are treated in these same ways. A structure keeps its own through
+[claims](#claim-the-cells-a-structure-holds).
 
 ### Re-solve from saved ground
 

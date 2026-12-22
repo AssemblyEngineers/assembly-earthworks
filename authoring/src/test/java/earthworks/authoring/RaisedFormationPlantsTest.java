@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -15,6 +17,7 @@ import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Stopped;
 import org.assemblyengine.extension.api.lowering.Form;
+import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.BeforeEach;
@@ -256,6 +259,107 @@ final class RaisedFormationPlantsTest {
                 box -> cells.stream().anyMatch(at -> Ground.contains(box, at.x(), at.y(), at.z())))
             .toList();
     assertEquals(List.of(), removed);
+  }
+
+  /// A floor of logs that is flush with the ground stands on the dirt below it, so a formation at
+  /// its height is raised there. The logs touch, which makes the whole floor one tree.
+  @ParameterizedTest
+  @ValueSource(ints = {0, 3})
+  void logFloorFlushWithTheGroundIsFelledWholeByAFormationAtItsHeight(int clearance)
+      throws Exception {
+    var floor = new ArrayList<Position>();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        floor.add(new Position(x, 5, z));
+        world.captureBlock(x, 5, z, "minecraft:oak_log");
+      }
+    }
+    var fitted = new Position(5, 5, 5);
+    fit(world, Formation.builder().column(5, 5, 5, clearance));
+
+    var changes = world.apply(solved(world.solve()));
+
+    for (var log : floor) {
+      var block = changes.get(log);
+      assertTrue(block != null && !Forest.organism(block), () -> log + " holds " + block);
+      assertEquals(!log.equals(fitted), Ground.air(block), () -> log + " holds " + block);
+    }
+  }
+
+  /// Each history ends with the design dropped, which gives the first ground back: the block and
+  /// properties of every cell. The tops are the formation's in turn, and Y 4 is a cut.
+  @ParameterizedTest
+  @CsvSource({"plants, 6", "plants, 6 8", "plants, 7 4", "tree, 6", "tree, 6 8", "tree, 7 4"})
+  void droppingTheDesignGivesTheFirstGroundBack(String site, String tops) throws Exception {
+    if (site.equals("tree")) {
+      growTree();
+    } else {
+      growPlants();
+    }
+    var first = captured();
+
+    for (var top : tops.split(" ")) {
+      fit(world, platform(Integer.parseInt(top), 3));
+      plan();
+      assertNotEquals(first, captured());
+    }
+    world.fitNothing();
+    plan();
+
+    assertEquals(first, captured());
+  }
+
+  private void growPlants() {
+    var tallGrass = originalState("minecraft:tall_grass");
+    var upperHalf = new BlockState(tallGrass.block(), Map.of("half", "upper"));
+    world.captureBlock(4, 6, 4, "minecraft:grass");
+    world.captureState(new Position(5, 6, 5), tallGrass);
+    world.captureState(new Position(5, 7, 5), upperHalf);
+  }
+
+  /// A trunk with a property that is not the default, and a crown that reaches past the platform.
+  private void growTree() {
+    var log = new BlockState("minecraft:oak_log", Map.of("axis", "x"));
+    world.captureState(new Position(5, 6, 5), log);
+    world.captureState(new Position(5, 7, 5), log);
+    for (var leaf : List.of(new Position(5, 8, 5), new Position(4, 7, 5), new Position(3, 7, 5))) {
+      world.captureBlock(leaf, "minecraft:oak_leaves");
+    }
+  }
+
+  private Map<Position, BlockState> captured() {
+    var states = new HashMap<Position, BlockState>();
+    for (int x = 0; x <= 10; x++) {
+      for (int y = 0; y <= 12; y++) {
+        for (int z = 0; z <= 10; z++) {
+          var cell = new Position(x, y, z);
+          states.put(cell, world.state(cell));
+        }
+      }
+    }
+    return states;
+  }
+
+  /// Solves, applies the plan with each written state, and accepts the solution.
+  private void plan() throws Exception {
+    var solution = solved(world.solve());
+    world.acceptSolution(solution);
+    var writes = new HashMap<Position, BlockState>();
+    for (var form : world.lowerSolved()) {
+      var fill = form instanceof Form.GuardedSolid solid ? solid : null;
+      var box = fill != null ? fill.box() : ((Form.Removal) form).box();
+      var over = fill != null ? fill.over() : ((Form.Removal) form).blocks();
+      var state =
+          fill != null ? world.plannedState(fill.part().content()) : originalState(Ground.AIR);
+      for (long y = box.min().y(); y <= box.max().y(); y++) {
+        var cell = new Position(box.min().x(), y, box.min().z());
+        if (over.contains(world.block(cell.x(), cell.y(), cell.z()))) {
+          writes.put(cell, state);
+        }
+      }
+    }
+    writes.forEach(world::captureState);
+    world.acceptProposal(solution);
   }
 
   @ParameterizedTest
