@@ -899,6 +899,11 @@ The messages call `data/solved/<element>.solved` the Saved solution and
 is in its own component's folder under `data/stores`. Do not delete either file unless a
 message or this section says to.
 
+Restore the pair that was accepted for the last applied plan. An older pair matches by digest,
+so nothing stops it, but its ground does not list the cells that later plans wrote. If only an
+older pair is left, roll back the plans applied since before you restore it, or the original
+ground of those cells is lost.
+
 The Saved solution is the Engine's job data followed by the earthwork's own payload, and the
 job data is most of the file. Which `AE3005` finding a plan reports depends on where the damage
 is.
@@ -906,12 +911,14 @@ is.
 `AE3005` with cause `invalid`, "The solved data for <element> is invalid.", means that the
 Engine cannot read the file: its job data is damaged or from a later Engine, the file is empty,
 or an unfinished merge left conflict markers in it. The Engine then refuses to solve any
-element. Restore both files from the same commit. If there is no good copy, delete both and
-solve again, after which the blocks that stand there count as original ground.
+element. Restore the pair accepted for the last applied plan, rolling back later plans first if
+only an older pair is left. If there is no pair to restore, delete both files and solve again,
+after which the blocks that stand there count as original ground.
 
-`AE3005` with cause `stale`, "The solved data for <element> is stale.", means that the job data
-can be read and the payload cannot: it has another file type or version, as after a downgrade,
-or it is incomplete or has a wrong checksum. Solve the element again. While a solution is stale
+`AE3005` with cause `stale`, "The solved data for <element> is stale.", is also what a design
+edit or an applied plan gives. For a damaged file it means that the job data can be read and the
+payload cannot: it has another file type or version, as after a downgrade, or it is incomplete
+or has a wrong checksum. Solve the element again. While a solution is stale
 the Engine solves one element alone only when every other stale element names it, as an
 earthwork names what it fits, so solve the unreadable one before other elements. When two or
 more are stale, as after a downgrade, run `ae solve --stale`, which solves them as one review
@@ -920,40 +927,43 @@ set.
 That solve checks the blocks against the records of the Saved ground as usual. A payload of
 another type or version with a right checksum was written whole, so the ground must still be the
 one saved with it, and two files that do not match stop the solve. An incomplete payload or a
-wrong checksum leaves nothing to compare. The solve then takes the ground on trust. An older
-ground does not list the cells written after it was saved, so their original blocks are lost.
-Restore both files from the same commit when you can.
+wrong checksum leaves nothing to compare, and the solve takes the ground on trust. When the
+ground on disk was accepted for the last applied plan or later, solving again is the better
+step, since that ground lists everything the plan wrote. When it is older, as after a checkout
+or a merge, restore the pair of the last applied plan first. If only an older pair is left, roll
+back the plans applied since, or the original ground of the cells that they wrote is lost.
 
 The Saved solution also records which trees the earthwork planted and which older restorations
 are finished. Without it a solve stops rather than guess:
 
-- "Restore the Saved solution and Saved ground from version control. The Saved solution cannot
-  be read, so Earthworks cannot tell whether it planted this block." The solve would have
-  removed or replaced a tree that only the Saved solution identifies, such as former planting
-  under `replant = none`, or planting saved by a version that stored no prediction of its
-  applied state. If you have no readable pair to restore, delete both files and solve again.
-  The blocks that stand there then count as original ground.
+- "The Saved solution cannot be read, so Earthworks cannot tell whether it planted this block."
+  This follows the request for the pair of the last applied plan. It comes on a cut through a
+  tree that only the Saved solution can show the earthwork planted, and on planting saved by a
+  version that did not store its applied state. If there is no pair to restore, delete both
+  files and solve again. The blocks that stand there then count as original ground.
 - "This block changed since the Saved solution was accepted." This can also name a cell whose
   restoration had already finished and that other ground has taken since. Such a record can come
   from an older version, or from current files after a fitted structure gave cells back. Put the
-  block that the message expects back, or restore both files.
+  block that the message expects back, or restore the pair of the last applied plan, rolling
+  back later plans first if only an older pair is left.
 
 A plan that reports "Saved solution is damaged" has a file whose checksum is right and whose
-content breaks the format. No solve runs until it is gone. Restore both files from version
-control, or delete the Saved solution and the Saved ground and solve again, after which the
+content breaks the format. No solve runs until it is gone. Restore the pair accepted for the
+last applied plan, rolling back later plans first if only an older pair is left. If there is no
+good pair, delete the Saved solution and the Saved ground and solve again, after which the
 blocks that stand there now count as original ground. A sentence that leaves no room for the
 advice within 200 characters comes without it.
 
 A solve stops with the following when it cannot use the Saved ground. Each message starts with
 what to do.
 
-| Message starts with | What happened and what to do |
+| Message says | What happened and what to do |
 | --- | --- |
-| Restore the Saved ground paired with the Saved solution, or the reverse | Only one of the two files exists. Recover the pair. |
-| Restore the Saved solution and Saved ground from the same commit | The two were not saved together, because one was restored or merged without the other. Restore both from one commit. |
-| Restore the Saved solution and Saved ground from version control. If you cannot | The Saved ground is damaged. Restore both. When that is not possible, delete both and solve again. The blocks that stand there then count as original ground, so a later removal does not bring back what the earthwork first replaced. |
-| Update Earthworks | A later version of Earthworks wrote the Saved ground. Update the component that Engine and Studio use, or restore both files from before that version wrote them. |
-| Saved ground could not be loaded, ending in "height interval changed" | The Y range of the site bounds differs from the one saved. Put the bounds back. |
+| The Saved ground is missing, or The Saved solution is missing | Only one of the two files exists. Restore the pair of the last applied plan. Roll back later plans before you restore an older pair. |
+| does not match solved file | The two were not saved together, because one was restored or merged without the other. Restore the pair accepted for the last applied plan. Roll back later plans before you restore an older pair. |
+| The Saved ground is damaged | Restore the pair of the last applied plan, or an older pair after rolling back later plans. When there is no pair to restore, delete both and solve again. The blocks that stand there then count as original ground, so a later removal does not bring back what the earthwork first replaced. |
+| Update Earthworks | A later version of Earthworks wrote the Saved ground. Update the component that Engine and Studio use, or restore an older pair after rolling back the plans applied since it was accepted. |
+| height interval changed | The Y range of the site bounds differs from the one saved. Put the bounds back. |
 
 The old-format store at `.ae/stores/earthworks` is shared by all earthworks in the site.
 In Studio, **Show folder** reveals the store and **Open receipt** opens the selected
