@@ -860,6 +860,52 @@ def verify_dependent_history(runtime, target, road_jar):
         print("dependent history stop:", json.dumps(stop, sort_keys=True))
 
 
+def verify_staged_pier(runtime, target, road_jar):
+    """A pier is lowered and only the first stage of its plan lands, which holds every write.
+
+    The cells that the plan would have cleared still hold the pier's blocks, so the next solve gives
+    them back again. Removing the pier then leaves the ground as it was.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = road_site(ae, target, Path(tmp), road_jar)
+        registry, pristine = world(site, "stone", solids=(BRICKS["block"],))
+
+        def plan(bottom, capture, *arguments):
+            """Solves and accepts a pier whose lowest cell is at bottom, then plans it."""
+            cells = [] if bottom is None else [[7, y, 6] for y in range(bottom, bottom + 4)]
+            (site / "pier.ae").write_text(f"fixture_pier pier {{ cells = {json.dumps(cells)} }}\n")
+            inputs = "--registry", registry, "--snapshot", capture
+            result = run(
+                ae, site, "solve", "pier", "--component", "roadfixture", "--solver", "pier", *inputs
+            )[-1]["result"]
+            accept_fixture(site, result, "pier", "solved", "roadfixture")
+            event = run(ae, site, "plan", *inputs, *arguments)[-1]
+            assert event["event"] == "finished" and not event["findings"], event
+            return site / event["path"]
+
+        def land(directory, capture):
+            return changed_capture(site, capture, planned_changes(directory))
+
+        built = land(plan(-60, pristine), pristine)
+        staged = plan(-62, built, "--stage", "2")
+        units = json.loads((staged / "order.json").read_bytes())["units"]
+        stages = json.loads((staged / "stages.json").read_bytes())["stages"]
+        assert stages == [2, 2], stages
+        first = [tuple(cell) for unit in units[: stages[0]] for cell in unit]
+        changes = planned_changes(staged)
+        assert [changes[cell] for cell in first] == [BRICKS, BRICKS], (units, changes)
+        part = changed_capture(site, built, {cell: changes[cell] for cell in first})
+
+        lowered = land(plan(-62, part), part)
+        assert lowered == changed_capture(
+            site, pristine, {(7, y, 6): BRICKS for y in range(-62, -58)}
+        ), lowered
+        removed = land(plan(None, lowered), lowered)
+        assert removed == pristine, removed
+        print("staged plan: the cells that the second stage would have cleared are given back")
+
+
 DIRT = {"block": "minecraft:dirt", "properties": {}}
 SAND = {"block": "minecraft:sand", "properties": {}}
 GRASS_PLANT = {"block": "minecraft:grass", "properties": {}}
@@ -1306,6 +1352,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_opening_crossing(runtime, site, road_jar)
             verify_dependent_exports(runtime, site, road_jar)
             verify_dependent_history(runtime, site, road_jar)
+            verify_staged_pier(runtime, site, road_jar)
             verify_claimed_cells(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
