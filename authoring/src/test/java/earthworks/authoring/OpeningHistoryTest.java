@@ -287,6 +287,20 @@ final class OpeningHistoryTest {
     assertRollsBackToTheFirstGround();
   }
 
+  /// A log that the site lists as natural ground is removed as ground, with no second removal.
+  @Test
+  void openingTakesAPlantThatTheSiteCountsAsGroundOnce() throws Exception {
+    var buried = new Position(5, 2, 5);
+    world.addNaturalBlock("minecraft:oak_log");
+    put(buried, "minecraft:oak_log");
+    fit(Formation.builder().column(5, 5, SURFACE, 0).opening(5, 5, 2, 3));
+
+    plan();
+
+    assertEquals(Ground.AIR, at(buried));
+    assertRollsBackToTheFirstGround();
+  }
+
   @Test
   void openingThatMovesByTwoColumnsRefillsTheFirstOne() throws Exception {
     plant();
