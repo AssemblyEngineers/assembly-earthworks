@@ -136,6 +136,15 @@ final class SolveHistory {
     return acceptedOriginals.block(x, y, z, current);
   }
 
+  /// The saved original of a tracked cell, or the captured state elsewhere. Both are inputs of the
+  /// solve, unlike the read of [#originalBlock].
+  BlockState originalState(Cell cell) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return column != null && column.writes().containsKey(cell.y())
+        ? column.original(cell.y())
+        : state(cell.x(), cell.y(), cell.z());
+  }
+
   /// Uses the final targets and verified capture witnesses after restorations have been selected.
   void checkSupport(Problem problem, List<Restoration> restorations) {
     TerrainSupport.check(problem, acceptedOriginals, restorations, defaults);
@@ -179,6 +188,11 @@ final class SolveHistory {
   /// default.
   BlockState targetFor(BlockState authored, Cell at) {
     return defaults.forWrite(authored, at);
+  }
+
+  /// The authored state with every property it leaves out taken from the registry's default.
+  BlockState completeTargetFor(BlockState authored, Cell at) {
+    return defaults.complete(authored, at);
   }
 
   /// Runs every test that a write of this target would face, changing nothing, and returns the
@@ -442,7 +456,8 @@ final class SolveHistory {
       Write previous) {
     verifyRestorable(x, y, z, original);
     if (captured.equals(original)
-        || matchesAcceptedWrite(Cell.fromWorldCoordinates(x, y, z), captured, original, previous)) {
+        || matchesAcceptedWrite(Cell.fromWorldCoordinates(x, y, z), captured, original, previous)
+        || matchesPlacedForm(rules, captured, original, previous)) {
       return;
     }
 
@@ -457,6 +472,14 @@ final class SolveHistory {
                 + ".",
             cell(x, y, z))
         .at(rules.solvedSubject());
+  }
+
+  /// A target equal to its original is no evidence that this element wrote the captured block.
+  private static boolean matchesPlacedForm(
+      HistoryRules rules, BlockState captured, BlockState original, Write previous) {
+    return previous != null
+        && !previous.target().equals(original)
+        && rules.isPlacedForm(previous.target(), captured);
   }
 
   /// Neither the captured cell nor its original may need data a block state cannot restore.

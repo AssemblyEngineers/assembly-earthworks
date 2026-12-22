@@ -344,9 +344,15 @@ with the cell as its box and your solved member as its subject.
 - The captured block is natural, or is an earlier write of this structure that still matches
   the accepted record. Natural means the built-in rock and soil, the site's `extra_natural`
   blocks and the IDs you passed to `open`. A write of air also takes air. Any other write
-  also takes air and vanilla vegetation. A cell that already holds exactly its target is
+  also takes air and vanilla vegetation, which includes logs and leaves that a builder placed. A cell that already holds exactly its target is
   accepted too, since the plan changes nothing there.
-- The block can be restored from its block state. One that can hold data is always refused.
+- The block can be restored from its block state. One that can hold data is always refused,
+  as the captured block and as the target.
+
+A target may leave out properties, which then take the registry's defaults. The plan and the
+game set how a wall, fence, pane, gate or stair joins its neighbors, so an earlier write still
+matches when only that changed. `finish` stops when the structure would cover, or give back,
+only one block of a two-block plant.
 
 `finish` returns what your lowerer needs. Each written cell has one source guard, which names
 the block the solve captured there. Emit the write as a `Form.GuardedSolid` over that block ID
@@ -356,12 +362,15 @@ restoration names a cell the new design no longer writes. Put its `original` ove
 
 The store binds to your payload by digest and to the height of the site bounds. Keep the two
 together: a solve that finds only one of them, or two that do not match, stops. Every solve
-must write the whole structure, since a tracked cell that it leaves out is restored.
+must write the whole structure, since a tracked cell that it leaves out is restored. If both
+files are deleted while the structure stands, the next solve takes the structure's own blocks
+for the original ground.
 
-`originalBlock` reads the block at a cell from before the structure wrote there, for a solver
-that surveys under its own work. `cutAllows`, `fillAllows`, `verifyPermission`,
-`verifyPredecessor` and `requireGuard` run the separate checks without claiming a cell. The
-history does not check that the blocks left in place stay supported.
+`originalBlock` reads the block at a cell from before the structure wrote there, for a
+solver that surveys under its own work. The solution goes stale when such a block
+changes. `cutAllows`, `fillAllows`, `verifyPermission`, `verifyPredecessor` and
+`requireGuard` run the separate checks without claiming a cell. The history does not
+check that the blocks left in place stay supported.
 
 The road fixture's [pier](tests/road/authoring/src/main/java/fixture/road/authoring/Pier.java)
 and its [lowerer](tests/road/engine/src/main/java/fixture/road/PierLowerer.java) do this, and
