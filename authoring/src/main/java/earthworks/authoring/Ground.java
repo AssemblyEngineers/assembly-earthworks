@@ -230,7 +230,7 @@ final class Ground implements HistoryRules {
   int waterLevel = Integer.MIN_VALUE;
 
   Ground(Problem problem, Job job) {
-    this(problem, job, problem.world(), new SurveyClaims(List.of()));
+    this(problem, job, problem.world(), new SurveyClaims(List.of(), Set.of()));
   }
 
   /// Captures columns before inferring waterlogged cells from the complete survey. `intact` shows
@@ -447,9 +447,14 @@ final class Ground implements HistoryRules {
     }
     if (hasData) {
       throw stop(
-          "The survey found a block that can store data in Area " + area + ": " + captured + ".",
-          column,
-          y);
+              "The survey found a block that can store data in Area "
+                  + area
+                  + ": "
+                  + captured
+                  + ".",
+              column,
+              y)
+          .at(subject("areas", area - 1, "box"));
     }
   }
 

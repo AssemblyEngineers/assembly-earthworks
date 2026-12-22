@@ -423,8 +423,9 @@ as air. A cell that the structure keeps clear needs an `opening` or clearance in
 formation, since a claim alone does not keep earth out of it.
 
 A claim needs no column in the formation, and one in a column that no area covers has no
-effect. Properties that a claim's original leaves out take the registry's defaults. Two
-claims on one cell must then name the same original, and a cell claimed both ways is held.
+effect, unless the earthwork's saved ground has writes in that column. Properties that a
+claim's original leaves out take the registry's defaults. Two claims on one cell must then
+name the same original, and a cell claimed both ways is held.
 
 A structure that keeps its ground in `GroundHistory` declares every claim at once, after
 `finish`. Its formation solver opens the history, tells it the same cells as the solver that

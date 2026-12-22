@@ -19,17 +19,22 @@ import org.assemblyengine.extension.api.space.Position;
 /// The cells that the fitted formations claim, as this earthwork's survey sees them.
 ///
 /// The formations are read before the survey, and their claims take effect once the survey places
-/// them on its columns. A claim in any other column, or outside the site's height, has no effect.
+/// them on its columns and on the columns where the saved ground has writes. A claim in any other
+/// column, or outside the site's height, has no effect.
 final class SurveyClaims {
   private final List<FitReader.Saved> fits;
+  private final Set<Long> written;
   private final NavigableMap<Long, ClaimColumn> columns = new TreeMap<>();
 
-  SurveyClaims(List<FitReader.Saved> fits) {
+  /// The claims of `fits`, which also take effect in the `written` columns of the saved ground.
+  SurveyClaims(List<FitReader.Saved> fits, Set<Long> written) {
     this.fits = List.copyOf(fits);
+    this.written = Set.copyOf(written);
   }
 
-  /// Merges the claims of all fits over the surveyed columns. An original that leaves properties
-  /// out takes the registry's defaults, so that it names the same state as a captured block.
+  /// Merges the claims of all fits over the surveyed and written columns. An original that leaves
+  /// properties out takes the registry's defaults, so that it names the same state as a captured
+  /// block.
   ///
   /// @throws Refusal at the later `fits` row if two formations name different originals for a cell,
   ///   or at the claim's row if an original has a property that its block lacks
@@ -39,7 +44,8 @@ final class SurveyClaims {
       for (var claim : fit.claims()) {
         int fromY = Math.max(claim.fromY(), minY);
         int toY = Math.min(claim.toY(), maxY);
-        if (!surveyed.contains(key(claim.x(), claim.z())) || fromY > toY) {
+        long column = key(claim.x(), claim.z());
+        if (!surveyed.contains(column) && !written.contains(column) || fromY > toY) {
           continue;
         }
         try {

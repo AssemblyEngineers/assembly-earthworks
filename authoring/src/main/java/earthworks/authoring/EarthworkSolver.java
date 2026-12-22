@@ -50,7 +50,7 @@ final class EarthworkSolver implements Solver {
       var declared = fits.stream().flatMap(fit -> fit.claims().stream()).toList();
       var history = SolveHistory.openForSolve(problem, store, declared);
       var capturedWorld = problem.world();
-      var claims = new SurveyClaims(fits);
+      var claims = new SurveyClaims(fits, history.writtenColumns());
       var beforeStructures = claims.over(capturedWorld);
       var ground =
           new Ground(

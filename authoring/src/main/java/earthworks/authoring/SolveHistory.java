@@ -172,6 +172,11 @@ final class SolveHistory {
     TerrainSupport.check(problem, acceptedOriginals, claims, restorations, untouched, defaults);
   }
 
+  /// The columns where the accepted history has writes, as [Ground#key] packs them.
+  Set<Long> writtenColumns() {
+    return Set.copyOf(acceptedOriginals.columns.keySet());
+  }
+
   private boolean tracks(Cell cell) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
     return column != null && column.writes().containsKey(cell.y());
