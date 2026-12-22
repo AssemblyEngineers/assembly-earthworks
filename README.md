@@ -655,6 +655,46 @@ An unaccepted or unreadable formation stops the earthwork solve at the correspon
 That fixture also holds the structure that
 [checks radii, stops and reads site settings](#check-radii-stop-and-read-site-settings).
 
+### Fit a structure longer than its earthworks
+
+A bridge or a tunnel may work the ground only near its ends. Give each end its own earthwork,
+with `areas` around the ground that it shapes, and name the structure in the `fits` of both.
+Nothing has to cover the middle. As for any two earthworks, their work boxes must be disjoint.
+
+An earthwork reads the whole formation and uses what is in the columns of its areas, a column on
+the edge of an area included. A row or an opening in any other column has no effect: it pins no
+ground, and nothing checks it against the ground. A claim there has no effect either, except at
+a cell that the earthwork's [saved ground writes](#claim-the-cells-a-structure-holds). A
+formation file that cannot be read stops the solve wherever its rows are.
+
+A row inside the areas is judged as in any other earthwork. The outer columns of the areas keep
+their intact height, so the edge of an area can cross the structure only where the formation has
+no row, or has a row at the height of the ground. A span that publishes no rows is such a place,
+and so is a deck where it meets the bank.
+
+The solve report names each fit that has rows outside the areas, by its place in `fits`, with
+the number of those rows and the box that holds their top cells.
+
+```text
+Fit 1, road: 27 of 42 rows are outside the Areas, from 6 -61 7 to 14 -55 9.
+```
+
+| Message says | What it means and what to do |
+| --- | --- |
+| outside the Areas, from | The solve did not stop. Those rows have no effect on this earthwork. Check that each end that you expect to be shaped is in the areas of an earthwork. |
+| Extend Areas to take in part of the formation | No row of this fit is inside the areas. Extend them, or take the structure out of `fits`. |
+| would move ground at the edge of Area | A row on an outer column of the areas is not at the height of the ground there. Move that edge to where the formation has no row or meets the ground, or extend the area over more of the structure. |
+
+Each solution holds the digest of the whole structure, its design and its formation. A change
+anywhere along it, such as at the far end, makes both earthworks stale. The Engine then refuses
+to solve either one alone, so run `ae solve --stale` and accept the review set. On the same
+captured ground, an earthwork whose own rows, openings and claims did not change proposes the
+same terrain edits.
+
+If you split one long earthwork into two, ground that it wrote between their new areas has to
+be [restored](#re-solve-from-saved-ground), and a restoration needs an area over it. Until then
+the solve stops with "No Area covers the terrain change".
+
 ## Landscape work
 
 Earthworks requires the `vanilla_1_20_1` physics pack. To install into a site, set

@@ -17,6 +17,9 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// A frozen request for pinned terrain and severed grade adjacencies, with the cells that the
 /// structure asking for it builds over.
 ///
+/// An earthwork that fits it uses the rows, openings and claims in the columns that its Areas
+/// cover, so a long structure can publish all of itself to the earthworks at its two ends.
+///
 /// A file without a claim is version 1, or version 2 when it has an opening. A file with a claim is
 /// version 3.
 public final class Formation {
