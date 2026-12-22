@@ -1828,6 +1828,83 @@ def verify_long_road(runtime, target, road_jar):
         print("long road: a change at the far end makes both stale, and one review solves them")
 
 
+# A structure with an end in each of two Areas: rows at the plain's height, whose top dirt block is at
+# Y -61, raised a block inside each edge, and blocks from inside the ground to above it.
+END_STATIONS = {
+    "west": [[x, -60 if x in (2, 3) else -61, z] for x in (1, 2, 3, 5) for z in range(6, 9)],
+    "east": [[x, -60 if x in (12, 13) else -61, z] for x in (10, 12, 13, 14) for z in range(6, 9)],
+}
+END_CELLS = {
+    "west": [(2, y, 7) for y in range(-63, -56)],
+    "east": [(13, y, 7) for y in range(-63, -57)],
+}
+
+
+def verify_given_up_end(runtime, target, road_jar):
+    """A built structure gives up one end, and the earthworks at both ends solve again.
+
+    The west earthwork then has no row inside its Area, only the blocks that the structure gives
+    back there, and it restores the ground around them. With the structure's design dropped as well,
+    the first ground is back.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar)
+        (fixture.site / "grade.ae").unlink()
+        for end, (low, high) in (("west", (0, 5)), ("east", (10, 15))):
+            (fixture.site / f"{end}.ae").write_text(
+                f"earthwork {end} {{\n"
+                f"  areas = [{{ box = {{ min = [{low},-64,4] max = [{high},-52,10] }} }}]\n"
+                "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [abutment]\n}\n"
+            )
+
+        def publish(ends, capture):
+            cells = [cell for end in ends for cell in END_CELLS[end]]
+            fixture.design(cells, stations=[row for end in ends for row in END_STATIONS[end]])
+            fixture.publish(capture)
+
+        def accept_end(end, result):
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(fixture.site, result, end, "solved", "earthworks")
+            return result["report"]["summary"]
+
+        def solve_review(capture):
+            """Solve the two stale earthworks as one review set and return their summaries."""
+            review = run(fixture.ae, fixture.site, "solve", "--stale", *fixture.inputs(capture))
+            summaries = {}
+            for result in review[-1]["review"]:
+                end = result["edit"]["documentChanges"][0]["designUri"].rsplit("/", 1)[-1][:-3]
+                summaries[end] = accept_end(end, result)
+            assert sorted(summaries) == ["east", "west"], review
+            return summaries
+
+        def apply(capture):
+            event = run(fixture.ae, fixture.site, "plan", *fixture.inputs(capture))[-1]
+            assert event["event"] == "finished", event
+            changes = planned_changes(fixture.site / event["path"])
+            return changes, changed_capture(fixture.site, capture, changes)
+
+        publish(("west", "east"), fixture.pristine)
+        for end in END_CELLS:
+            accept_end(end, fixture.solve(end, "earthwork", "earthworks", fixture.pristine))
+        changes, built = apply(fixture.pristine)
+        cells = [*END_CELLS["west"], *END_CELLS["east"]]
+        assert all(changes[cell] == BRICKS for cell in cells), changes
+
+        publish(("east",), built)
+        summaries = solve_review(built)
+        report = " Fit 1, abutment: 12 of 12 rows are outside the Areas, from 10 -61 6 to 14 -60 8."
+        assert summaries["west"].endswith(report), summaries
+        changes, given_up = apply(built)
+        assert all(changes[cell] != BRICKS for cell in END_CELLS["west"]), changes
+        assert {x for x, _, _ in changes} <= set(range(6)), "the east end changed"
+
+        publish((), given_up)
+        solve_review(given_up)
+        _, dropped = apply(given_up)
+        assert dropped == changed_capture(fixture.site, fixture.pristine, {}), dropped
+        print("given up end: both earthworks solve and plan, and the first ground comes back")
+
+
 def engine_band(runtime, low, high, corners):
     """The columns of the Engine's walked path band, from the pinned runtime's own extension API."""
     out = subprocess.run(
@@ -1992,6 +2069,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_opening_through_cave_plants(runtime, site, road_jar)
             verify_structure_where_a_plant_was_cleared(runtime, site, road_jar)
             verify_long_road(runtime, site, road_jar)
+            verify_given_up_end(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)

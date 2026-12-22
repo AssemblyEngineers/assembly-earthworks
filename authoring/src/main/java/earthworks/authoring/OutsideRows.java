@@ -58,8 +58,9 @@ record OutsideRows(int count, int total, Box box) {
         + ".";
   }
 
-  /// The stop for a formation with no row inside the Areas. Fitting it would change nothing, which
-  /// is more likely a misplaced Area or a wrong name in Landforms to fit than a design.
+  /// The stop for a formation with no row inside the Areas and no claim that takes effect. Fitting
+  /// it would change nothing, which is more likely a misplaced Area or a wrong name in Landforms to
+  /// fit than a design.
   Refusal refusal(Name element, StopSubject subject) {
     String name = element.text();
     return new Refusal(

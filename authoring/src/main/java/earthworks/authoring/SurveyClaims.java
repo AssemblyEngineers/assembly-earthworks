@@ -7,6 +7,7 @@ import static earthworks.authoring.Ground.name;
 import earthworks.authoring.SolvedWriter.Cell;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -28,6 +29,8 @@ final class SurveyClaims {
   private final List<FitReader.Saved> fits;
   private final Map<Long, NavigableSet<Integer>> written;
   private final NavigableMap<Long, ClaimColumn> columns = new TreeMap<>();
+  // The Landforms to fit rows, counted from zero, of the formations with a claim that took effect.
+  private final Set<Integer> effectiveFits = new HashSet<>();
 
   /// The claims of `fits`, which also take effect on the `written` cells of the saved ground, given
   /// as the written heights of each column.
@@ -53,10 +56,14 @@ final class SurveyClaims {
           continue;
         }
         try {
+          boolean isEffective = true;
           if (surveyed.contains(column)) {
             add(claim, fromY, toY, defaults);
           } else {
-            addAtWrittenCells(claim, fromY, toY, defaults);
+            isEffective = addAtWrittenCells(claim, fromY, toY, defaults);
+          }
+          if (isEffective) {
+            effectiveFits.add(fit.fit().row());
           }
         } catch (Refusal refused) {
           throw refused.at(subject);
@@ -66,13 +73,16 @@ final class SurveyClaims {
   }
 
   /// No Area surveys this column, so only the cells that the saved ground writes take the claim.
-  /// Claims that disagree elsewhere in it concern no write of this earthwork.
-  private void addAtWrittenCells(
+  /// Claims that disagree elsewhere in it concern no write of this earthwork. Returns whether the
+  /// claim covers a written cell.
+  private boolean addAtWrittenCells(
       Formation.Claim claim, int fromY, int toY, DefaultBlockStates defaults) {
     var heights = written.getOrDefault(key(claim.x(), claim.z()), Collections.emptyNavigableSet());
-    for (int y : heights.subSet(fromY, true, toY, true)) {
+    var covered = heights.subSet(fromY, true, toY, true);
+    for (int y : covered) {
       add(claim, y, y, defaults);
     }
+    return !covered.isEmpty();
   }
 
   private void add(Formation.Claim claim, int fromY, int toY, DefaultBlockStates defaults) {
@@ -91,6 +101,12 @@ final class SurveyClaims {
               + ". Details: conflicting claims.",
           cell(claim.x(), conflict.get().y(), claim.z()));
     }
+  }
+
+  /// Whether the formation at `row` in Landforms to fit, counted from zero, has a claim that took
+  /// effect when the claims were placed.
+  boolean takesEffect(int row) {
+    return effectiveFits.contains(row);
   }
 
   Optional<ClaimColumn.Span> at(int x, int y, int z) {

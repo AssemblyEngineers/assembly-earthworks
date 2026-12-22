@@ -667,6 +667,11 @@ ground, and nothing checks it against the ground. A claim there has no effect ei
 a cell that the earthwork's [saved ground writes](#claim-the-cells-a-structure-holds). A
 formation file that cannot be read stops the solve wherever its rows are.
 
+A fit stops the solve only when nothing of its structure takes effect: no row is inside the
+areas, and no cell that the structure holds or gives back counts for this earthwork. With such a
+cell and no row inside, the solve goes on and reports every row as outside. That is how an
+earthwork around a pier solves, and one whose end of a built structure has been given up.
+
 A row inside the areas is judged as in any other earthwork. The outer columns of the areas keep
 their intact height, so the edge of an area can cross the structure only where the formation has
 no row, or has a row at the height of the ground. A span that publishes no rows is such a place,
@@ -682,7 +687,7 @@ Fit 1, road: 27 of 42 rows are outside the Areas, from 6 -61 7 to 14 -55 9.
 | Message says | What it means and what to do |
 | --- | --- |
 | outside the Areas, from | The solve did not stop. Those rows have no effect on this earthwork. Check that each end that you expect to be shaped is in the areas of an earthwork. |
-| Extend Areas to take in part of the formation | No row of this fit is inside the areas. Extend them, or take the structure out of `fits`. |
+| Extend Areas to take in part of the formation | No row of this fit is inside the areas, and no claim of it takes effect. Extend them, or take the structure out of `fits`. |
 | would move ground at the edge of Area | A row on an outer column of the areas is not at the height of the ground there. Move that edge to where the formation has no row or meets the ground, or extend the area over more of the structure. |
 
 Each solution holds the digest of the whole structure, its design and its formation. A change

@@ -217,27 +217,101 @@ final class OutsideFormationTest {
 
   @Nested
   class NothingInside {
+    private static final String STOP_FOR_FAR =
+        "Extend Areas to take in part of the formation of far, or remove far from Landforms to"
+            + " fit. All of its rows are outside the Areas (2 of 2), from 9 7 1 to 10 9 6.";
+    private static final String BOTH_OUTSIDE =
+        " 2 of 2 rows are outside the Areas, from 9 7 1 to 10 9 6.";
+
+    /// Two rows and an opening, all outside the Area.
+    private static Formation.Builder far() {
+      return Formation.builder().column(9, 6, 9, 0).opening(9, 6, 2, 3).column(10, 1, 7, 0);
+    }
+
+    /// A claim outside the Area and one above the site take effect nowhere, and the claim of the
+    /// earlier formation is not this one's.
     @Test
-    void aFormationWithNoRowInsideStopsAtItsFit() throws Exception {
-      var near = world.registerFormation("near", Formation.builder().column(5, 5, RAISED, 0));
+    void aFormationWithNothingThatTakesEffectStopsAtItsFit() throws Exception {
+      var near =
+          world.registerFormation(
+              "near",
+              Formation.builder()
+                  .column(5, 5, RAISED, 0)
+                  .hold(5, 5, 9, 9, originalState(Ground.AIR)));
       var far =
           world.registerFormation(
               "far",
-              Formation.builder()
-                  .column(9, 6, 9, 0)
-                  .opening(9, 6, 2, 3)
-                  .column(10, 1, 7, 0)
-                  .hold(5, 5, 9, 9, originalState(Ground.AIR)));
+              far()
+                  .hold(9, 5, 9, 9, originalState(Ground.AIR))
+                  .hold(5, 5, 40, 40, originalState(Ground.AIR)));
       world.fitFormations(near, far);
 
       var stop = stop(world.solve());
 
-      assertEquals(
-          "Extend Areas to take in part of the formation of far, or remove far from Landforms to"
-              + " fit. All of its rows are outside the Areas (2 of 2), from 9 7 1 to 10 9 6.",
-          stop.reason());
+      assertEquals(STOP_FOR_FAR, stop.reason());
       assertEquals(new Box(new Position(9, 7, 1), new Position(10, 9, 6)), stop.box());
       assertEquals(fit(1), stop.subject());
+    }
+
+    @Test
+    void aCellHeldInsideTheAreasLetsTheSolveGoOnWithEveryRowReported() throws Exception {
+      fitRoad(far().hold(8, 5, 9, 9, originalState(Ground.AIR)));
+
+      var summary = solved(world.solve()).summary();
+
+      assertTrue(summary.endsWith(" Fit 1, road:" + BOTH_OUTSIDE), summary);
+    }
+
+    @Test
+    void aCellGivenBackInsideTheAreasLetsTheSolveGoOn() throws Exception {
+      fitRoad(far().giveBack(5, 5, 9, 9, originalState(Ground.AIR)));
+
+      var summary = solved(world.solve()).summary();
+
+      assertTrue(summary.endsWith(" Fit 1, road:" + BOTH_OUTSIDE), summary);
+    }
+
+    /// The saved ground still writes the three cells of a fill after the Area has left them, so a
+    /// claim there takes effect and a claim above them does not.
+    @Test
+    void aClaimOnASavedCellOutsideEveryAreaLetsTheSolveGoOn() throws Exception {
+      var fill = Formation.builder().column(5, 5, RAISED, 0);
+      fitRoad(fill);
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.limitAreaTo(box(0, 0, 3, 10));
+
+      fitRoad(
+          Formation.builder().column(5, 5, RAISED, 0).hold(5, 5, 9, 9, originalState(Ground.AIR)));
+      var unwritten = stop(world.solve()).reason();
+      fitRoad(
+          Formation.builder()
+              .column(5, 5, RAISED, 0)
+              .hold(5, 5, GRASS_TOP - 1, GRASS_TOP - 1, originalState("minecraft:dirt"))
+              .hold(5, 5, GRASS_TOP, GRASS_TOP, originalState("minecraft:grass_block"))
+              .hold(5, 5, RAISED, RAISED, originalState(Ground.AIR)));
+      var summary = solved(world.solve()).summary();
+
+      assertTrue(unwritten.startsWith("Extend Areas to take in part"), unwritten);
+      assertTrue(
+          summary.endsWith(" Fit 1, road: 1 of 1 rows is outside the Areas, from 5 6 5 to 5 6 5."),
+          summary);
+    }
+
+    @Test
+    void theStopComesBeforeTheFaultOfALaterFit() throws Exception {
+      var bytes = new ByteArrayOutputStream();
+      far().writeTo(bytes);
+      var damaged = bytes.toByteArray();
+      damaged[0]++;
+      var far = world.registerFormation("far", far());
+      world.fitFormations(far, world.registerFormationFile("broken", damaged));
+
+      var stop = stop(world.solve());
+
+      assertEquals(STOP_FOR_FAR, stop.reason());
+      assertEquals(fit(0), stop.subject());
     }
 
     @Test
