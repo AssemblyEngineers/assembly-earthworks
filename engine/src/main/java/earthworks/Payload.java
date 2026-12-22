@@ -20,6 +20,8 @@ final class Payload {
   private static final int CHECKSUM_BYTES = 4;
   private static final int MIN_HEADER_BYTES = 5;
   private static final int MIN_PROPERTY_BYTES = 4;
+  // The most that the Engine's LoweringRefusal takes. Every refusal here is ASCII.
+  private static final int MAX_REFUSAL_LENGTH = 200;
 
   // Borrow the Engine's position-zero read-only buffer. Both the cursor and the exclusive body
   // end (the checksum's first byte) are absolute offsets in that buffer.
@@ -29,21 +31,22 @@ final class Payload {
   private int cursor;
 
   /// Verifies the checksum over the entire body before decoding its magic and version.
+  ///
+  /// A file that fails here is refused as stale. The Engine runs no solver on any element of a site
+  /// while a lowerer refuses in words of its own, and only a solve can replace a file that this
+  /// version cannot read, such as one from a later version or one that a merge altered.
   Payload(ByteBuffer bytes) throws LoweringRefusal {
     this.bytes = bytes;
     checksumOffset = bytes.remaining() - CHECKSUM_BYTES;
-    if (checksumOffset < MIN_HEADER_BYTES) throw corrupt("the header or checksum is incomplete");
-    checkChecksum();
+    if (checksumOffset < MIN_HEADER_BYTES || !checksumMatches()) throw stale();
 
     int magic = readSignedInt("header magic");
     version = readUnsignedOctet("header version");
-    if (magic != MAGIC || version < 1 || version > CLAIM_GUARDS_VERSION) {
-      throw new LoweringRefusal("Saved solution uses an unsupported file type or version.");
-    }
+    if (magic != MAGIC || version < 1 || version > CLAIM_GUARDS_VERSION) throw stale();
   }
 
   /// CRC-32 is reflected and complemented; the registry does not expose a CRC library to lowerers.
-  private void checkChecksum() throws LoweringRefusal {
+  private boolean checksumMatches() {
     int checksum = -1;
     for (int i = 0; i < checksumOffset; i++) {
       checksum ^= bytes.get(i) & 255;
@@ -51,13 +54,16 @@ final class Payload {
         checksum = (checksum >>> 1) ^ (CRC_POLYNOMIAL & -(checksum & 1));
       }
     }
-    if (~checksum != bigEndianWordAt(checksumOffset)) {
-      throw corrupt("the checksum does not match");
-    }
+    return ~checksum == bigEndianWordAt(checksumOffset);
   }
 
+  /// Refuses a file whose checksum is right and whose content breaks the format. No damage in
+  /// transit leaves one, so it keeps blocking and says how to clear it. A reason that leaves no
+  /// room for the advice stands alone.
   static LoweringRefusal corrupt(String reason) {
-    return new LoweringRefusal("Saved solution is damaged: " + reason + ".");
+    String sentence = "Saved solution is damaged: " + reason + ".";
+    String advised = sentence + " Delete the Saved solution and Saved ground, then solve again.";
+    return new LoweringRefusal(advised.length() <= MAX_REFUSAL_LENGTH ? advised : sentence);
   }
 
   private int readUnsignedOctet(String section) throws LoweringRefusal {

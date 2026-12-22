@@ -57,6 +57,8 @@ final class LowererTest {
   private static final int EAST_FACE = 2;
   private static final int UNKNOWN_FACE_BIT = 16;
   private static final int AEWS_MAGIC = 0x41455753;
+  private static final String CLEAR_ADVICE =
+      " Delete the Saved solution and Saved ground, then solve again.";
   private static final Design SITE =
       new Design(
           Fingerprints.CURRENT,
@@ -356,7 +358,23 @@ final class LowererTest {
 
     LoweringRefusal refusal = assertThrows(LoweringRefusal.class, () -> terrain.lower(solved));
 
-    assertEquals(malformed.expectedMessage(), refusal.getMessage(), malformed.label());
+    assertEquals(malformed.expectedRefusal(), refusal.getMessage(), malformed.label());
+  }
+
+  /// A refusal holds 200 code points, and a right checksum lets a broken file state any heights.
+  @Test
+  void leavesTheAdviceOffASentenceThatHasNoRoomForIt() throws IOException {
+    int low = Integer.MIN_VALUE;
+    var row = new WireColumn(low, low, 0, low, NO_FACES, List.of());
+    Element solved =
+        SITE.element(versionFour(OpenedColumn.opening(row, low, low), ExactEdits.NONE));
+
+    LoweringRefusal refusal = assertThrows(LoweringRefusal.class, () -> terrain.lower(solved));
+
+    assertEquals(
+        "Saved solution is damaged: an opening from y=-2147483648 to y=-2147483648 is not below"
+            + " target y=-2147483648 at x=-2147483648, z=-2147483648.",
+        refusal.getMessage());
   }
 
   /// Covers header damage, write permissions and overlaps in the uniform format.
@@ -364,13 +382,13 @@ final class LowererTest {
     var clear = new Cell(1, 2, 3);
     return Stream.of(
         new MalformedPayload(
-            "v1 checksum mismatch",
-            LowererTest::damagedChecksum,
-            "Saved solution is damaged: the checksum does not match."),
+            "v1 checksum mismatch", LowererTest::damagedChecksum, "stale_solution"),
+        new MalformedPayload("v1 truncated header", () -> new byte[2], "stale_solution"),
         new MalformedPayload(
-            "v1 truncated header",
-            () -> new byte[2],
-            "Saved solution is damaged: the header or checksum is incomplete."),
+            "a checksum after less than a header",
+            () -> checksummed(new byte[8]),
+            "stale_solution"),
+        new MalformedPayload("another file type", LowererTest::anotherFileType, "stale_solution"),
         new MalformedPayload(
             "v1 out-of-area column",
             () -> versionOne(List.of(uniformColumn(100, 0, 1)), List.of(), List.of()),
@@ -487,9 +505,9 @@ final class LowererTest {
             () -> versionFour(new OpenedColumn(base, 2, 3, 5), ExactEdits.NONE),
             "Saved solution is damaged: a column opening count of 2 at x=0, z=0."),
         new MalformedPayload(
-            "v9 is not supported",
-            () -> versionWithNumber(9, FILL),
-            "Saved solution uses an unsupported file type or version."));
+            "v9 is not supported", () -> versionWithNumber(9, FILL), "stale_solution"),
+        new MalformedPayload(
+            "v0 is not supported", () -> versionWithNumber(0, FILL), "stale_solution"));
   }
 
   private static Design designWithTerraces(TerraceGrade... terraces) {
@@ -534,6 +552,21 @@ final class LowererTest {
   private static byte[] damagedChecksum() throws IOException {
     byte[] bytes = canonicalVersionOne();
     bytes[12] ^= 1;
+    return bytes;
+  }
+
+  private static byte[] anotherFileType() throws IOException {
+    byte[] bytes = canonicalVersionOne();
+    bytes[0] ^= 1;
+    return checksummed(bytes);
+  }
+
+  /// Replaces the last four bytes with the checksum of those before them.
+  private static byte[] checksummed(byte[] bytes) {
+    int checksumOffset = bytes.length - Integer.BYTES;
+    var crc = new CRC32();
+    crc.update(bytes, 0, checksumOffset);
+    ByteBuffer.wrap(bytes).putInt(checksumOffset, (int) crc.getValue());
     return bytes;
   }
 
@@ -932,6 +965,13 @@ final class LowererTest {
 
   /// Arranges fresh bytes during each named invocation, not during parameter discovery.
   private record MalformedPayload(String label, WireFixture payload, String expectedMessage) {
+    /// A broken format adds advice to its sentence, which each case states without it.
+    String expectedRefusal() {
+      return expectedMessage.startsWith("Saved solution is damaged: ")
+          ? expectedMessage + CLEAR_ADVICE
+          : expectedMessage;
+    }
+
     @Override
     public String toString() {
       return label;
