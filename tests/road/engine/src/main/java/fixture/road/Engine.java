@@ -7,10 +7,14 @@ import org.assemblyengine.extension.api.ElementKind;
 import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Registry;
+import org.assemblyengine.extension.api.RoleDeclaration;
+import org.assemblyengine.extension.api.Scope;
+import org.assemblyengine.extension.api.SpatialClass;
 import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.lowering.Lowerer;
 
-/// Registers a fixture road and structure that act through solved data rather than emitted forms.
+/// Registers a fixture road and structure that act through solved data rather than emitted forms,
+/// and a pier that builds the blocks its solver chose.
 public final class Engine implements Component, Lowerer {
   @Override
   public void register(Registry registry) {
@@ -36,6 +40,18 @@ public final class Engine implements Component, Lowerer {
             List.of(),
             List.of(),
             this));
+    var pierGround =
+        registry.role(
+            new RoleDeclaration(new Name("pier_ground"), SpatialClass.EARTH, Scope.UNSCOPED));
+    registry.elementKind(
+        new ElementKind(
+            new Name("fixture_pier"),
+            List.of(
+                new Member(new Name("cells"), Member.Type.POSITIONS),
+                Member.solvedDataFile(new Name("solved"))),
+            List.of(),
+            List.of(),
+            new PierLowerer(pierGround)));
   }
 
   /// Leaves the world unchanged: only the solved formations participate in fixture solves.

@@ -52,7 +52,7 @@ public final class SolvedWriter {
   /// Refines one authored cell using its exact former water or planting state.
   record SourceGuard(Cell cell, BlockState predecessor) {}
 
-  private static final Comparator<Cell> CELL_ORDER =
+  static final Comparator<Cell> CELL_ORDER =
       Comparator.comparingInt(Cell::x).thenComparingInt(Cell::z).thenComparingInt(Cell::y);
   private static final Comparator<Column> COLUMN_ORDER =
       Comparator.comparingInt(Column::x).thenComparingInt(Column::z);

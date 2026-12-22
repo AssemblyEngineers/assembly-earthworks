@@ -83,8 +83,11 @@ def water_blocks(registry, chunk):
     chunk["biomes"] = {"palette": ["minecraft:plains"], "runs": [0, HEIGHT * 4]}
 
 
-def world(site, backing="bedrock", *, ground_y=-61, soil_depth=3, water=False):
-    """Return the registry and snapshot IDs. The surface is the topmost dirt block."""
+def world(site, backing="bedrock", *, ground_y=-61, soil_depth=3, water=False, solids=()):
+    """Return the registry and snapshot IDs. The surface is the topmost dirt block.
+
+    The registry also knows the solid blocks in `solids`, which the snapshot does not hold.
+    """
     layers = ground_y - MIN_Y + 1
     if not 0 < soil_depth < layers < HEIGHT:
         raise ValueError("Expected positive layers of backing, dirt and air")
@@ -109,6 +112,7 @@ def world(site, backing="bedrock", *, ground_y=-61, soil_depth=3, water=False):
     }
     if water:
         water_blocks(registry, chunk)
+    registry["blocks"].update({block: family(True) for block in solids})
     snapshot = {
         "dimension": "minecraft:overworld",
         "tick": 800,

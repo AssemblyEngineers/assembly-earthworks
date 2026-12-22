@@ -14,7 +14,7 @@ import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
 
 /// Supplies frozen road constraints for the Earthworks formation fixture, and registers the
-/// stand-in structure that uses the rest of Earthworks' authoring exports.
+/// stand-in structures that use the rest of Earthworks' authoring exports.
 public final class Road implements Authoring {
   @Override
   public void register(AuthoringRegistry registry) {
@@ -26,6 +26,8 @@ public final class Road implements Authoring {
     registry.solver(
         new SolverDeclaration(
             new Name("structure"), List.of(new Name("fixture_structure")), new Structure()));
+    registry.solver(
+        new SolverDeclaration(new Name("pier"), List.of(new Name("fixture_pier")), new Pier()));
   }
 
   /// Pins walking clearance at stations and severs the listed westward grade adjacencies.

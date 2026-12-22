@@ -1,0 +1,411 @@
+package fixture.road.authoring;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import earthworks.authoring.GroundHistory;
+import earthworks.authoring.GroundHistory.Changes;
+import earthworks.authoring.GroundHistory.Restoration;
+import earthworks.authoring.GroundHistory.SourceGuard;
+import earthworks.authoring.Refusal;
+import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.BiFunction;
+import org.assemblyengine.authoring.api.Problem;
+import org.assemblyengine.authoring.api.SnapshotWorld;
+import org.assemblyengine.authoring.api.Stop;
+import org.assemblyengine.authoring.api.StopSubject;
+import org.assemblyengine.authoring.api.StoreName;
+import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.RecordValue;
+import org.assemblyengine.extension.api.Setting;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
+/// The exported ground history, used from another module on a structure of the dependent's own
+/// kind, with its own solved member and store file.
+final class GroundHistoryExportTest {
+  private static final Box SITE = new Box(new Position(0, -64, 0), new Position(15, -48, 15));
+  private static final Name PIER = new Name("pier");
+  private static final Name SOLVED = new Name("solved");
+  private static final StoreName STORE = new StoreName(Optional.of(PIER), "ground.aeground");
+  private static final StopSubject SUBJECT = new StopSubject(PIER, SOLVED);
+
+  private static final BlockState AIR = state("minecraft:air");
+  private static final BlockState DIRT = state("minecraft:dirt");
+  private static final BlockState BRICKS = state("minecraft:stone_bricks");
+  private static final BlockState ANDESITE = state("minecraft:polished_andesite");
+  private static final BlockState PLANKS = state("minecraft:oak_planks");
+  private static final BlockState GRASS =
+      new BlockState("minecraft:grass_block", Map.of("snowy", "true"));
+
+  private static final Position WEST = new Position(5, -61, 6);
+  private static final Position MIDDLE = new Position(6, -61, 6);
+  private static final Position EAST = new Position(7, -61, 6);
+
+  /// Flat dirt up to Y -61 under air, except where a test puts something else.
+  private final Map<Position, BlockState> world = new HashMap<>();
+
+  private final Set<Position> data = new HashSet<>();
+  private final List<Box> protections = new ArrayList<>();
+  private final List<String> siteNatural = new ArrayList<>();
+  private ByteBuffer acceptedSolved;
+  private ByteBuffer acceptedStore;
+
+  private static BlockState state(String block) {
+    return new BlockState(block, Map.of());
+  }
+
+  private static <T> T fake(Class<T> type, BiFunction<String, Object[], Object> answers) {
+    return type.cast(
+        Proxy.newProxyInstance(
+            type.getClassLoader(),
+            new Class<?>[] {type},
+            (_, method, arguments) -> answers.apply(method.getName(), arguments)));
+  }
+
+  private BlockState captured(Position at) {
+    return world.getOrDefault(at, at.y() <= -61 ? DIRT : AIR);
+  }
+
+  private Object readWorld(String method, Object[] arguments) {
+    var at = new Position((int) arguments[0], (int) arguments[1], (int) arguments[2]);
+    return switch (method) {
+      case "block" -> captured(at).block();
+      case "blockState" -> captured(at);
+      case "hasBlockEntity" -> data.contains(at);
+      default -> throw new AssertionError("Unexpected world read: " + method);
+    };
+  }
+
+  private Object readElement(String method, Object[] arguments) {
+    return switch (method) {
+      case "name" -> PIER;
+      case "has" -> acceptedSolved != null;
+      case "dataFile" -> acceptedSolved.duplicate();
+      default -> throw new AssertionError("Unexpected element read: " + method);
+    };
+  }
+
+  private Object readSetting(String method, Object[] arguments) {
+    return switch (method) {
+      case "has" -> !siteNatural.isEmpty();
+      case "count" -> siteNatural.size();
+      case "record" -> fake(RecordValue.class, (_, _) -> siteNatural.get((int) arguments[0]));
+      default -> throw new AssertionError("Unexpected setting read: " + method);
+    };
+  }
+
+  private Problem problem() {
+    Element element = fake(Element.class, this::readElement);
+    SnapshotWorld snapshot = fake(SnapshotWorld.class, this::readWorld);
+    return fake(
+        Problem.class,
+        (method, arguments) ->
+            switch (method) {
+              case "element" -> element;
+              case "bounds" -> SITE;
+              case "protections" -> List.copyOf(protections);
+              case "world" -> snapshot;
+              case "setting" -> fake(Setting.class, this::readSetting);
+              case "defaultBlockState" -> Optional.of(state((String) arguments[0]));
+              case "storeFile" -> {
+                assertEquals(STORE, arguments[0]);
+                yield Optional.ofNullable(acceptedStore).map(ByteBuffer::duplicate);
+              }
+              default -> throw new AssertionError("Unexpected problem read: " + method);
+            });
+  }
+
+  private GroundHistory open(String... replaceable) {
+    return GroundHistory.open(problem(), SOLVED, STORE, List.of(replaceable));
+  }
+
+  /// Accepts a solve that writes one state at these cells, without applying it to the world.
+  private Changes accept(BlockState target, Position... cells) {
+    var history = open();
+    for (var cell : cells) {
+      history.write(cell, target);
+    }
+    var changes = history.finish();
+
+    // The history reads nothing from the payload, so any bytes that identify this solve serve.
+    var solved = ByteBuffer.wrap((target + " " + List.of(cells)).getBytes());
+    var file = history.encode(solved);
+    assertEquals(STORE, file.name());
+    acceptedStore = file.data();
+    acceptedSolved = solved;
+    return changes;
+  }
+
+  private void apply(Changes changes, BlockState target) {
+    for (var guard : changes.sourceGuards()) {
+      world.put(guard.cell(), target);
+    }
+    for (var restoration : changes.restorations()) {
+      world.put(restoration.cell(), restoration.original());
+    }
+  }
+
+  private static Stop refusal(Runnable action) {
+    var refused = assertThrows(Refusal.class, action::run);
+    var stop = refused.stopped().stops().getFirst();
+    assertFalse(stop.reason().contains("earthwork"), stop.reason());
+    return stop;
+  }
+
+  private static Stop stopAt(String reason, Position cell) {
+    return new Stop(reason, new Box(cell, cell), SUBJECT);
+  }
+
+  @Nested
+  class Moving {
+    @Test
+    void vacatedCellReturnsToItsExactOriginal() {
+      world.put(WEST, GRASS);
+      apply(accept(BRICKS, WEST, MIDDLE), BRICKS);
+
+      var changes = accept(BRICKS, MIDDLE, EAST);
+
+      assertEquals(List.of(new Restoration(WEST, BRICKS, GRASS)), changes.restorations());
+      assertEquals(
+          List.of(new SourceGuard(MIDDLE, BRICKS), new SourceGuard(EAST, DIRT)),
+          changes.sourceGuards());
+    }
+
+    @Test
+    void pendingRestorationIsPlannedAgainUntilTheCaptureShowsTheOriginal() {
+      apply(accept(BRICKS, WEST), BRICKS);
+      var moved = accept(BRICKS, EAST);
+
+      var again = accept(BRICKS, EAST);
+      apply(again, BRICKS);
+      var released = accept(BRICKS, EAST);
+
+      assertEquals(moved.restorations(), again.restorations());
+      assertEquals(List.of(), released.restorations());
+    }
+
+    @Test
+    void ownEarlierBlockCanBecomeAnother() {
+      apply(accept(BRICKS, WEST), BRICKS);
+
+      var changes = accept(ANDESITE, WEST);
+
+      assertEquals(List.of(new SourceGuard(WEST, BRICKS)), changes.sourceGuards());
+    }
+
+    @Test
+    void writeThatMatchesItsOriginalCanBeSolvedAgain() {
+      accept(DIRT, WEST);
+
+      var changes = accept(DIRT, WEST);
+
+      assertEquals(List.of(new SourceGuard(WEST, DIRT)), changes.sourceGuards());
+    }
+
+    @Test
+    void originalBlockIsTheSavedOneOnlyAtATrackedCell() {
+      apply(accept(BRICKS, WEST), BRICKS);
+      world.put(EAST, PLANKS);
+
+      var history = open();
+
+      assertEquals("minecraft:dirt", history.originalBlock(WEST));
+      assertEquals("minecraft:oak_planks", history.originalBlock(EAST));
+    }
+
+    @Test
+    void storeHoldsNoSurvey() {
+      accept(BRICKS, WEST);
+
+      // The survey count follows the magic, version, digest and height range.
+      assertEquals(0, acceptedStore.getInt(4 + 1 + 32 + 4 + 4));
+    }
+  }
+
+  @Nested
+  class Refusals {
+    @Test
+    void builtBlockStopsAtItsCellAndTheSolvedMember() {
+      world.put(EAST, PLANKS);
+      var history = open();
+
+      var stop = refusal(() -> history.write(EAST, BRICKS));
+
+      assertEquals(
+          stopAt(
+              "The planned change cannot replace minecraft:oak_planks with"
+                  + " minecraft:stone_bricks.",
+              EAST),
+          stop);
+    }
+
+    @Test
+    void refusedWriteRecordsNothing() {
+      world.put(EAST, PLANKS);
+      var history = open();
+      refusal(() -> history.write(EAST, BRICKS));
+
+      var changes = history.finish();
+
+      assertEquals(List.of(), changes.sourceGuards());
+    }
+
+    @Test
+    void ownCellThatSomethingElseChangedStops() {
+      apply(accept(BRICKS, WEST), BRICKS);
+      world.put(WEST, PLANKS);
+      var history = open();
+
+      var stop = refusal(() -> history.write(WEST, BRICKS));
+
+      assertTrue(
+          stop.reason().startsWith("This block changed since the Saved solution was accepted."),
+          stop.reason());
+      assertEquals(Optional.of(SUBJECT), stop.subject());
+    }
+
+    @Test
+    void vacatedCellThatSomethingElseChangedStopsTheFinish() {
+      apply(accept(BRICKS, WEST), BRICKS);
+      world.put(WEST, PLANKS);
+      var history = open();
+
+      var stop = refusal(history::finish);
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+      assertEquals(Optional.of(SUBJECT), stop.subject());
+    }
+
+    @Test
+    void protectedCellStops() {
+      protections.add(new Box(EAST, EAST));
+      var history = open();
+
+      var stop = refusal(() -> history.write(EAST, BRICKS));
+
+      assertEquals(stopAt("Site protection prevents the change here.", EAST), stop);
+    }
+
+    @Test
+    void cellOutsideTheSiteStops() {
+      var outside = new Position(16, -61, 6);
+      var history = open();
+
+      var stop = refusal(() -> history.verifyPermission(outside));
+
+      assertEquals(stopAt("The change at X 16, Y -61, Z 6 is outside Site bounds.", outside), stop);
+    }
+
+    @Test
+    void blockThatHoldsDataStopsEvenWhenItIsNatural() {
+      data.add(EAST);
+      var history = open();
+
+      var stop = refusal(() -> history.verifyPredecessor(EAST));
+
+      assertEquals(Optional.of(SUBJECT), stop.subject());
+      assertEquals(new Box(EAST, EAST), stop.box());
+    }
+
+    @Test
+    void storeWithoutItsSolvedFileStopsAtTheMember() {
+      accept(BRICKS, WEST);
+      acceptedSolved = null;
+
+      var stop = refusal(GroundHistoryExportTest.this::open);
+
+      assertEquals(Optional.of(SUBJECT), stop.subject());
+    }
+
+    @Test
+    void storeFromAnotherSolutionStops() {
+      accept(BRICKS, WEST);
+      acceptedSolved = ByteBuffer.wrap(new byte[] {1});
+
+      var stop = refusal(GroundHistoryExportTest.this::open);
+
+      assertTrue(stop.reason().endsWith("does not match solved file"), stop.reason());
+    }
+  }
+
+  @Nested
+  class Permissions {
+    @Test
+    void cutTakesAirAndNaturalGroundAndFillAlsoTakesVegetation() {
+      var history = open();
+
+      assertTrue(history.cutAllows("minecraft:air"));
+      assertTrue(history.cutAllows("minecraft:dirt"));
+      assertFalse(history.cutAllows("minecraft:poppy"));
+      assertTrue(history.fillAllows("minecraft:poppy"));
+      assertFalse(history.fillAllows("minecraft:oak_planks"));
+    }
+
+    @Test
+    void namedAndSiteBlocksCanBeReplaced() {
+      siteNatural.add("minecraft:moss_block");
+      world.put(WEST, state("minecraft:moss_block"));
+      world.put(EAST, PLANKS);
+      var history = open("minecraft:oak_planks");
+
+      history.write(WEST, BRICKS);
+      history.write(EAST, AIR);
+
+      assertEquals(2, history.finish().sourceGuards().size());
+    }
+
+    @Test
+    void cellAlreadyAtItsTargetIsAcceptedButNeverChangedLater() {
+      world.put(WEST, PLANKS);
+      accept(PLANKS, WEST);
+      var history = open();
+
+      var stop = refusal(() -> history.write(WEST, BRICKS));
+
+      assertEquals(new Box(WEST, WEST), stop.box());
+    }
+
+    @Test
+    void requireGuardNamesTheCapturedBlockWithoutClaimingTheCell() {
+      var history = open();
+
+      var guard = history.requireGuard(WEST, BRICKS);
+
+      assertEquals(new SourceGuard(WEST, DIRT), guard);
+      assertEquals(List.of(), history.finish().sourceGuards());
+    }
+  }
+
+  @Nested
+  class Order {
+    @Test
+    void historyCannotBeEncodedBeforeItIsFinished() {
+      var history = open();
+
+      assertThrows(IllegalStateException.class, () -> history.encode(ByteBuffer.allocate(0)));
+    }
+
+    @Test
+    void finishedHistoryTakesNoMoreWrites() {
+      var history = open();
+      history.finish();
+
+      assertThrows(IllegalStateException.class, () -> history.write(WEST, BRICKS));
+    }
+  }
+}

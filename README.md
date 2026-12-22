@@ -309,6 +309,64 @@ exception of a line that cannot be laid into a `Refusal`. The road fixture's
 [structure](tests/road/authoring/src/main/java/fixture/road/authoring/Structure.java) has
 both.
 
+### Keep the ground under a dependent's structure
+
+A structure that builds blocks can give back what it covered when it moves, and leave alone
+what a builder made. [`GroundHistory`](authoring/src/main/java/earthworks/authoring/GroundHistory.java)
+tracks that ground with the code and store format that earthworks use, in a file of the
+dependent's own store. These exports are new in 0.1.1.
+
+Open one history per solve with the problem, your solved data-file member, your store file
+and the block IDs you replace beyond natural ground. Tell it every cell you will write,
+call `finish` once, put the result in your payload and return the encoded store with it.
+
+```java
+try {
+  var store = new StoreName(Optional.of(element.name()), "ground.aeground");
+  var history = GroundHistory.open(problem, SOLVED, store, List.of("minecraft:moss_block"));
+  for (var block : design) {
+    history.write(block.at(), block.state());
+  }
+  var payload = encode(design, history.finish());
+  return new Solution(
+      SOLVED, payload, summary, List.of(), List.of(history.encode(payload)));
+} catch (Refusal refused) {
+  return refused.stopped();
+}
+```
+
+Here `design` and `encode` stand for your own solver and payload format.
+
+A cell may be written when all of the following hold. Otherwise `write` raises a `Refusal`
+with the cell as its box and your solved member as its subject.
+
+- The cell is inside the site bounds and outside every protection.
+- The captured block is natural, or is an earlier write of this structure that still matches
+  the accepted record. Natural means the built-in rock and soil, the site's `extra_natural`
+  blocks and the IDs you passed to `open`. A write of air also takes air. Any other write
+  also takes air and vanilla vegetation. A cell that already holds exactly its target is
+  accepted too, since the plan changes nothing there.
+- The block can be restored from its block state. One that can hold data is always refused.
+
+`finish` returns what your lowerer needs. Each written cell has one source guard, which names
+the block the solve captured there. Emit the write as a `Form.GuardedSolid` over that block ID
+alone, or a `Form.Removal` for air, so your engine part holds no list of natural blocks. Each
+restoration names a cell the new design no longer writes. Put its `original` over its
+`predecessor` the same way. A cell that already shows its original is released instead.
+
+The store binds to your payload by digest and to the height of the site bounds. Keep the two
+together: a solve that finds only one of them, or two that do not match, stops. Every solve
+must write the whole structure, since a tracked cell that it leaves out is restored.
+
+`originalBlock` reads the block at a cell from before the structure wrote there, for a solver
+that surveys under its own work. `cutAllows`, `fillAllows`, `verifyPermission`,
+`verifyPredecessor` and `requireGuard` run the separate checks without claiming a cell. The
+history does not check that the blocks left in place stay supported.
+
+The road fixture's [pier](tests/road/authoring/src/main/java/fixture/road/authoring/Pier.java)
+and its [lowerer](tests/road/engine/src/main/java/fixture/road/PierLowerer.java) do this, and
+`planTest` moves the pier in the real runtime.
+
 ### Compatibility
 
 The public API is the exported package `earthworks.authoring`. Below 1.0, a patch release
@@ -563,7 +621,8 @@ keeps the same cut extent and ordinary guards elsewhere.
 Ordinary unguarded writes keep their existing layouts,
 typically AEWS v3, v4 with openings or v5 with restorations. Water-only guards use v6.
 
-AEGS is the companion ground file and has its own version. AEGS v5 keeps the v4
+AEGS is the companion ground file and has its own version. A dependent's ground file from
+`GroundHistory` uses the same layouts with no surveyed columns. AEGS v5 keeps the v4
 survey and original runs. Each tracked Y has two big-endian palette references for
 the intended target and exact captured witness. AEGS v6 adds a third reference for
 the predicted applied state, with `-1` for writes without one. The palette follows first
