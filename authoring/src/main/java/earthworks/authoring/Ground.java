@@ -17,11 +17,12 @@ import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.rule.WorldView;
+import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 
 /// The intact survey grid shared by grading, material selection and verification.
-final class Ground {
+final class Ground implements HistoryRules {
   static final String AIR = "minecraft:air";
   static final int[] DX = {-1, 1, 0, 0};
   static final int[] DZ = {0, 0, -1, 1};
@@ -180,6 +181,19 @@ final class Ground {
         || "minecraft:void_air".equals(block);
   }
 
+  /// The built-in rock and soil IDs with the ones a site adds to them.
+  static Set<String> naturalGround(List<String> extra) {
+    var blocks = new HashSet<String>();
+    for (String rock : ROCK) {
+      blocks.add("minecraft:" + rock);
+    }
+    for (String soil : SOIL) {
+      blocks.add("minecraft:" + soil);
+    }
+    blocks.addAll(extra);
+    return blocks;
+  }
+
   final Set<String> natural = new HashSet<>();
   final List<Box> areas;
   final List<Box> keep;
@@ -232,13 +246,7 @@ final class Ground {
     keep = optionalBoxes(element, "keep");
     protectedBoxes = problem.protections();
 
-    for (String rock : ROCK) {
-      natural.add("minecraft:" + rock);
-    }
-    for (String soil : SOIL) {
-      natural.add("minecraft:" + soil);
-    }
-    natural.addAll(SiteDefaults.extraNatural(element));
+    natural.addAll(naturalGround(SiteDefaults.extraNatural(element)));
 
     var columns = workColumns();
     columnCount = columns.size();
@@ -436,6 +444,50 @@ final class Ground {
         }
       }
     }
+  }
+
+  @Override
+  public int minY() {
+    return minY;
+  }
+
+  @Override
+  public int maxY() {
+    return maxY;
+  }
+
+  /// Applies the same area and protection rules to active and retired writes.
+  @Override
+  public void verifyPermission(int x, int y, int z) {
+    int column = at(x, z);
+    if (column < 0 || !writable(column, y)) {
+      var refused = column < 0 ? noAreaCovers(x, y, z) : refusedWrite(column, y);
+      throw refused.withReason(
+          refused.getMessage()
+              + " Details: history write outside areas or inside keep/protection.");
+    }
+  }
+
+  @Override
+  public boolean isNatural(String block) {
+    return natural.contains(block);
+  }
+
+  /// An earthwork's lowerer admits only a former water source or planting outside its block rules.
+  /// The planting case belongs to a ground cut, which history checks before asking this.
+  @Override
+  public boolean guardsPredecessor(BlockState captured) {
+    return WaterBodies.SOURCE.equals(captured);
+  }
+
+  @Override
+  public String acceptedWork() {
+    return "earthwork";
+  }
+
+  @Override
+  public StopSubject solvedSubject() {
+    return subject("solved");
   }
 
   int at(long x, long z) {

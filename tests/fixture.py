@@ -776,6 +776,90 @@ def verify_opening_crossing(runtime, target, road_jar):
         )
 
 
+PIER_CELLS = [(x, y, 6) for x in (5, 6) for y in range(-62, -58)]
+BRICKS = {"block": "minecraft:stone_bricks", "properties": {}}
+PLANKS = {"block": "minecraft:oak_planks", "properties": {}}
+# The fixture world's dirt reaches Y -61 and everything above it is air.
+PIER_ORIGINALS = {
+    (x, y, z): {"block": "minecraft:dirt" if y <= -61 else "minecraft:air", "properties": {}}
+    for x, y, z in [(x, y, 6) for x in range(5, 9) for y in range(-62, -58)]
+}
+
+
+def moved_pier(east):
+    return [(x + east, y, z) for x, y, z in PIER_CELLS]
+
+
+def verify_dependent_history(runtime, target, road_jar):
+    """A dependent's structure keeps the ground it covers and gives it back when it moves.
+
+    The road fixture's pier is solved, accepted and planned, then moved one cell east and solved
+    again over its own applied blocks. That plan restores the vacated column to the recorded
+    originals. Moved again into a built block it did not write, its solve stops at that cell.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = road_site(ae, target, Path(tmp), road_jar)
+        registry, snapshot = world(
+            site, "stone", solids=(BRICKS["block"], PLANKS["block"])
+        )
+
+        def inputs(capture):
+            return "--registry", registry, "--snapshot", capture
+
+        def solve(east, capture, expect=0):
+            cells = json.dumps([list(cell) for cell in moved_pier(east)])
+            (site / "pier.ae").write_text(f"fixture_pier pier {{ cells = {cells} }}\n")
+            return run(
+                ae, site, "solve", "pier", "--component", "roadfixture", "--solver", "pier",
+                *inputs(capture), expect=expect,
+            )[-1]["result"]
+
+        def apply(result, capture):
+            accept_fixture(site, result, "pier", "solved", "roadfixture")
+            event = run(ae, site, "plan", *inputs(capture))[-1]
+            assert event["event"] == "finished" and not event["findings"], event
+            return planned_changes(site / event["path"])
+
+        first = solve(0, snapshot)
+        assert first["outcome"] == "done", first
+        assert first["report"]["summary"] == "Pier of 8 cells; restores 0.", first
+        built = apply(first, snapshot)
+        assert built == {cell: BRICKS for cell in moved_pier(0)}, built
+        store = site / "data/stores/roadfixture/pier/ground.aeground"
+        assert store.read_bytes().startswith(b"AEGS"), store
+        applied = changed_capture(site, snapshot, built)
+
+        second = solve(1, applied)
+        assert second["outcome"] == "done", second
+        assert second["report"]["summary"] == "Pier of 8 cells; restores 4.", second
+        vacated = sorted(set(moved_pier(0)) - set(moved_pier(1)))
+        added = sorted(set(moved_pier(1)) - set(moved_pier(0)))
+        changes = apply(second, applied)
+        expected = {cell: PIER_ORIGINALS[cell] for cell in vacated}
+        expected.update({cell: BRICKS for cell in added})
+        assert changes == expected, changes
+        moved = changed_capture(site, applied, changes)
+        print("dependent restoration:", len(vacated), "vacated cells back to their originals")
+
+        blocked = (8, -60, 6)
+        obstructed = changed_capture(site, moved, {blocked: PLANKS})
+        saved = hashes(site / "data")
+        stopped = solve(2, obstructed, expect=1)
+        assert stopped["outcome"] == "stopped" and not stopped["edit"] and not stopped["files"], (
+            stopped
+        )
+        (stop,) = stopped["report"]["stops"]
+        assert stop == {
+            "reason": "The planned change cannot replace minecraft:oak_planks with"
+            " minecraft:stone_bricks.",
+            "box": {"min": list(blocked), "max": list(blocked)},
+            "subject": {"element": "pier", "member": "solved"},
+        }, stop
+        assert hashes(site / "data") == saved, "a stopped solve changed the accepted pair"
+        print("dependent history stop:", json.dumps(stop, sort_keys=True))
+
+
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
 CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
@@ -937,6 +1021,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
         if road_jar is not None:
             verify_opening_crossing(runtime, site, road_jar)
             verify_dependent_exports(runtime, site, road_jar)
+            verify_dependent_history(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)

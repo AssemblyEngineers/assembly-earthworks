@@ -28,6 +28,7 @@ import java.util.TreeMap;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.rule.WorldView;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
@@ -73,10 +74,16 @@ final class SolveHistory {
     defaults = new DefaultBlockStates(problem);
   }
 
-  /// Admits accepted originals only with their matching payload and captured height range.
+  /// Opens an earthwork's history beside its own solved payload.
   static SolveHistory openForSolve(Problem problem, StoreJob job) {
+    return open(problem, job, name("solved"), true);
+  }
+
+  /// Admits accepted originals only with their matching payload and captured height range. Only an
+  /// earthwork's payload holds the footprint and planting evidence that [AcceptedSolution] reads. A
+  /// dependent's payload has its own layout, so its digest is all that binds it to the history.
+  static SolveHistory open(Problem problem, StoreJob job, Name solved, boolean earthworkPayload) {
     Element element = problem.element();
-    var solved = name("solved");
     var accepted = job.accepted();
     boolean hasSolved = element.has(solved);
     if (hasSolved != accepted.isPresent()) {
@@ -106,8 +113,10 @@ final class SolveHistory {
       }
       var payload = element.dataFile(solved);
       var intact = IntactGround.decode(accepted.get(), payload, minY, maxY);
-      var acceptedSolution = new AcceptedSolution(payload);
-      acceptedSolution.releaseCompletedRetirements(intact);
+      var acceptedSolution = earthworkPayload ? new AcceptedSolution(payload) : null;
+      if (acceptedSolution != null) {
+        acceptedSolution.releaseCompletedRetirements(intact);
+      }
       return new SolveHistory(intact, job, acceptedSolution, problem);
     } catch (IllegalArgumentException invalidHistory) {
       String reason =
@@ -154,9 +163,60 @@ final class SolveHistory {
     // An exact placement can replace a cell of a cut. Store its final block after the cut.
     recordClears(survey, clears);
     recordPlacements(survey, placements);
-    var restorations = planRestorations(survey);
-    LeafWriteStates.record(acceptedOriginals, job);
+    var restorations = finishFootprint(survey);
     return new HistoryEdits(restorations, List.copyOf(sourceGuards));
+  }
+
+  /// Retires the cells that no write of this solve claimed, then predicts the applied leaf states
+  /// over the whole footprint. Every write must be recorded first.
+  List<Restoration> finishFootprint(HistoryRules rules) {
+    var restorations = planRestorations(rules);
+    LeafWriteStates.record(acceptedOriginals, job);
+    return restorations;
+  }
+
+  /// The state that history records for an authored write, which for a bare block is the registry's
+  /// default.
+  BlockState targetFor(BlockState authored, Cell at) {
+    return defaults.forWrite(authored, at);
+  }
+
+  /// Runs every test that a write of this target would face, changing nothing, and returns the
+  /// captured state that the write replaces. An air target is a cut and any other a fill.
+  BlockState checkWrite(HistoryRules rules, Cell cell, BlockState target) {
+    rules.verifyPermission(cell.x(), cell.y(), cell.z());
+    var captured = checkPredecessor(rules, cell);
+    boolean allowed =
+        Ground.air(target.block())
+            ? cutAllows(rules, captured.block())
+            : fillAllows(rules, captured.block());
+    if (!allowed) {
+      requireGuard(rules, cell, savedOriginal(cell, captured), captured, target);
+    }
+    return captured;
+  }
+
+  /// Verifies the captured state of a cell against the accepted history, changing nothing.
+  BlockState checkPredecessor(HistoryRules rules, Cell cell) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    var previous = column == null ? null : column.writes().get(cell.y());
+    var captured = state(cell.x(), cell.y(), cell.z());
+    var original = savedOriginal(cell, captured);
+    verifyPredecessor(rules, cell.x(), cell.y(), cell.z(), original, captured, previous);
+    return captured;
+  }
+
+  /// The saved original of a tracked cell. An untracked cell's original is what it holds now.
+  private BlockState savedOriginal(Cell cell, BlockState captured) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    boolean tracked = column != null && column.writes().containsKey(cell.y());
+    return tracked ? column.original(cell.y()) : captured;
+  }
+
+  /// Claims a cell for this solve and returns the captured state that its write replaces. This
+  /// applies no block rule, so the caller runs [#checkWrite] for the target first.
+  BlockState record(HistoryRules rules, Cell cell, BlockState target) {
+    return touch(rules, cell.x(), cell.y(), cell.z(), target);
   }
 
   /// A placement consumes the cut at its cell, so only the placement's guard applies there.
@@ -168,7 +228,7 @@ final class SolveHistory {
         for (long y = run.low(); y <= run.high(); y++) {
           var captured = touch(survey, row.x(), (int) y, row.z(), target);
           if (!fillAllows(survey, captured.block())) {
-            requireGuard(survey, new Cell(row.x(), row.z(), (int) y), captured, target);
+            guardRecorded(survey, new Cell(row.x(), row.z(), (int) y), captured, target);
           }
         }
       }
@@ -191,7 +251,7 @@ final class SolveHistory {
           && matchesFormerPlanting(cell, captured, previous)) {
         sourceGuards.add(new SourceGuard(cell, captured));
       } else {
-        requireGuard(survey, cell, captured, CLEAR);
+        guardRecorded(survey, cell, captured, CLEAR);
       }
     }
   }
@@ -220,7 +280,7 @@ final class SolveHistory {
       var cell = clear.cell();
       var captured = touch(survey, cell.x(), cell.y(), cell.z(), CLEAR);
       if (!clear.material().block().equals(captured.block())) {
-        requireGuard(survey, cell, captured, CLEAR);
+        guardRecorded(survey, cell, captured, CLEAR);
       }
     }
   }
@@ -232,30 +292,36 @@ final class SolveHistory {
       var target = defaults.forWrite(placement.material(), cell);
       var captured = touch(survey, cell.x(), cell.y(), cell.z(), target);
       if (!fillAllows(survey, captured.block())) {
-        requireGuard(survey, cell, captured, target);
+        guardRecorded(survey, cell, captured, target);
       }
     }
   }
 
   /// These predicates mirror the lowerer's ordinary cut and fill allowlists.
-  private static boolean cutAllows(Ground survey, String block) {
-    return Ground.air(block) || survey.natural.contains(block);
+  static boolean cutAllows(HistoryRules rules, String block) {
+    return Ground.air(block) || rules.isNatural(block);
   }
 
-  private static boolean fillAllows(Ground survey, String block) {
-    return cutAllows(survey, block) || block.startsWith("minecraft:") && Forest.organism(block);
+  static boolean fillAllows(HistoryRules rules, String block) {
+    return cutAllows(rules, block) || block.startsWith("minecraft:") && Forest.organism(block);
+  }
+
+  /// Collects the source guard that a recorded write needs, if any.
+  private void guardRecorded(Ground survey, Cell cell, BlockState captured, BlockState target) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    requireGuard(survey, cell, column.original(cell.y()), captured, target)
+        .ifPresent(sourceGuards::add);
   }
 
   /// A guard miss is harmless when the cell is already at its target. A source that differs from
   /// the saved original can only reach here through accepted predecessor evidence.
-  private void requireGuard(Ground survey, Cell cell, BlockState captured, BlockState target) {
+  private Optional<SourceGuard> requireGuard(
+      HistoryRules rules, Cell cell, BlockState original, BlockState captured, BlockState target) {
     if (captured.equals(target) && defaults.isExact(target)) {
-      return;
+      return Optional.empty();
     }
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    if (captured.equals(WaterBodies.SOURCE) && !captured.equals(column.original(cell.y()))) {
-      sourceGuards.add(new SourceGuard(cell, captured));
-      return;
+    if (rules.guardsPredecessor(captured) && !captured.equals(original)) {
+      return Optional.of(new SourceGuard(cell, captured));
     }
     throw new Refusal(
             "The planned change cannot replace "
@@ -264,12 +330,12 @@ final class SolveHistory {
                 + describe(target)
                 + ".",
             cell(cell.x(), cell.y(), cell.z()))
-        .at(survey.subject("solved"));
+        .at(rules.solvedSubject());
   }
 
   /// An unclaimed cell that already equals its original needs no write permission or history. For a
   /// pending restoration, retain the exact predecessor that this solve witnessed there.
-  private List<Restoration> planRestorations(Ground survey) {
+  private List<Restoration> planRestorations(HistoryRules rules) {
     var restorations = new ArrayList<Restoration>();
     var columns = acceptedOriginals.columns.entrySet().iterator();
     while (columns.hasNext()) {
@@ -293,8 +359,8 @@ final class SolveHistory {
           writes.remove();
           continue;
         }
-        verifyPermission(survey, x, y, z);
-        verifyPredecessor(survey, x, y, z, original, captured, previous.getValue());
+        rules.verifyPermission(x, y, z);
+        verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
         restorations.add(new Restoration(Cell.fromWorldCoordinates(x, y, z), captured, original));
         previous.setValue(new Write(original, captured));
       }
@@ -306,11 +372,11 @@ final class SolveHistory {
   }
 
   /// Checks each write once and saves the current exact state when it first enters the footprint.
-  private BlockState touch(Ground survey, int x, int y, int z, BlockState target) {
+  private BlockState touch(HistoryRules rules, int x, int y, int z, BlockState target) {
     long columnKey = key(x, z);
     var column = acceptedOriginals.columns.get(columnKey);
     if (column == null) {
-      column = captureColumn(survey, x, z);
+      column = captureColumn(rules, x, z);
       acceptedOriginals.columns.put(columnKey, column);
     }
     var currentWrites = currentWriteYByColumn.computeIfAbsent(columnKey, _ -> new HashSet<>());
@@ -320,12 +386,12 @@ final class SolveHistory {
       return previous.witnessed();
     }
 
-    verifyPermission(survey, x, y, z);
+    rules.verifyPermission(x, y, z);
     var witnessed = state(x, y, z);
     var original = previous == null ? witnessed : column.original(y);
-    verifyPredecessor(survey, x, y, z, original, witnessed, previous);
+    verifyPredecessor(rules, x, y, z, original, witnessed, previous);
     if (previous == null) {
-      column = column.withOriginal(survey.minY, y, witnessed);
+      column = column.withOriginal(rules.minY(), y, witnessed);
       acceptedOriginals.columns.put(columnKey, column);
     }
     column.writes().put(y, new Write(target, witnessed));
@@ -333,17 +399,17 @@ final class SolveHistory {
   }
 
   /// Initializes the complete column runs required by the store format.
-  private IntactGround.Column captureColumn(Ground survey, int x, int z) {
+  private IntactGround.Column captureColumn(HistoryRules rules, int x, int z) {
     var runs = new ArrayList<IntactGround.Run>();
     BlockState previous = null;
-    for (long y = survey.minY; y <= survey.maxY; y++) {
+    for (long y = rules.minY(); y <= rules.maxY(); y++) {
       var captured = state(x, (int) y, z);
       if (previous != null && !previous.equals(captured)) {
         runs.add(new IntactGround.Run((int) (y - 1), previous));
       }
       previous = captured;
     }
-    runs.add(new IntactGround.Run(survey.maxY, previous));
+    runs.add(new IntactGround.Run(rules.maxY(), previous));
     return new IntactGround.Column(runs, new TreeMap<>());
   }
 
@@ -367,7 +433,7 @@ final class SolveHistory {
 
   /// Refuses data-bearing or independently changed predecessors.
   private void verifyPredecessor(
-      Ground survey,
+      HistoryRules rules,
       int x,
       int y,
       int z,
@@ -382,24 +448,15 @@ final class SolveHistory {
 
     throw new Refusal(
             "This block changed since the Saved solution was accepted."
-                + " Details: changed since accepted earthwork: captured "
+                + " Details: changed since accepted "
+                + rules.acceptedWork()
+                + ": captured "
                 + describe(captured)
                 + "; expected "
                 + describeAlternatives(original, previous)
                 + ".",
             cell(x, y, z))
-        .at(survey.subject("solved"));
-  }
-
-  /// Applies the same area and protection rules to active and retired writes.
-  private static void verifyPermission(Ground survey, int x, int y, int z) {
-    int column = survey.at(x, z);
-    if (column < 0 || !survey.writable(column, y)) {
-      var refused = column < 0 ? survey.noAreaCovers(x, y, z) : survey.refusedWrite(column, y);
-      throw refused.withReason(
-          refused.getMessage()
-              + " Details: history write outside areas or inside keep/protection.");
-    }
+        .at(rules.solvedSubject());
   }
 
   /// Neither the captured cell nor its original may need data a block state cannot restore.

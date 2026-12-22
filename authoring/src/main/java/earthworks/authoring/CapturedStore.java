@@ -7,15 +7,20 @@ import org.assemblyengine.authoring.api.StoreName;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
 
-/// Pairs the terrain payload with this earthwork's captured, review-only history.
-record CapturedStore(Problem problem) implements SolveHistory.StoreJob {
+/// Pairs a solved payload with one element's captured, review-only history.
+record CapturedStore(Problem problem, StoreName store) implements SolveHistory.StoreJob {
+  /// The history that an earthwork keeps for itself.
+  CapturedStore(Problem problem) {
+    this(problem, ground(problem.element().name()));
+  }
+
   static StoreName ground(Name element) {
     return new StoreName(Optional.of(element), "ground.aeground");
   }
 
   @Override
   public Optional<ByteBuffer> accepted() {
-    return problem.storeFile(ground(problem.element().name()));
+    return problem.storeFile(store);
   }
 
   @Override

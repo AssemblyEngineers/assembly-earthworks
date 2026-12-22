@@ -89,6 +89,11 @@ public record SiteDefaults(
         extraNatural(settings.apply(EXTRA_NATURAL)));
   }
 
+  /// The natural block IDs the site adds to the built-in ones, for an element of any component.
+  static List<String> extraNatural(Problem problem) {
+    return extraNatural(problem.setting(EARTHWORKS, EXTRA_NATURAL));
+  }
+
   /// The natural block IDs an Earthworks element's site adds to the built-in ones.
   static List<String> extraNatural(Element captured) {
     return extraNatural(captured.setting(EXTRA_NATURAL));

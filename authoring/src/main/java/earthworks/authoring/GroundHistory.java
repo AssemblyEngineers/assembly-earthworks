@@ -1,0 +1,345 @@
+package earthworks.authoring;
+
+import earthworks.authoring.SolvedWriter.Cell;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.NavigableMap;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Supplier;
+import org.assemblyengine.authoring.api.Problem;
+import org.assemblyengine.authoring.api.StopSubject;
+import org.assemblyengine.authoring.api.StoreFile;
+import org.assemblyengine.authoring.api.StoreName;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+
+/// The original ground under a dependent's structure, kept in the dependent's own store, so that a
+/// moved or redrawn structure gives back what it covered and replaces only natural ground and its
+/// own earlier blocks. It tracks ground with the code and store format that earthworks use.
+///
+/// A solver opens one per solve, tells it every cell it will write, and calls [#finish()] once. It
+/// then writes the returned restorations and source guards into its own payload, and returns
+/// [#encode(ByteBuffer)] of that payload as a store file of the same solution. The payload and the
+/// store are accepted together: the store binds to the payload by digest, and a solve that finds
+/// one without the other stops.
+///
+/// A cell may be written when it lies inside the site bounds and outside every protection, and its
+/// captured block passes the block rule for the write ([#cutAllows(String)] for air,
+/// [#fillAllows(String)] for anything else) or is an earlier write of this structure, verified
+/// against the accepted history. A cell that already holds exactly its target is also accepted,
+/// since the plan changes nothing there. Every other write raises a [Refusal] whose box is the cell
+/// and whose subject is the dependent's solved member. A block that can hold data is refused even
+/// where a block rule would admit it.
+///
+/// This checks which cells may change. It does not check that the remaining blocks stay supported.
+public final class GroundHistory {
+  /// A cell that the structure no longer writes, with the captured block its plan removes and the
+  /// original it puts back. An original of air is a removal.
+  ///
+  /// @param cell the vacated cell
+  /// @param predecessor the state that the solve captured there, which guards the write
+  /// @param original the state the cell held before the structure first wrote it
+  public record Restoration(Position cell, BlockState predecessor, BlockState original) {}
+
+  /// The one block that a write may replace: the state the solve captured at its cell. A lowerer
+  /// guards the write with this block's ID and so needs no list of natural blocks of its own.
+  ///
+  /// @param cell the written cell
+  /// @param predecessor the captured state that the write replaces
+  public record SourceGuard(Position cell, BlockState predecessor) {}
+
+  /// What a finished history asks of the lowerer, each list ordered by X, then Z, then Y.
+  ///
+  /// @param restorations the vacated cells to put back
+  /// @param sourceGuards one guard for each cell passed to [GroundHistory#write]
+  public record Changes(List<Restoration> restorations, List<SourceGuard> sourceGuards) {
+    /// Copies both lists.
+    public Changes {
+      restorations = List.copyOf(restorations);
+      sourceGuards = List.copyOf(sourceGuards);
+    }
+  }
+
+  private final Problem problem;
+  private final StoreName store;
+  private final SolveHistory history;
+  private final Rules rules;
+  // History records nothing until the finish, so every check reads the accepted record.
+  private final NavigableMap<Cell, BlockState> writes = new TreeMap<>(SolvedWriter.CELL_ORDER);
+  private boolean closed;
+  private boolean finished;
+
+  private GroundHistory(Problem problem, StoreName store, SolveHistory history, Rules rules) {
+    this.problem = problem;
+    this.store = store;
+    this.history = history;
+    this.rules = rules;
+  }
+
+  /// Loads the accepted history, or starts an empty one when neither the solved member nor the
+  /// store file exists yet.
+  ///
+  /// The height range of the site bounds is part of the store. A store saved under another range
+  /// cannot be loaded.
+  ///
+  /// @param problem the dependent's solve
+  /// @param solved the dependent's solved data-file member, whose payload the store binds to
+  /// @param store the dependent's own store file
+  /// @param replaceable block IDs this structure may replace beyond natural ground, which is the
+  ///   built-in rock and soil and the site's `extra_natural` blocks
+  /// @return the history of this solve
+  /// @throws Refusal if only one of the pair exists, the two do not match or the store is damaged
+  public static GroundHistory open(
+      Problem problem, Name solved, StoreName store, Collection<String> replaceable) {
+    var subject = new StopSubject(problem.element().name(), solved);
+    try {
+      var job = new CapturedStore(problem, store);
+      var history = SolveHistory.open(problem, job, solved, false);
+      var natural = Ground.naturalGround(SiteDefaults.extraNatural(problem));
+      natural.addAll(replaceable);
+      return new GroundHistory(problem, store, history, new Rules(problem, natural, subject));
+    } catch (Refusal refused) {
+      throw refused.at(subject);
+    }
+  }
+
+  /// The block at a cell before this structure ever wrote there: the saved original at a tracked
+  /// cell and the current capture elsewhere.
+  ///
+  /// @param cell the cell to read
+  /// @return the block ID
+  /// @throws Refusal if the capture does not cover an untracked cell
+  public String originalBlock(Position cell) {
+    var at = cellAt(cell);
+    try {
+      return history.originalBlock(at.x(), at.y(), at.z(), problem.world());
+    } catch (IllegalStateException unknown) {
+      throw new Refusal(
+              "The ground capture is missing a block needed to solve. Details: "
+                  + unknown.getMessage(),
+              new Box(cell, cell))
+          .at(rules.subject);
+    }
+  }
+
+  /// Whether the block rule lets a write of air remove this block: it is air or natural ground.
+  ///
+  /// @param block a block ID
+  /// @return whether the block can be cut
+  public boolean cutAllows(String block) {
+    return SolveHistory.cutAllows(rules, block);
+  }
+
+  /// Whether the block rule lets a write other than air replace this block: it can be cut, or it is
+  /// vanilla vegetation.
+  ///
+  /// @param block a block ID
+  /// @return whether the block can be filled over
+  public boolean fillAllows(String block) {
+    return SolveHistory.fillAllows(rules, block);
+  }
+
+  /// Checks that a cell lies inside the site bounds and outside every protection.
+  ///
+  /// @param cell the cell to write or restore
+  /// @throws Refusal if it does not
+  public void verifyPermission(Position cell) {
+    rules.verifyPermission(cell);
+  }
+
+  /// Checks that the captured block at a cell can be restored from a block state, and that it is
+  /// the original or what the accepted solve left there. A cell without history passes unless it
+  /// holds data.
+  ///
+  /// @param cell the cell to check
+  /// @throws Refusal if the block holds data or changed since the saved solution was accepted
+  /// @throws IllegalStateException after [#finish()]
+  public void verifyPredecessor(Position cell) {
+    requireOpen();
+    var at = cellAt(cell);
+    located(() -> history.checkPredecessor(rules, at));
+  }
+
+  /// Runs every test that [#write] runs for this target, without recording a write.
+  ///
+  /// @param cell the cell to write
+  /// @param target the block state to write there
+  /// @return the guard that the write would carry
+  /// @throws Refusal if the cell may not be written
+  /// @throws IllegalStateException after [#finish()]
+  public SourceGuard requireGuard(Position cell, BlockState target) {
+    requireOpen();
+    rules.verifyPermission(cell);
+    var at = cellAt(cell);
+    return located(
+        () -> new SourceGuard(cell, history.checkWrite(rules, at, history.targetFor(target, at))));
+  }
+
+  /// Claims a cell for this solve. A later write at the same cell replaces the target.
+  ///
+  /// The store records a target without properties as the registry's default state for that block.
+  /// Keep the authored state in the payload.
+  ///
+  /// @param cell the cell to write
+  /// @param target the block state to write there
+  /// @throws Refusal if the cell may not be written, leaving the history as it was
+  /// @throws IllegalStateException after [#finish()]
+  public void write(Position cell, BlockState target) {
+    requireGuard(cell, target);
+    var at = cellAt(cell);
+    writes.put(at, located(() -> history.targetFor(target, at)));
+  }
+
+  /// Records the writes and plans a restoration for every tracked cell that none of them claimed. A
+  /// cell that already shows its original is released instead.
+  ///
+  /// @return the restorations and source guards for the solved payload
+  /// @throws Refusal if a vacated cell may not be restored, or changed since the saved solution was
+  ///   accepted
+  /// @throws IllegalStateException if called twice
+  public Changes finish() {
+    requireOpen();
+    closed = true;
+    var changes = located(this::recordWrites);
+    finished = true;
+    return changes;
+  }
+
+  /// Encodes the proposed history, bound to the solved payload. The accepted store is unchanged
+  /// until the solution is accepted.
+  ///
+  /// @param solved the payload that the same solution proposes, read from its position without
+  ///   moving it
+  /// @return the store file to return with the solution
+  /// @throws IllegalStateException unless [#finish()] returned
+  public StoreFile encode(ByteBuffer solved) {
+    if (!finished) {
+      throw new IllegalStateException("Finish the ground history before encoding it.");
+    }
+    try {
+      return new StoreFile(store, history.encodeProposal(solved));
+    } catch (IOException impossible) {
+      throw new UncheckedIOException(
+          "Unable to encode the ground history of " + rules.subject.element().text(), impossible);
+    }
+  }
+
+  /// Every write claims its cell before the unclaimed ones are retired.
+  private Changes recordWrites() {
+    var guards = new ArrayList<SourceGuard>(writes.size());
+    for (var write : writes.entrySet()) {
+      var at = write.getKey();
+      var captured = history.record(rules, at, write.getValue());
+      guards.add(new SourceGuard(position(at), captured));
+    }
+    var restorations = new ArrayList<Restoration>();
+    for (var retired : history.finishFootprint(rules)) {
+      restorations.add(
+          new Restoration(position(retired.cell()), retired.predecessor(), retired.original()));
+    }
+    return new Changes(restorations, guards);
+  }
+
+  private void requireOpen() {
+    if (closed) {
+      throw new IllegalStateException("The ground history is already finished.");
+    }
+  }
+
+  /// Names the dependent's member on a refusal that the shared history code raised without one.
+  private <T> T located(Supplier<T> action) {
+    try {
+      return action.get();
+    } catch (Refusal refused) {
+      throw refused.at(rules.subject);
+    }
+  }
+
+  private static Cell cellAt(Position at) {
+    return Cell.fromWorldCoordinates(
+        Math.toIntExact(at.x()), Math.toIntExact(at.y()), Math.toIntExact(at.z()));
+  }
+
+  private static Position position(Cell cell) {
+    return new Position(cell.x(), cell.y(), cell.z());
+  }
+
+  /// A dependent's answers to the shared history code: the site bounds and protections limit its
+  /// writes, and any verified earlier write of its own may be replaced.
+  private static final class Rules implements HistoryRules {
+    private final Box bounds;
+    private final List<Box> protectedBoxes;
+    private final Set<String> natural;
+    private final StopSubject subject;
+
+    Rules(Problem problem, Set<String> natural, StopSubject subject) {
+      bounds = problem.bounds();
+      protectedBoxes = problem.protections();
+      this.natural = natural;
+      this.subject = subject;
+    }
+
+    @Override
+    public int minY() {
+      return Math.toIntExact(bounds.min().y());
+    }
+
+    @Override
+    public int maxY() {
+      return Math.toIntExact(bounds.max().y());
+    }
+
+    @Override
+    public void verifyPermission(int x, int y, int z) {
+      verifyPermission(new Position(x, y, z));
+    }
+
+    void verifyPermission(Position at) {
+      var cell = new Box(at, at);
+      if (!Ground.contains(bounds, at.x(), at.y(), at.z())) {
+        throw new Refusal(
+                "The change at X "
+                    + at.x()
+                    + ", Y "
+                    + at.y()
+                    + ", Z "
+                    + at.z()
+                    + " is outside Site bounds.",
+                cell)
+            .at(subject);
+      }
+      for (Box box : protectedBoxes) {
+        if (Ground.contains(box, at.x(), at.y(), at.z())) {
+          throw new Refusal("Site protection prevents the change here.", cell).at(subject);
+        }
+      }
+    }
+
+    @Override
+    public boolean isNatural(String block) {
+      return natural.contains(block);
+    }
+
+    @Override
+    public boolean guardsPredecessor(BlockState captured) {
+      return true;
+    }
+
+    @Override
+    public String acceptedWork() {
+      return "solution";
+    }
+
+    @Override
+    public StopSubject solvedSubject() {
+      return subject;
+    }
+  }
+}

@@ -97,11 +97,11 @@ def solution_update(site, stage, solved, element, member):
     return update
 
 
-def ground_update(site, stage, solved, store, element):
-    directory = "data/stores/earthworks"
+def ground_update(site, stage, solved, store, element, component):
+    directory = "data/stores/" + component
     require(
         store["kind"] == "solverStore" and store["directory"] == directory,
-        "Expected an Earthworks store",
+        "Expected an Earthworks store" if component == "earthworks" else f"Expected a {component} store",
     )
     for key in ("solutionFingerprint", "designFingerprint"):
         require(store[key] == solved[key], f"The store and solution disagree on {key}")
@@ -154,9 +154,9 @@ def accept_fixture(site, result, element, member, component):
     with acceptance_lock(site / ".ae"):
         solution = solution_update(site, stage, solved, element, member)
         updates = [solution]
-        if component == "earthworks":
+        if component == "earthworks" or (component, member) == ("roadfixture", "solved"):
             (store,) = stores
-            updates.append(ground_update(site, stage, solved, store, element))
+            updates.append(ground_update(site, stage, solved, store, element, component))
         else:
             require(
                 component in {"roadfixture", "grade_markers"} and member == "formation" and not stores,
