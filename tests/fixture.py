@@ -15,7 +15,14 @@ from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
 from fixture_acceptance import accept_fixture
-from fixture_capture import canonical, changed_capture, crossing_world, planned_changes, world
+from fixture_capture import (
+    canonical,
+    changed_capture,
+    crossing_world,
+    planned_changes,
+    replaced_states,
+    world,
+)
 from fixture_publication import private_site, staging_site
 from fixture_runtime import (
     PACK_DIGEST,
@@ -1190,6 +1197,112 @@ def verify_removed_abutment(runtime, target, road_jar):
         print("claimed cells: a removed abutment leaves the earthwork's fill")
 
 
+POPPY = {"block": "minecraft:poppy", "properties": {}}
+TALL_GRASS = "minecraft:tall_grass"
+# Only the lower half of a tall plant stands on the ground.
+TALL_PLANT_FAMILY = {
+    **PLANT_FAMILY,
+    "states": {"default": {"half": "lower"}, "properties": {"half": ["lower", "upper"]}},
+    "traits": {
+        **PLANT_FAMILY["traits"],
+        "support": [{"direction": "down", "when": {"half": "lower"}}],
+    },
+}
+# Plants on the plain, whose top dirt block is at Y -58, under the middle of the platform.
+PLANTS_UNDER_PLATFORM = {
+    (6, -57, 6): GRASS_PLANT,
+    (7, -57, 6): POPPY,
+    (6, -57, 7): {"block": TALL_GRASS, "properties": {"half": "lower"}},
+    (6, -56, 7): {"block": TALL_GRASS, "properties": {"half": "upper"}},
+}
+
+
+def verify_platform_moved_down(runtime, target):
+    """A platform fills over plants, is planned, and is moved down to cut where they stood.
+
+    The cut removes the earthwork's own fill, so its plan leaves air there. A built block put into a
+    filled cell stops the solve instead. A platform moved back to the ground puts the plants back.
+    Rolling back needs a server, so writing each plan's recorded states back, newest first, stands
+    in for it here.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = Path(tmp) / "site"
+        shutil.copytree(target, site)
+        for stale in ("grade.ae", "data"):
+            path = site / stale
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+        registry, untouched = world(
+            site,
+            "stone",
+            ground_y=-58,
+            solids=(PLANKS["block"],),
+            extra={
+                GRASS_PLANT["block"]: PLANT_FAMILY,
+                POPPY["block"]: PLANT_FAMILY,
+                TALL_GRASS: TALL_PLANT_FAMILY,
+            },
+        )
+        pristine = changed_capture(site, untouched, PLANTS_UNDER_PLATFORM)
+
+        def solve(level, capture, expect=0):
+            (site / "grade.ae").write_text(
+                "earthwork grade {\n"
+                "  areas = [{ box = { min = [1,-64,1] max = [12,-49,12] } }]\n"
+                f"  pads = [{{ box = {{ min = [5,-64,5] max = [8,-49,8] }} level = {level} }}]\n"
+                "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}\n"
+            )
+            inputs = "--registry", registry, "--snapshot", capture
+            return run(
+                ae, site, "solve", "grade", "--component", "earthworks", "--solver", "earthwork",
+                *inputs, expect=expect,
+            )[-1]["result"]
+
+        def apply(level, capture):
+            """Accepts a solve and returns the capture with its plan applied."""
+            result = solve(level, capture)
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(site, result, "grade", "solved", "earthworks")
+            inputs = "--registry", registry, "--snapshot", capture
+            event = run(ae, site, "plan", *inputs)[-1]
+            assert event["event"] == "finished" and not event["findings"], event
+            plan = site / event["path"]
+            changes = planned_changes(plan)
+            return changes, changed_capture(site, capture, changes), replaced_states(plan)
+
+        fill, filled, under_fill = apply(-55, pristine)
+        assert {cell: fill[cell] for cell in PLANTS_UNDER_PLATFORM} == {
+            cell: DIRT for cell in PLANTS_UNDER_PLATFORM
+        }, fill
+
+        built = (6, -57, 6)
+        obstructed = changed_capture(site, filled, {built: PLANKS})
+        saved = hashes(site / "data")
+        stopped = solve(-59, obstructed, expect=1)
+        assert stopped["outcome"] == "stopped" and not stopped["edit"] and not stopped["files"], (
+            stopped
+        )
+        (stop,) = stopped["report"]["stops"]
+        assert stop["reason"].startswith("This block changed since"), stop
+        assert "captured minecraft:oak_planks" in stop["reason"], stop
+        assert stop["box"] == {"min": list(built), "max": list(built)}, stop
+        assert hashes(site / "data") == saved, "a stopped solve changed the accepted pair"
+        print("built block in the fill:", json.dumps(stop, sort_keys=True))
+
+        cut, lowered, under_cut = apply(-59, filled)
+        assert {cell: cut[cell] for cell in PLANTS_UNDER_PLATFORM} == {
+            cell: AIR for cell in PLANTS_UNDER_PLATFORM
+        }, cut
+
+        unrolled = changed_capture(site, lowered, under_cut)
+        assert unrolled == filled, "rolling back the cut should give the fill back"
+        assert changed_capture(site, unrolled, under_fill) == pristine
+
+        _, returned, _ = apply(-58, lowered)
+        assert returned == pristine, "moving back to the ground should restore the plants"
+        print("platform moved down:", len(cut), "cells cut over its own fill, plants restored")
+
+
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
 CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
@@ -1348,6 +1461,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
     verify_landform_point_elevations(ae, target)
     with private_site(target) as site:
         verify_curved_channel(runtime, site)
+        verify_platform_moved_down(runtime, site)
         if road_jar is not None:
             verify_opening_crossing(runtime, site, road_jar)
             verify_dependent_exports(runtime, site, road_jar)
