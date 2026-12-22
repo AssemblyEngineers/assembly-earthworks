@@ -415,12 +415,24 @@ final class OpeningTest {
     @Test
     void refusesAnOpeningThatHoldsAFoundBlock() throws Exception {
       world.fitRoadOnly(roadBlock().opening(5, 5, 6, 8));
-      world.captureBlock(5, 7, 5, "minecraft:oak_log");
+      world.captureBlock(5, 7, 5, "minecraft:oak_planks");
       world.allowSlopes(5);
 
       String reason = stopReason(world.solve());
 
-      assertTrue(reason.contains("holds minecraft:oak_log at Y 7"), reason);
+      assertTrue(reason.contains("holds minecraft:oak_planks at Y 7"), reason);
+    }
+
+    /// Every log is part of a tree, so a log on its own is a tree of one block, as in a fill.
+    @Test
+    void fellsALoneLogInAnOpeningAsATree() throws Exception {
+      world.fitRoadOnly(roadBlock().opening(5, 5, 6, 8));
+      world.captureBlock(5, 7, 5, "minecraft:oak_log");
+      world.allowSlopes(5);
+
+      var changed = world.apply(solved(world.solve()));
+
+      assertEquals(Ground.AIR, at(changed, 5, 7, 5));
     }
 
     @Test

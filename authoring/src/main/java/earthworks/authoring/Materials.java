@@ -100,8 +100,8 @@ final class Materials {
 
   /// Lists the exact removals that clear natural ground out of every opening.
   ///
-  /// A cell that a water source replaces needs no removal, and a cell above the natural ground
-  /// holds only air.
+  /// A cell that a water source replaces needs no removal. A plant in an opening is cleared with
+  /// the rest of the vegetation, so a cell above the natural ground needs nothing here.
   static List<Placement> openingClears(Ground ground, Grade grade, Set<Cell> sources) {
     var clears = new ArrayList<Placement>();
     for (int column = 0; column < ground.columnCount; column++) {
@@ -112,7 +112,7 @@ final class Materials {
       for (int y = grade.openingFromY[column]; y <= top; y++) {
         String block = ground.block(column, y);
         var cell = Cell.fromWorldCoordinates(ground.worldX[column], y, ground.worldZ[column]);
-        if (!Ground.air(block) && !sources.contains(cell)) {
+        if (!Ground.air(block) && ground.natural.contains(block) && !sources.contains(cell)) {
           clears.add(new Placement(cell, new BlockState(block, Map.of())));
         }
       }

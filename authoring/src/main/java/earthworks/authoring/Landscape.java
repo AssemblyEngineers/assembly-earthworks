@@ -66,13 +66,17 @@ final class Landscape {
     return surveyedGround.at(position.x(), position.z());
   }
 
-  /// Requires clearance where vegetation conflicts with water, moving terrain or formation space.
+  /// Requires clearance where vegetation conflicts with water, moving terrain, an opening or
+  /// formation space.
   boolean obstructs(ForestCell position) {
     int column = column(position);
     if (column < 0) {
       return false;
     }
     int y = position.y();
+    if (inOpening(column, y)) {
+      return true;
+    }
     int before = surveyedGround.intactTopY[column];
     int after = target[column];
     if (grade.water != null
@@ -85,15 +89,26 @@ final class Landscape {
   }
 
   /// Keeps vegetation that Areas, keep and protections put out of reach, and what a fitted column
-  /// holds below both its formation and the intact ground. A raised formation fills the space above
-  /// that ground, so the vegetation there is cleared as in any other filled column.
+  /// holds below both its formation and the intact ground, outside its opening. A raised formation
+  /// fills the space above that ground, so the vegetation there is cleared as in any other filled
+  /// column.
   boolean exempt(ForestCell position) {
     int column = column(position);
-    return column < 0
-        || !surveyedGround.writable(column, position.y())
-        || grade.isFittedFormation[column]
-            && position.y()
-                <= Math.min(grade.pinnedTopY[column], surveyedGround.intactTopY[column]);
+    if (column < 0 || !surveyedGround.writable(column, position.y())) {
+      return true;
+    }
+    return grade.isFittedFormation[column]
+        && position.y() <= Math.min(grade.pinnedTopY[column], surveyedGround.intactTopY[column])
+        && !inOpening(column, position.y());
+  }
+
+  /// Whether an opening takes the vegetation at this height. A block that the site counts as ground
+  /// is left to the opening's own removals.
+  private boolean inOpening(int column, int y) {
+    return grade.hasOpening[column]
+        && y >= grade.openingFromY[column]
+        && y <= grade.openingToY[column]
+        && !surveyedGround.natural.contains(surveyedGround.block(column, y));
   }
 
   /// Plans whole-tree clearance and planting while preserving supported leaves.
