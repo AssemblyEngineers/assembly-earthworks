@@ -62,6 +62,33 @@ class FixtureAcceptanceTest(unittest.TestCase):
     def accept(self):
         return accept_fixture(self.site, self.result, "grade", "solved", "earthworks")
 
+    def accept_formation(self, **offer):
+        """Accept a formation whose solver read its component's store and wrote nothing there."""
+        formation = self.site / "data/solved/grade.formation"
+        self.solved["newUri"] = formation.as_uri()
+        empty = {**self.offer, "directory": "data/stores/roadfixture", "files": [], **offer}
+        self.result["edit"]["documentChanges"] = [self.solved, empty]
+        return accept_fixture(self.site, self.result, "grade", "formation", "roadfixture")
+
+    def test_formation_leaves_the_store_that_its_solver_read(self):
+        self.assertEqual(sha(b"solution"), self.accept_formation())
+        self.assertEqual(b"solution", (self.site / "data/solved/grade.formation").read_bytes())
+        self.assertFalse((self.site / "data/stores").exists())
+
+    def test_formation_offer_is_guarded_like_a_store_offer(self):
+        for field, value in (
+            ("kind", "solvedFile"),
+            ("directory", "data/stores/earthworks"),
+            ("fingerprint", digest(b"changed store")),
+            ("solutionFingerprint", digest(b"another solve")),
+            ("designFingerprint", digest(b"older design")),
+            ("files", self.offer["files"]),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    self.accept_formation(**{field: value})
+                self.assertFalse((self.site / "data").exists())
+
     def seed_previous(self):
         self.solution.parent.mkdir(parents=True)
         self.solution.write_bytes(b"old solution")

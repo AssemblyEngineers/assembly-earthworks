@@ -97,7 +97,8 @@ def solution_update(site, stage, solved, element, member):
     return update
 
 
-def ground_update(site, stage, solved, store, element, component):
+def checked_store(site, solved, store, component):
+    """Return the root of the offered store, which must be the one this solve read."""
     directory = "data/stores/" + component
     require(
         store["kind"] == "solverStore" and store["directory"] == directory,
@@ -107,6 +108,11 @@ def ground_update(site, stage, solved, store, element, component):
         require(store[key] == solved[key], f"The store and solution disagree on {key}")
     root = check_path(site / directory)
     require(store_fingerprint(root) == store["fingerprint"], "The accepted store changed")
+    return root
+
+
+def ground_update(site, stage, solved, store, element, component):
+    root = checked_store(site, solved, store, component)
     (ground,) = store["files"]
     name = element + "/ground.aeground"
     require(ground["path"] == name, f"Expected {name}")
@@ -160,10 +166,11 @@ def accept_fixture(site, result, element, member, component):
         else:
             # A formation solver that reads its component's store is offered it with no file.
             require(
-                component in {"roadfixture", "grade_markers"}
-                and member == "formation"
-                and not any(store["files"] for store in stores),
+                component in {"roadfixture", "grade_markers"} and member == "formation",
                 "Unexpected fixture offer",
             )
+            for store in stores:
+                checked_store(site, solved, store, component)
+                require(not store["files"], "Unexpected fixture offer")
         replace_files(site / ".ae", updates)
     return sha(solution.content)
