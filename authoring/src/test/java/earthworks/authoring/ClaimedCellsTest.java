@@ -255,6 +255,73 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void cutOverACellGivenBackGuardsTheAirThere() throws Exception {
+      var cell = new Position(5, 4, 5);
+      fit(platform(3).giveBack(5, 5, 4, 4, DIRT));
+      world.captureBlock(cell, Ground.AIR);
+
+      var solution = solved(world.solve());
+
+      assertEquals(8, version(solution));
+      assertEquals(Optional.of(List.of(Ground.AIR)), over(solution, cell));
+    }
+
+    @Test
+    void clearOfACellGivenBackGuardsTheAirThere() throws Exception {
+      // The structure cleared a plant, and the earthwork now cuts the ground below it.
+      fit(platform(3).giveBack(5, 5, 6, 6, originalState("minecraft:grass")));
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(Ground.AIR)), over(solution, FILLED));
+      assertEquals(Ground.AIR, world.apply(solution).get(FILLED));
+    }
+
+    @Test
+    void openingClearOfACellGivenBackGuardsTheAirThere() throws Exception {
+      var cell = new Position(5, 4, 5);
+      fit(platform(7).opening(5, 5, 4, 5).giveBack(5, 5, 4, 4, DIRT));
+      world.captureBlock(cell, Ground.AIR);
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(Ground.AIR)), over(solution, cell));
+    }
+
+    @Test
+    void fillOverACellGivenBackGuardsTheAirThere() throws Exception {
+      fit(platform(7).giveBack(5, 5, 6, 6, AIR));
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(Ground.AIR)), over(solution, FILLED));
+      assertEquals("minecraft:dirt", world.apply(solution).get(FILLED));
+    }
+
+    @Test
+    void fillThatAlreadyStandsInACellGivenBackIsStillGuarded() throws Exception {
+      fit(platform(7).giveBack(5, 5, 6, 6, AIR));
+      world.captureBlock(FILLED, "minecraft:dirt");
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.of(List.of("minecraft:dirt")), over(solution, FILLED));
+    }
+
+    @Test
+    void plantingInACellGivenBackGuardsTheAirThere() throws Exception {
+      // The earthwork plants on the side of its fill, west of the platform.
+      var planted = new Position(3, 7, 5);
+      growPlantsAroundThePlatform();
+      fit(platform(7).giveBack(3, 5, 7, 7, AIR));
+
+      var solution = solved(world.solve());
+
+      assertEquals(Optional.of(List.of(Ground.AIR)), over(solution, planted));
+      assertEquals("minecraft:grass", world.apply(solution).get(planted));
+    }
+
+    @Test
     void cellThatTheEarthworkLeavesAloneTakesNoWrite() throws Exception {
       var above = new Position(5, 9, 5);
       fit(platform(7).giveBack(5, 5, 9, 9, AIR));
