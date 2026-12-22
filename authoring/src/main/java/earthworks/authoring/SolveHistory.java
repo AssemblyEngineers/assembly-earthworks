@@ -520,26 +520,29 @@ final class SolveHistory {
       column = column.withOriginal(rules.minY(), y, original);
       acceptedOriginals.columns.put(columnKey, column);
     }
-    // A block in a held cell that history cannot account for is the structure's, and is no evidence
-    // of what this element left there. Witnessing the original means that such a block still
-    // standing after its claim is gone is reported as a change, not restored over.
     var cell = Cell.fromWorldCoordinates(x, y, z);
-    boolean structures =
-        held(rules, x, y, z) && !isAccounted(rules, cell, original, captured, previous);
-    var witnessed = structures ? original : captured;
+    var witnessed = captured;
+    // A block in a held cell that history cannot account for is the structure's, and is no evidence
+    // of what this element left there.
+    if (held(rules, x, y, z) && !isAccounted(rules, cell, original, captured, previous)) {
+      witnessed = lastStood(rules, cell, original, previous);
+    }
     column.writes().put(y, new Write(target, witnessed));
     return witnessed;
+  }
+
+  /// What stood in a held cell before the structure's block. The claim's original is what the
+  /// structure found, which is the answer when history accounts for it, such as an earlier fill of
+  /// this element. Otherwise the saved original means that the structure's block, still standing
+  /// after its claim is gone, is reported as a change and not restored over.
+  private BlockState lastStood(HistoryRules rules, Cell cell, BlockState original, Write previous) {
+    var found = rules.claim(cell.x(), cell.y(), cell.z()).orElseThrow().original();
+    return isAccounted(rules, cell, original, found, previous) ? found : original;
   }
 
   private static boolean held(HistoryRules rules, int x, int y, int z) {
     var claim = rules.claim(x, y, z);
     return claim.isPresent() && claim.get().holding() == Formation.Holding.HELD;
-  }
-
-  private static boolean claimsAnother(
-      HistoryRules rules, int x, int y, int z, BlockState original) {
-    var claim = rules.claim(x, y, z);
-    return claim.isPresent() && !claim.get().original().equals(original);
   }
 
   /// Initializes the complete column runs required by the store format.
