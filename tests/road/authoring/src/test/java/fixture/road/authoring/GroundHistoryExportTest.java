@@ -458,6 +458,31 @@ final class GroundHistoryExportTest {
     }
 
     @Test
+    void holeDugAtAVacatedCellLetsItGo() {
+      acceptRemoval();
+      // Air is not natural ground, but a write of air takes it as it takes ground.
+      world.put(WEST, AIR);
+      accept(BRICKS);
+      world.put(WEST, BRICKS);
+
+      var changes = accept(BRICKS);
+
+      assertEquals(List.of(), changes.restorations());
+    }
+
+    @Test
+    void everyCellOfAColumnThatGroundTookLeaves() {
+      apply(accept(BRICKS, WEST, CLEAR), BRICKS);
+      accept(BRICKS);
+      world.put(WEST, STONE);
+      world.put(CLEAR, STONE);
+
+      var changes = accept(BRICKS);
+
+      assertEquals(List.of(), changes.restorations());
+    }
+
+    @Test
     void cellThatLeftIsUntrackedForEveryCallOfTheSolve() {
       acceptRemoval();
       world.put(WEST, STONE);
@@ -742,7 +767,7 @@ final class GroundHistoryExportTest {
       history.write(EAST, BRICKS);
       var changes = history.finish();
 
-      assertEquals("minecraft:dirt", history.originalBlock(WEST));
+      assertEquals("minecraft:oak_planks", history.originalBlock(WEST));
       assertEquals(List.of(), changes.restorations());
       assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
     }
@@ -801,7 +826,32 @@ final class GroundHistoryExportTest {
     }
 
     @Test
-    void writeOverVegetationThereKeepsTheSavedOriginal() {
+    void encodingLeavesTheCellUntrackedForTheRestOfTheSolve() {
+      coverACellBeingGivenBack(PLANKS);
+      var history = open();
+      history.write(EAST, BRICKS);
+      history.finish();
+
+      history.encode(ByteBuffer.wrap(new byte[] {1}));
+
+      assertEquals("minecraft:oak_planks", history.originalBlock(WEST));
+      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
+    }
+
+    @Test
+    void recordThatWaitsOutlivesAWriteElsewhereInItsColumn() {
+      var above = new Position(5, -60, 6);
+      coverACellBeingGivenBack(PLANKS);
+      accept(BRICKS, above);
+      world.put(WEST, BRICKS);
+
+      var changes = accept(BRICKS, above);
+
+      assertEquals(List.of(new Restoration(WEST, BRICKS, DIRT)), changes.restorations());
+    }
+
+    @Test
+    void writeOverVegetationThereTakesItAsTheOriginal() {
       coverACellBeingGivenBack(POPPY);
       var history = open();
 
@@ -809,20 +859,66 @@ final class GroundHistoryExportTest {
       var changes = accept(history);
 
       assertEquals(List.of(new SourceGuard(WEST, POPPY)), changes.sourceGuards());
-      assertTrue(claims(history).contains(claim(WEST, DIRT, Formation.Holding.HELD)));
+      assertTrue(claims(history).contains(claim(WEST, POPPY, Formation.Holding.HELD)));
       apply(changes, BRICKS);
-      assertTrue(accept(BRICKS).restorations().contains(new Restoration(WEST, BRICKS, DIRT)));
+      assertTrue(accept(BRICKS).restorations().contains(new Restoration(WEST, BRICKS, POPPY)));
     }
 
     @Test
-    void writeOfTheBlockThatStandsThereKeepsTheSavedOriginal() {
+    void writeOfTheBlockThatStandsThereTakesItAsTheOriginal() {
       coverACellBeingGivenBack(PLANKS);
       var history = open();
 
       history.write(WEST, PLANKS);
       history.finish();
 
-      assertTrue(claims(history).contains(claim(WEST, DIRT, Formation.Holding.HELD)));
+      assertTrue(claims(history).contains(claim(WEST, PLANKS, Formation.Holding.HELD)));
+    }
+
+    /// Moves a brick structure off WEST and applies that, lets something else put a block there,
+    /// draws the structure there again in one accepted solve and drops it before any plan.
+    private void drawAndDropOver(BlockState built, BlockState drawn) {
+      apply(accept(BRICKS, WEST), BRICKS);
+      apply(accept(BRICKS, EAST), BRICKS);
+      world.put(WEST, built);
+      accept(BRICKS, EAST);
+      accept(drawn, WEST, EAST);
+
+      var dropped = accept(BRICKS, EAST);
+      apply(dropped, BRICKS);
+
+      assertEquals(List.of(), dropped.restorations());
+      assertEquals(built, world.get(WEST));
+    }
+
+    @Test
+    void logThatAPlayerPutThereStaysWhenACellDrawnAgainIsDropped() {
+      drawAndDropOver(LOG, BRICKS);
+    }
+
+    @Test
+    void planksThatAPlayerPutThereStayWhenACellDrawnInPlanksIsDropped() {
+      drawAndDropOver(PLANKS, PLANKS);
+    }
+
+    @Test
+    void plantStandingThereStaysWhenACellDrawnAgainIsDropped() {
+      drawAndDropOver(state("minecraft:grass"), BRICKS);
+    }
+
+    @Test
+    void plantPutBackUnderTheStructureReturnsWhenItLeavesAgain() {
+      var grass = state("minecraft:grass");
+      apply(accept(BRICKS, WEST), BRICKS);
+      apply(accept(BRICKS), BRICKS);
+      // An earthwork that had filled here retreats too and restores the plant under its fill.
+      world.put(WEST, grass);
+      accept(BRICKS);
+      apply(accept(BRICKS, WEST), BRICKS);
+
+      apply(accept(BRICKS), BRICKS);
+
+      assertEquals(grass, world.get(WEST));
     }
 
     @Test
