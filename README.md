@@ -640,7 +640,7 @@ When a new design leaves a tracked cell unwritten, Earthworks releases it if the
 already shows its exact original and no fitted structure claims the cell, or if a structure
 that is giving the cell back claims that same original. Otherwise it proposes a restoration,
 unless a structure holds the cell. A restoration must fit the current areas and protection
-rules and have no other write at that cell.
+rules and have no other write at that cell. It stops over water that flows.
 The solver refuses a captured block entity or an original known to hold block entity data.
 Its exact original state is the target, including properties. If that state is air, the
 lowerer emits a guarded removal. The restoration guard admits the verified predecessor's

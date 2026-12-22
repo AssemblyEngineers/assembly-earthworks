@@ -431,6 +431,35 @@ final class ClaimedCellsTest {
     }
 
     @Test
+    void flowingWaterInARetiredCellGivenBackStops() throws Exception {
+      world.fitRoadOnly(platform(7));
+      world.acceptProposal(solved(world.solve()));
+      fit(Formation.builder().giveBack(5, 5, 6, 6, DIRT));
+      world.captureState(FILLED, new BlockState("minecraft:water", Map.of("level", "3")));
+
+      var stop = stop(world.solve());
+
+      assertEquals(
+          "The planned change cannot replace minecraft:water {level=3} with minecraft:air.",
+          stop.reason());
+      assertEquals(Ground.cell(5, 6, 5), stop.box());
+      assertEquals(
+          Optional.of(new StopSubject(new Name("grade"), new Name("solved"))), stop.subject());
+    }
+
+    @Test
+    void waterSourceInARetiredCellGivenBackIsRestored() throws Exception {
+      world.fitRoadOnly(platform(7));
+      world.acceptProposal(solved(world.solve()));
+      fit(Formation.builder().giveBack(5, 5, 6, 6, DIRT));
+      world.captureState(FILLED, WaterBodies.SOURCE);
+
+      var retired = solved(world.solve());
+
+      assertEquals(Optional.of(List.of("minecraft:water")), over(retired, FILLED));
+    }
+
+    @Test
     void waterSourceInACellGivenBackNeedsNoNewerSolution() throws Exception {
       fit(platform(7).giveBack(5, 5, 6, 6, AIR));
       world.captureState(FILLED, WaterBodies.SOURCE);

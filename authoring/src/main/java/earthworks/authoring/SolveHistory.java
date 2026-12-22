@@ -478,7 +478,12 @@ final class SolveHistory {
         }
         rules.verifyPermission(x, y, z);
         verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
-        restorations.add(new Restoration(Cell.fromWorldCoordinates(x, y, z), captured, original));
+        var cell = Cell.fromWorldCoordinates(x, y, z);
+        // A restoration guards on the block that stands here, which water that flows cannot be.
+        if (flows(captured) && !rules.guardsPredecessor(captured)) {
+          throw cannotReplace(rules, cell, captured, original);
+        }
+        restorations.add(new Restoration(cell, captured, original));
         previous.setValue(new Write(original, captured));
       }
       if (column.writes().isEmpty()) {
