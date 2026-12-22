@@ -420,14 +420,14 @@ public final class GroundHistory {
   }
 
   /// Whether the state at the other cell of a half is its other half.
-  private static boolean completes(Cell at, BlockState half, BlockState there) {
+  static boolean completes(Cell at, BlockState half, BlockState there) {
     return there.block().equals(half.block())
         && otherHalf(at, half).flatMap(other -> otherHalf(other, there)).equals(Optional.of(at));
   }
 
   /// The cell that holds the other half of a door or a two-block plant. Stairs and trapdoors have a
   /// half too, but theirs is top or bottom and stands by itself.
-  private static Optional<Cell> otherHalf(Cell at, BlockState state) {
+  static Optional<Cell> otherHalf(Cell at, BlockState state) {
     return switch (state.properties().getOrDefault("half", "")) {
       case "lower" -> Optional.of(new Cell(at.x(), at.z(), at.y() + 1));
       case "upper" -> Optional.of(new Cell(at.x(), at.z(), at.y() - 1));

@@ -267,6 +267,10 @@ final class TerrainCheck {
                 y)
             .at(surveyedGround.subject("clear"));
       }
+      // The rest of a plant that an opening takes leaves an excavation too.
+      if (land.beyondOpenings().contains(plant) && y <= surveyedGround.intactTopY[column]) {
+        verifyDryExcavation(column, y, "opening");
+      }
       editableColumn(reconstructedCells, column)[y - surveyedGround.minY] = AIR;
     }
   }
