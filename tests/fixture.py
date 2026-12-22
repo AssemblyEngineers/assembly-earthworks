@@ -494,8 +494,9 @@ def verify_unreadable_solution(ae, source):
         assert stopped["outcome"] == "stopped" and not stopped["edit"], stopped
         (stop,) = stopped["report"]["stops"]
         assert stop["reason"].startswith(
-            "Restore the Saved solution and Saved ground from the same commit"
+            "Restore the Saved solution and Saved ground accepted for the last applied plan."
         ), stop
+        assert "could not be loaded with the Saved solution." in stop["reason"], stop
         print("unreadable solution: a later version beside the ground of an earlier solve stops")
         design.write_text(text)
         solution.unlink()
@@ -541,8 +542,9 @@ def verify_unreadable_solution(ae, source):
         assert stopped["outcome"] == "stopped" and not stopped["edit"], stopped
         (stop,) = stopped["report"]["stops"]
         assert stop["reason"].startswith(
-            "Restore the Saved solution and Saved ground from version control."
+            "Restore the Saved solution and Saved ground accepted for the last applied plan."
         ), stop
+        assert "The Saved ground is damaged." in stop["reason"], stop
         store.unlink()
         solution.unlink()
         solve_and_accept("grade", applied)

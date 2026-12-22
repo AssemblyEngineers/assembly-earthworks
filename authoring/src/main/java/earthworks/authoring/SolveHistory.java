@@ -57,13 +57,17 @@ final class SolveHistory {
   private static final BlockState CLEAR = new BlockState(AIR, Map.of());
   private static final String NOT_LOADED =
       "Saved ground could not be loaded with the Saved solution.";
+  // An older pair matches by digest and stops nothing, but its ground does not list what later
+  // plans wrote. So every request for the files says which plan they belong to.
+  private static final String RESTORE_PAIR =
+      "Restore the Saved solution and Saved ground accepted for the last applied plan. Before"
+          + " restoring older ones, roll back the plans applied since.";
   private final IntactGround acceptedOriginals;
   private final StoreJob job;
   private final AcceptedSolution acceptedSolution;
-  // The accepted writes beside a solved payload of an earthwork that cannot be read, as they stood
-  // before this solve replaced any. The evidence in such a payload counts as absent: no legacy
-  // record is released as finished and no tree is taken for earlier planting.
-  private final Map<Cell, Write> writesWithoutEvidence = new HashMap<>();
+  // Set when an earthwork has a solved payload that cannot be read. The evidence in it then counts
+  // as absent: no legacy record is released as finished and no tree is taken for earlier planting.
+  private final boolean lostEvidence;
   private final PlantingPredecessors acceptedPlantings;
   private final DefaultBlockStates defaults;
   // Job-local membership keeps the first captured-state check separate from persisted history.
@@ -89,12 +93,7 @@ final class SolveHistory {
     this.acceptedOriginals = acceptedOriginals;
     this.job = job;
     this.acceptedSolution = acceptedSolution;
-    if (lostEvidence) {
-      for (var cell : trackedCells()) {
-        var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-        writesWithoutEvidence.put(cell, column.writes().get(cell.y()));
-      }
-    }
+    this.lostEvidence = lostEvidence;
     acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
     defaults = new DefaultBlockStates(problem);
   }
@@ -169,13 +168,13 @@ final class SolveHistory {
     }
     var refused =
         new Refusal(
-            hasSolved
-                ? "Restore the Saved ground paired with the Saved solution before solving again."
-                    + " Details: cannot re-solve "
-                    + element.name().text()
-                    + ": matching accepted intact-ground store unavailable."
-                : "Restore the Saved solution paired with the Saved ground before solving again."
-                    + " Details: intact-ground store without its solved file.",
+            RESTORE_PAIR
+                + (hasSolved
+                    ? " The Saved ground is missing. Details: cannot re-solve "
+                        + element.name().text()
+                        + ": matching accepted intact-ground store unavailable."
+                    : " The Saved solution is missing. Details: intact-ground store without its"
+                        + " solved file."),
             problem.bounds());
     // Saved ground is a companion store file, not a member of the earthwork.
     if (hasSolved) {
@@ -210,19 +209,19 @@ final class SolveHistory {
       String reason =
           switch (unusable.cause) {
             case LATER_VERSION ->
-                "Update Earthworks, or restore the Saved solution and Saved ground from before that"
-                    + " version wrote them. A later version of Earthworks wrote the Saved ground.";
-            case OTHER_PAYLOAD ->
-                "Restore the Saved solution and Saved ground from the same commit, then solve again. "
-                    + NOT_LOADED;
+                "Update Earthworks, or restore an older Saved solution and Saved ground after rolling"
+                    + " back the plans applied since they were accepted. A later version of"
+                    + " Earthworks wrote the Saved ground.";
+            case OTHER_PAYLOAD -> RESTORE_PAIR + " " + NOT_LOADED;
             case OTHER_HEIGHTS -> NOT_LOADED;
           };
       throw unloadable(reason, unusable, bounds);
     } catch (IllegalArgumentException damaged) {
       String reason =
-          "Restore the Saved solution and Saved ground from version control. If you cannot, delete"
-              + " both and solve again. The blocks there now then count as original ground, so a later"
-              + " removal does not bring back what was first replaced. The Saved ground is damaged.";
+          RESTORE_PAIR
+              + " If there is no pair to restore, delete both and solve again. The blocks there now"
+              + " then count as original ground, so a later removal does not bring back what was"
+              + " first replaced. The Saved ground is damaged.";
       throw unloadable(reason, damaged, bounds);
     }
   }
@@ -498,8 +497,27 @@ final class SolveHistory {
           && matchesFormerPlanting(cell, captured, previous)) {
         sourceGuards.add(new SourceGuard(cell, captured));
       } else {
-        guardRecorded(survey, cell, captured, CLEAR);
+        guardCut(survey, cell, captured, previous);
       }
+    }
+  }
+
+  /// A cut is the one write that asks the solved payload about planting, in
+  /// [#matchesFormerPlanting]. Where the payload cannot be read, a stop on a tree that it could
+  /// have named says how to get it back: a tree of the recorded block, or the pending removal of
+  /// one. Every other write stops on a tree with a payload that can be read too.
+  private void guardCut(Ground survey, Cell cell, BlockState captured, Write previous) {
+    try {
+      guardRecorded(survey, cell, captured, CLEAR);
+    } catch (Refusal refused) {
+      var original = acceptedOriginals.columns.get(key(cell.x(), cell.z())).original(cell.y());
+      boolean undecided =
+          lostEvidence
+              && previous != null
+              && !captured.equals(original)
+              && (isTreeOf(previous.target(), captured)
+                  || CLEAR.equals(previous.target()) && Forest.vanillaTreeBlock(captured.block()));
+      throw undecided ? explainLostEvidence(refused) : refused;
     }
   }
 
@@ -621,15 +639,7 @@ final class SolveHistory {
     if (rules.guardsPredecessor(captured) && !unchanged) {
       return Optional.of(new SourceGuard(cell, captured));
     }
-    var refused = cannotReplace(rules, cell, captured, target);
-    // The payload could have shown a planting here, or the pending removal of one.
-    var write = writesWithoutEvidence.get(cell);
-    boolean undecided =
-        write != null
-            && !captured.equals(original)
-            && (isTreeOf(write.target(), captured)
-                || CLEAR.equals(write.target()) && Forest.vanillaTreeBlock(captured.block()));
-    throw undecided ? explainLostEvidence(refused) : refused;
+    throw cannotReplace(rules, cell, captured, target);
   }
 
   private static boolean isTreeOf(BlockState recorded, BlockState captured) {
@@ -641,8 +651,9 @@ final class SolveHistory {
   /// following that advice would gain nothing.
   private static Refusal explainLostEvidence(Refusal refused) {
     return refused.withReason(
-        "Restore the Saved solution and Saved ground from version control. The Saved solution cannot"
-            + " be read, so Earthworks cannot tell whether it planted this block. "
+        RESTORE_PAIR
+            + " The Saved solution cannot be read, so Earthworks cannot tell whether it planted this"
+            + " block. "
             + refused.getMessage());
   }
 
@@ -831,10 +842,16 @@ final class SolveHistory {
                     + ".",
                 cell(x, y, z))
             .at(rules.solvedSubject());
-    // A saved prediction is compared alone, so only a write without one leaves the question open.
-    var write = writesWithoutEvidence.get(cell);
+    // The payload answers only for planting over another block that has no saved prediction. It
+    // recomputes a leaf's distance and fills in a state saved without properties, and changes no
+    // other recorded state.
     boolean undecided =
-        write != null && write.applied().isEmpty() && isTreeOf(write.target(), captured);
+        lostEvidence
+            && previous != null
+            && previous.applied().isEmpty()
+            && isTreeOf(previous.target(), captured)
+            && !previous.target().equals(original)
+            && (previous.target().properties().isEmpty() || Forest.leaf(captured.block()));
     throw undecided ? explainLostEvidence(changed) : changed;
   }
 

@@ -1327,6 +1327,10 @@ final class GroundHistoryExportTest {
   /// The solved payload, the store or both cannot be read.
   @Nested
   class UnreadableFiles {
+    private static final String RESTORE_PAIR =
+        "Restore the Saved solution and Saved ground accepted for the last applied plan. Before"
+            + " restoring older ones, roll back the plans applied since.";
+
     private static final ByteBuffer UNREADABLE = ByteBuffer.wrap("not a payload".getBytes());
 
     private GroundHistory openWithoutDigestCheck() {
@@ -1362,8 +1366,7 @@ final class GroundHistoryExportTest {
       assertTrue(
           stop.reason()
               .startsWith(
-                  "Restore the Saved solution and Saved ground from the same commit, then solve"
-                      + " again."),
+                  RESTORE_PAIR + " Saved ground could not be loaded with the Saved solution."),
           stop.reason());
     }
 
@@ -1408,8 +1411,7 @@ final class GroundHistoryExportTest {
       var stop = refusal(this::openWithoutDigestCheck);
 
       assertTrue(
-          stop.reason().startsWith("Restore the Saved ground paired with the Saved solution"),
-          stop.reason());
+          stop.reason().startsWith(RESTORE_PAIR + " The Saved ground is missing."), stop.reason());
     }
 
     @Test
@@ -1423,10 +1425,10 @@ final class GroundHistoryExportTest {
       assertEquals(compared, unchecked);
       assertEquals(
           stopReason(
-              "Restore the Saved solution and Saved ground from version control. If you cannot,"
-                  + " delete both and solve again. The blocks there now then count as original"
-                  + " ground, so a later removal does not bring back what was first replaced. The"
-                  + " Saved ground is damaged.",
+              RESTORE_PAIR
+                  + " If there is no pair to restore, delete both and solve again. The blocks there"
+                  + " now then count as original ground, so a later removal does not bring back what"
+                  + " was first replaced. The Saved ground is damaged.",
               "checksum"),
           compared.reason());
     }
@@ -1442,8 +1444,9 @@ final class GroundHistoryExportTest {
       assertEquals(compared, unchecked);
       assertEquals(
           stopReason(
-              "Update Earthworks, or restore the Saved solution and Saved ground from before that"
-                  + " version wrote them. A later version of Earthworks wrote the Saved ground.",
+              "Update Earthworks, or restore an older Saved solution and Saved ground after rolling"
+                  + " back the plans applied since they were accepted. A later version of Earthworks"
+                  + " wrote the Saved ground.",
               "version 7"),
           compared.reason());
     }
