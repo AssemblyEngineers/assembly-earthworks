@@ -69,8 +69,10 @@ final class SolveHistory {
   /// A record that waits, and the column that holds its original.
   private record Waiting(IntactGround.Column column, Write write) {}
 
-  /// Retired targets and guard changes for writes that remain in the design.
-  record HistoryEdits(List<Restoration> restorations, List<SourceGuard> sourceGuards) {}
+  /// Retired targets, the design's removals as history names them, and guard changes for writes
+  /// that remain in the design.
+  record HistoryEdits(
+      List<Restoration> restorations, List<Placement> clears, List<SourceGuard> sourceGuards) {}
 
   private SolveHistory(
       IntactGround acceptedOriginals,
@@ -306,10 +308,10 @@ final class SolveHistory {
     recordLayeredWrites(survey, rows, placementCells);
 
     // An exact placement can replace a cell of a cut. Store its final block after the cut.
-    recordClears(survey, clears);
+    var removals = recordClears(survey, clears);
     recordPlacements(survey, placements);
     var restorations = finishFootprint(survey);
-    return new HistoryEdits(restorations, List.copyOf(sourceGuards));
+    return new HistoryEdits(restorations, removals, List.copyOf(sourceGuards));
   }
 
   /// Retires the cells that no write of this solve claimed, then predicts the applied leaf states
@@ -428,16 +430,35 @@ final class SolveHistory {
         && captured.equals(acceptedSolution.plantingCutPredecessor(cell));
   }
 
-  /// Records the resulting air, rather than the expected material, for each removal.
-  private void recordClears(Ground survey, List<Placement> clears) {
+  /// Records the resulting air, rather than the expected material, for each removal, and returns
+  /// the removals with the block that each one takes.
+  private List<Placement> recordClears(Ground survey, List<Placement> clears) {
+    var removals = new ArrayList<Placement>();
     for (var clear : clears) {
       var cell = clear.cell();
       var captured = touch(survey, cell.x(), cell.y(), cell.z(), CLEAR);
-      boolean ordinary = clear.material().block().equals(captured.block());
+      var removal = removalOf(survey, clear, captured);
+      boolean ordinary = removal.material().block().equals(captured.block());
       if (needsGuard(survey, cell, captured, ordinary)) {
         guardRecorded(survey, cell, captured, CLEAR);
       }
+      removals.add(removal);
     }
+    return removals;
+  }
+
+  /// A removal takes the block that stands, as a restoration does. The survey names what it saw in
+  /// the saved ground, such as a plant, while the cell may hold this element's own fill, which
+  /// [#touch] has then accounted for. The survey's name stays at a claimed cell, where the
+  /// structure's rules apply, over air, which leaves nothing to take, and over water, whose exact
+  /// source guard no flowing water passes.
+  private static Placement removalOf(HistoryRules rules, Placement clear, BlockState captured) {
+    var cell = clear.cell();
+    boolean keepsName =
+        rules.claim(cell.x(), cell.y(), cell.z()).isPresent()
+            || Ground.air(captured.block())
+            || WaterBodies.SOURCE.block().equals(captured.block());
+    return keepsName ? clear : new Placement(cell, new BlockState(captured.block(), Map.of()));
   }
 
   /// Records the replacement block for each exact placement.
