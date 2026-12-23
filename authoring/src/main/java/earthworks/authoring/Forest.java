@@ -33,6 +33,9 @@ final class Forest {
     }
   }
 
+  /// Whether a log holds a leaf up, and the first cell on the way to one that the capture misses.
+  record Support(boolean isHeld, Optional<ForestCell> missed) {}
+
   /// How a refusal to fell names what bounds the caller's work. `untouchable` ends just before the
   /// cell that the tree reaches.
   record Wording(String incomplete, String untouchable) {}
@@ -113,6 +116,42 @@ final class Forest {
 
   static boolean leaf(String id) {
     return VanillaTraits.LEAVES.contains(shortId(id));
+  }
+
+  static boolean vanillaLeaf(String id) {
+    return id.startsWith("minecraft:") && leaf(id);
+  }
+
+  /// Whether a block holds leaves up as a log does, which wood, stripped logs and stems do too.
+  static boolean supportsLeaves(String block) {
+    return block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block));
+  }
+
+  /// Whether a log holds a leaf up by the Engine's rule: within six steps through leaves. `blocks`
+  /// gives the block ID that stands at a cell, or null where the capture misses it. A miss says
+  /// nothing about a log there, so a leaf that no captured log holds may still be held where
+  /// [Support#missed] names a cell.
+  static Support support(ForestCell leaf, Function<ForestCell, String> blocks) {
+    var frontier = new ArrayDeque<>(List.of(leaf));
+    var seen = new HashSet<>(List.of(leaf));
+    ForestCell missed = null;
+    for (int step = 0; step < LEAF_SUPPORT_DISTANCE; step++) {
+      for (int remaining = frontier.size(); remaining > 0; remaining--) {
+        ForestCell from = frontier.remove();
+        for (int direction = 0; direction < FACE_NEIGHBOURS; direction++) {
+          ForestCell next = from.step(direction);
+          String block = blocks.apply(next);
+          if (block == null) {
+            missed = missed == null ? next : missed;
+          } else if (supportsLeaves(block)) {
+            return new Support(true, Optional.empty());
+          } else if (leaf(block) && seen.add(next)) {
+            frontier.add(next);
+          }
+        }
+      }
+    }
+    return new Support(false, Optional.ofNullable(missed));
   }
 
   /// Only these tree blocks have known normalization in the pinned vanilla registry.
