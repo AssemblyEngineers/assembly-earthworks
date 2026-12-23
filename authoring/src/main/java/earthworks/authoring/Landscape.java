@@ -483,6 +483,25 @@ final class Landscape {
     return surveyedGround.subject("areas", area, "box");
   }
 
+  /// Names the trunk in a refusal at a leaf that stays because a standing tree holds it up. The
+  /// checks of the terrain see only a block in the way.
+  Refusal namingHolder(Refusal refused) {
+    var at = refused.box.min();
+    var leaf =
+        new ForestCell(Math.toIntExact(at.x()), Math.toIntExact(at.y()), Math.toIntExact(at.z()));
+    return forest
+        .holderOf(leaf, felled, forest.capturedVegetation::get)
+        .map(tree ->
+            refused.withReason(
+                refused.getMessage()
+                    + " The tree with its trunk at "
+                    + tree.root.coordinates()
+                    + " holds up the leaves at "
+                    + leaf.coordinates()
+                    + "."))
+        .orElse(refused);
+  }
+
   /// Removes trunks and only the crown cells that will lose all nearby log support.
   private void clearFelledTrees(Set<ForestCell> supported) {
     for (Tree tree : forest.trees) {

@@ -8,8 +8,10 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /// Collects captured vegetation, then partitions it once into trunks and their assigned crowns.
@@ -59,6 +61,11 @@ final class Forest {
         default ->
             throw new IllegalArgumentException("unknown vegetation face direction " + direction);
       };
+    }
+
+    /// The cell as a refusal names it.
+    String coordinates() {
+      return "X " + x + ", Y " + y + ", Z " + z;
     }
 
     ForestCell shift(int offsetX, int offsetY, int offsetZ) {
@@ -302,6 +309,40 @@ final class Forest {
       }
     }
     return supportedLeaves(frontier, null);
+  }
+
+  /// The tree that holds a leaf up among those that stay: the one with a log the fewest leaf steps
+  /// away, and of those the one whose root comes first by X, then Z, then Y. A refusal names it, so
+  /// the choice must not depend on the order of a set. `blocks` gives the block ID that a path
+  /// meets at a cell, or null. Empty for a cell that holds no leaf, and where no such tree has a
+  /// log within six steps.
+  Optional<Tree> holderOf(ForestCell leaf, Set<Tree> removed, Function<ForestCell, String> blocks) {
+    String start = blocks.apply(leaf);
+    if (start == null || !leaf(start)) {
+      return Optional.empty();
+    }
+    var frontier = new ArrayDeque<>(List.of(leaf));
+    var seen = new HashSet<>(List.of(leaf));
+    for (int step = 0; step < LEAF_SUPPORT_DISTANCE; step++) {
+      var holders = new TreeMap<ForestCell, Tree>();
+      for (int remaining = frontier.size(); remaining > 0; remaining--) {
+        ForestCell from = frontier.remove();
+        for (int direction = 0; direction < FACE_NEIGHBOURS; direction++) {
+          ForestCell next = from.step(direction);
+          Tree tree = treeByCell.get(next);
+          String block = blocks.apply(next);
+          if (tree != null && log(capturedVegetation.get(next)) && !removed.contains(tree)) {
+            holders.put(tree.root, tree);
+          } else if (block != null && leaf(block) && seen.add(next)) {
+            frontier.add(next);
+          }
+        }
+      }
+      if (!holders.isEmpty()) {
+        return Optional.of(holders.firstEntry().getValue());
+      }
+    }
+    return Optional.empty();
   }
 
   /// Refuses a partial copy when any assigned crown cell lacks support from its own trunk.

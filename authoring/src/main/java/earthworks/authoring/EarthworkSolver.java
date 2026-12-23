@@ -85,12 +85,12 @@ final class EarthworkSolver implements Solver {
                 ground, rows, edits.vegetation().clears(), edits.openingClears(), placements);
       } catch (Refusal refused) {
         // An invalid terrain edit keeps its terrain diagnostic even when it cannot enter history.
-        check.verify(edits, surfaceClimate);
+        verify(check, landscape, edits, surfaceClimate);
         throw refused;
       }
       // Keep the Engine's stranded-cell diagnosis ahead of the terrain replay's wet-face stop.
       history.checkSupport(problem, claims, historyEdits.restorations());
-      var footprint = check.verify(edits, surfaceClimate);
+      var footprint = verify(check, landscape, edits, surfaceClimate);
       check.verifyRestorations(footprint, historyEdits.restorations(), historyEdits.heldBack());
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
 
@@ -113,6 +113,16 @@ final class EarthworkSolver implements Solver {
           "Unable to encode the in-memory solution and history for earthwork "
               + element.name().text(),
           impossible);
+    }
+  }
+
+  /// Checks the terrain edits, and names the tree where a leaf that it holds up is in the way.
+  private static TerrainCheck.WriteFootprint verify(
+      TerrainCheck check, Landscape landscape, TerrainEdits edits, WaterBodies.Biomes biomes) {
+    try {
+      return check.verify(edits, biomes);
+    } catch (Refusal refused) {
+      throw landscape.namingHolder(refused);
     }
   }
 
