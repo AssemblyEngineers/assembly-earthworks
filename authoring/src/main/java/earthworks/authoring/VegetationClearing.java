@@ -35,10 +35,10 @@ import org.assemblyengine.extension.api.space.Position;
 /// them stays. A trunk that steps diagonally, as an acacia's does, is more than one tree by this
 /// rule, so the pieces that have no part in those cells are left in the air.
 ///
-/// Leaves that a standing tree holds up stay. A vine can join leaves to a standing tree whose logs
-/// do not hold them up, and the solve stops where felling would leave such leaves with no log. A
-/// plant in a cell to clear goes whole: both halves of a two-block plant, or the whole column of
-/// bamboo, cactus, sugar cane, cave vines or a big dripleaf.
+/// Leaves that a standing tree holds up stay. A standing tree can have leaves that only the felled
+/// one holds up, joined to it by a vine or by other leaves, and the solve stops where felling would
+/// leave such leaves with no log. A plant in a cell to clear goes whole: both halves of a two-block
+/// plant, or the whole column of bamboo, cactus, sugar cane, cave vines or a big dripleaf.
 ///
 /// Only the vegetation of Minecraft [VanillaTraits#gameVersion()] is known. Every other block in a
 /// cell to clear is left to the caller, as is one that the site counts as natural ground, a plant
@@ -223,14 +223,14 @@ public final class VegetationClearing {
   }
 
   /// Stops where felling would take the last log that holds leaves up, as an earthwork stops there.
-  /// Such leaves belong to a tree that stays, through a vine, so they are not cleared. Leaves that
-  /// no log held up before stop nothing.
+  /// Such leaves belong to a tree that stays, so they are not cleared: a vine joins them to it, or
+  /// they were held up through leaves that go. Leaves that no log held up before stop nothing.
   private void requireCrownsHeld(Set<ForestCell> held) {
-    var dropped = new TreeSet<>(forest.protectedLeaves(Set.of()));
-    dropped.removeAll(held);
-    dropped.removeAll(cleared);
-    for (ForestCell leaf : dropped) {
-      if (!"true".equals(state(leaf).properties().get("persistent")) && !heldByWood(leaf)) {
+    for (ForestCell leaf : leavesNearFelled()) {
+      if (!held.contains(leaf)
+          && !logHolds(leaf, cleared)
+          && logHolds(leaf, Set.of())
+          && !"true".equals(state(leaf).properties().get("persistent"))) {
         throw refuse(
             "Clearing here would leave the leaves at X "
                 + leaf.x()
@@ -238,15 +238,37 @@ public final class VegetationClearing {
                 + leaf.y()
                 + ", Z "
                 + leaf.z()
-                + " with no log to hold them up. A vine joins them to a tree that stays."
-                + " Details: crown loses its last log.",
+                + " with no log to hold them up. They belong to a tree that stays, and what holds"
+                + " them up is felled here. Details: crown loses its last log.",
             leaf);
       }
     }
   }
 
-  /// Whether wood, a stripped log or a stem holds leaves up. Felling takes none of these.
-  private boolean heldByWood(ForestCell leaf) {
+  /// The leaves that stay within six steps of a felled block, through leaves that stay. Felling can
+  /// take the log of no others.
+  private NavigableSet<ForestCell> leavesNearFelled() {
+    var frontier = new ArrayDeque<>(cleared);
+    var leaves = new TreeSet<ForestCell>();
+    for (int step = 0; step < Forest.LEAF_SUPPORT_DISTANCE; step++) {
+      for (int remaining = frontier.size(); remaining > 0; remaining--) {
+        ForestCell from = frontier.remove();
+        for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
+          ForestCell next = from.step(direction);
+          String block = forest.capturedVegetation.get(next);
+          if (block != null && Forest.leaf(block) && !cleared.contains(next) && leaves.add(next)) {
+            frontier.add(next);
+          }
+        }
+      }
+    }
+    return leaves;
+  }
+
+  /// Whether a log holds a leaf up by the Engine's rule, once the blocks in `gone` are removed:
+  /// within six steps through leaves, with wood, stripped logs and stems counting as logs. A cell
+  /// that the capture misses holds nothing.
+  private boolean logHolds(ForestCell leaf, Set<ForestCell> gone) {
     var frontier = new ArrayDeque<ForestCell>();
     var seen = new HashSet<ForestCell>();
     frontier.add(leaf);
@@ -256,10 +278,11 @@ public final class VegetationClearing {
         ForestCell from = frontier.remove();
         for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
           ForestCell next = from.step(direction);
+          if (gone.contains(next) || !covered(next)) {
+            continue;
+          }
           String block = block(next.x(), next.y(), next.z());
-          if (!log(block)
-              && block.startsWith("minecraft:")
-              && LeafWriteStates.supportLog(shortId(block))) {
+          if (block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block))) {
             return true;
           }
           if (Forest.leaf(block) && seen.add(next)) {
@@ -269,6 +292,15 @@ public final class VegetationClearing {
       }
     }
     return false;
+  }
+
+  private boolean covered(ForestCell position) {
+    try {
+      world.block(position.x(), position.y(), position.z());
+      return true;
+    } catch (IllegalStateException unknown) {
+      return false;
+    }
   }
 
   private boolean untouchable(ForestCell position) {
