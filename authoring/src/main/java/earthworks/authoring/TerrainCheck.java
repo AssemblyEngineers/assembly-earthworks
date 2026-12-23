@@ -461,7 +461,8 @@ final class TerrainCheck {
       throw surveyedGround.stop(
           "The fill must use a natural ground block. It uses " + material + ".", column, y);
     }
-    if (y <= intact && air(existing) && y < target) {
+    // A structure fills its sealing cell, so the earthwork's write there leaves no void behind.
+    if (y <= intact && air(existing) && y < target && !surveyedGround.sealed(column, y)) {
       throw surveyedGround.stop(
           "The terrain change would fill part of an existing cave.", column, y);
     }

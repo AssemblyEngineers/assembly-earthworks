@@ -518,7 +518,8 @@ original block like any other, so a structure does not hide water that was there
 The solve stops at a sealed cell that a formation also keeps empty, in an opening or in the
 clearance above a column, and at one where the water body would put water. An earthwork that
 cuts or fills a sealed cell writes it as it writes any held cell, and the structure's blocks
-win there.
+win there. That holds in a cave too: the earthwork stops rather than fill part of an existing
+cave, and it does not stop for a sealed cell, which the structure fills.
 
 If the structure accepts a formation without a sealed cell, the earthwork has to be solved
 again, and that solve stops at the open bank.
