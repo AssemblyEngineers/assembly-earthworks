@@ -30,11 +30,15 @@ import org.assemblyengine.extension.api.space.Position;
 /// and changes nothing: it returns the blocks for the dependent's own lowerer to remove.
 ///
 /// A tree is the logs of one kind that touch face to face, with the leaves and vines that are
-/// nearest to them. A tree with a log, leaf or vine in a cell to clear is felled whole, so a crown
-/// that only reaches into those cells takes its trunk too, and one that hangs wholly above or
-/// beside them stays. Leaves that a standing tree holds up stay. A plant in a cell to clear goes
-/// whole: both halves of a two-block plant, or the whole column of bamboo, cactus, sugar cane, cave
-/// vines or a big dripleaf.
+/// nearest to them. A tree with a log, leaf or vine in a cell to clear is felled, so a crown that
+/// only reaches into those cells takes its trunk too, and one that hangs wholly above or beside
+/// them stays. A trunk that steps diagonally, as an acacia's does, is more than one tree by this
+/// rule, so the pieces that have no part in those cells are left in the air.
+///
+/// Leaves that a standing tree holds up stay. A vine can join leaves to a standing tree whose logs
+/// do not hold them up, and the solve stops where felling would leave such leaves with no log. A
+/// plant in a cell to clear goes whole: both halves of a two-block plant, or the whole column of
+/// bamboo, cactus, sugar cane, cave vines or a big dripleaf.
 ///
 /// Only the vegetation of Minecraft [VanillaTraits#gameVersion()] is known. Every other block in a
 /// cell to clear is left to the caller, as is one that the site counts as natural ground, a plant
@@ -46,9 +50,9 @@ public final class VegetationClearing {
   /// @param predecessor the state that the solve captured there, which the removal should guard
   public record Clear(Position cell, BlockState predecessor) {}
 
-  /// Far enough to read every block of a tree that can be felled, and every log that can hold up
-  /// one of its leaves.
-  private static final int READ_REACH = Forest.MAX_CLEAR_REACH + Forest.LEAF_SUPPORT_DISTANCE + 1;
+  /// Far enough to judge every leaf that felling can leave unheld: a felled log holds leaves up to
+  /// six blocks past the clear reach, and another log holds such a leaf from six blocks further.
+  private static final int READ_REACH = Forest.MAX_CLEAR_REACH + 2 * Forest.LEAF_SUPPORT_DISTANCE;
 
   private static final BlockState AIR = new BlockState(Ground.AIR, Map.of());
 
@@ -102,12 +106,14 @@ public final class VegetationClearing {
   /// @param problem the dependent's solve
   /// @param cells the cells that the structure needs free of vegetation, in any order
   /// @param own whether a cell holds a block of this structure. It may be asked about any cell that
-  ///   the capture covers within 32 columns of `cells`, just past the Site bounds included
+  ///   the capture covers within 37 columns of `cells`, just past the Site bounds included
   /// @return the blocks to remove, ordered by X, then Z, then Y, which can lie outside `cells`
   /// @throws Refusal if a cell lies outside the Site bounds, the capture misses a block that is
   ///   needed, or some vegetation in a cell cannot be taken: a tree that is incomplete, too large,
   ///   reaches too far or stands against a block that can hold data, leaves that a standing tree
-  ///   holds up or whose trunk was not found, or a plant or tree that touches water or a protection
+  ///   holds up or whose trunk was not found, leaves that felling would leave with no log, a plant
+  ///   or tree with a block in a protection, or one with a block that holds water or can be
+  ///   waterlogged and has water against it
   public static List<Clear> plan(
       Problem problem, Collection<Position> cells, Predicate<Position> own) {
     var clearing = new VegetationClearing(problem, own);
@@ -139,9 +145,9 @@ public final class VegetationClearing {
     }
   }
 
-  /// Captures the plants in the cells to clear and every log, leaf and vine that joins them. A tree
-  /// is grouped with its neighbors only through blocks that touch face to face, so this reads the
-  /// same trees as a survey of the whole neighborhood.
+  /// Captures the plants in the cells to clear and every log, leaf and vine that joins them within
+  /// the reach. A tree is grouped with its neighbors only through blocks that touch face to face,
+  /// so up to the reach this reads the same trees as a survey of the whole neighborhood.
   private void read() {
     var frontier = new ArrayDeque<ForestCell>();
     var seen = new HashSet<ForestCell>();
@@ -213,6 +219,56 @@ public final class VegetationClearing {
         }
       }
     }
+    requireCrownsHeld(supported);
+  }
+
+  /// Stops where felling would take the last log that holds leaves up, as an earthwork stops there.
+  /// Such leaves belong to a tree that stays, through a vine, so they are not cleared. Leaves that
+  /// no log held up before stop nothing.
+  private void requireCrownsHeld(Set<ForestCell> held) {
+    var dropped = new TreeSet<>(forest.protectedLeaves(Set.of()));
+    dropped.removeAll(held);
+    dropped.removeAll(cleared);
+    for (ForestCell leaf : dropped) {
+      if (!"true".equals(state(leaf).properties().get("persistent")) && !heldByWood(leaf)) {
+        throw refuse(
+            "Clearing here would leave the leaves at X "
+                + leaf.x()
+                + ", Y "
+                + leaf.y()
+                + ", Z "
+                + leaf.z()
+                + " with no log to hold them up. A vine joins them to a tree that stays."
+                + " Details: crown loses its last log.",
+            leaf);
+      }
+    }
+  }
+
+  /// Whether wood, a stripped log or a stem holds leaves up. Felling takes none of these.
+  private boolean heldByWood(ForestCell leaf) {
+    var frontier = new ArrayDeque<ForestCell>();
+    var seen = new HashSet<ForestCell>();
+    frontier.add(leaf);
+    seen.add(leaf);
+    for (int step = 0; step < Forest.LEAF_SUPPORT_DISTANCE; step++) {
+      for (int remaining = frontier.size(); remaining > 0; remaining--) {
+        ForestCell from = frontier.remove();
+        for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
+          ForestCell next = from.step(direction);
+          String block = block(next.x(), next.y(), next.z());
+          if (!log(block)
+              && block.startsWith("minecraft:")
+              && LeafWriteStates.supportLog(shortId(block))) {
+            return true;
+          }
+          if (Forest.leaf(block) && seen.add(next)) {
+            frontier.add(next);
+          }
+        }
+      }
+    }
+    return false;
   }
 
   private boolean untouchable(ForestCell position) {

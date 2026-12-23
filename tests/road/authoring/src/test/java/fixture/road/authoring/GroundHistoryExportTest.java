@@ -10,7 +10,9 @@ import earthworks.authoring.GroundHistory;
 import earthworks.authoring.GroundHistory.Changes;
 import earthworks.authoring.GroundHistory.Restoration;
 import earthworks.authoring.GroundHistory.SourceGuard;
+import earthworks.authoring.NaturalGround;
 import earthworks.authoring.Refusal;
+import earthworks.authoring.VegetationClearing;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -24,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import java.util.zip.CRC32;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.SnapshotWorld;
@@ -86,13 +89,28 @@ final class GroundHistoryExportTest {
           Map.of("facing", "north", "in_wall", "false", "open", "false", "powered", "false"));
   private static final BlockState DOOR =
       new BlockState("minecraft:oak_door", Map.of("facing", "north", "half", "lower"));
+  private static final BlockState VINE =
+      new BlockState(
+          "minecraft:vine",
+          Map.of(
+              "east", "true", "north", "false", "south", "false", "up", "false", "west", "false"));
+  private static final BlockState TRUNK = new BlockState("minecraft:oak_log", Map.of("axis", "y"));
   private static final Map<String, BlockState> DEFAULTS =
       Map.of(
-          WALL.block(), WALL,
-          STAIRS.block(), STAIRS,
-          RAIL.block(), RAIL,
-          GATE.block(), GATE,
-          DOOR.block(), DOOR);
+          WALL.block(),
+          WALL,
+          STAIRS.block(),
+          STAIRS,
+          RAIL.block(),
+          RAIL,
+          GATE.block(),
+          GATE,
+          DOOR.block(),
+          DOOR,
+          "minecraft:vine",
+          VINE,
+          "minecraft:oak_log",
+          TRUNK);
 
   private static final Position WEST = new Position(5, -61, 6);
   private static final Position MIDDLE = new Position(6, -61, 6);
@@ -286,6 +304,51 @@ final class GroundHistoryExportTest {
     }
     history.finish();
     return history;
+  }
+
+  /// What the README tells a structure that clears vegetation to do with its ground history.
+  @Nested
+  class Clearing {
+    /// The README's test for a structure's own blocks, which counts every kind that clearing takes.
+    @Test
+    void vinesThatTheStructureHungAreNotReadAsATrees() {
+      apply(accept(VINE, WEST), VINE);
+      var history = open();
+      var problem = problem();
+      Predicate<Position> own =
+          at -> {
+            String now = problem.world().block((int) at.x(), (int) at.y(), (int) at.z());
+            return NaturalGround.vegetation().contains(now)
+                && !history.originalBlock(at).equals(now);
+          };
+
+      assertEquals(List.of(), VegetationClearing.plan(problem, List.of(WEST), own));
+      var stop = refusedClearing(problem);
+      assertTrue(stop.reason().contains("no trunk of theirs"), stop::reason);
+    }
+
+    private Stop refusedClearing(Problem problem) {
+      var refused =
+          assertThrows(Refusal.class, () -> VegetationClearing.plan(problem, List.of(WEST)));
+      return refused.stopped().stops().getFirst();
+    }
+
+    @Test
+    void airWrittenWhereTheStructureStoodKeepsALogFromComingBack() {
+      world.put(WEST, TRUNK);
+      apply(accept(BRICKS, WEST), BRICKS);
+
+      var moved = open();
+      moved.write(MIDDLE, BRICKS);
+      moved.write(WEST, AIR);
+      assertEquals(List.of(), moved.finish().restorations());
+
+      var leftAlone = open();
+      leftAlone.write(MIDDLE, BRICKS);
+      var back = leftAlone.finish().restorations().getFirst();
+      assertEquals(WEST, back.cell());
+      assertEquals(TRUNK, back.original());
+    }
   }
 
   @Nested

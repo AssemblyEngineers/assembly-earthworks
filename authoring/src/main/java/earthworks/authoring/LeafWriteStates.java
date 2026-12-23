@@ -152,7 +152,7 @@ final class LeafWriteStates {
   }
 
   /// The pack's log role also covers wood, stripped variants, and Nether stems and hyphae.
-  private static boolean supportLog(String id) {
+  static boolean supportLog(String id) {
     if (id.startsWith("stripped_")) {
       id = id.substring("stripped_".length());
     }

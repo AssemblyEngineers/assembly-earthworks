@@ -27,6 +27,8 @@ import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// The exported clearing and natural ground, used from another module on a structure of the
 /// dependent's own kind.
@@ -39,6 +41,9 @@ final class ClearanceExportTest {
 
   /// Flat rock up to Y -61 under air, except where a test puts something else.
   private final Map<Position, BlockState> world = new HashMap<>();
+
+  /// The blocks that the Engine names as stranded while they are not among the removals.
+  private final List<Position> stranded = new ArrayList<>();
 
   private final Element element = fake(Element.class, this::readElement);
   private final SnapshotWorld snapshot = fake(SnapshotWorld.class, this::readWorld);
@@ -81,7 +86,8 @@ final class ClearanceExportTest {
       case "bounds" -> SITE;
       case "world" -> snapshot;
       case "protections" -> List.of();
-      case "stranded" -> List.of();
+      case "stranded" ->
+          stranded.stream().filter(cell -> !((List<?>) arguments[0]).contains(cell)).toList();
       case "setting" -> fake(Setting.class, (_, _) -> false);
       default -> throw new AssertionError("Unexpected problem read: " + method);
     };
@@ -137,6 +143,33 @@ final class ClearanceExportTest {
     assertTrue(stop.reason().contains("no trunk of theirs was found"), stop::reason);
     assertEquals(new Box(leaf, leaf), stop.box());
     assertEquals(Optional.of(new StopSubject(GATE, new Name("box"))), stop.subject());
+  }
+
+  @Test
+  void plantThatTheRemovalsWouldStrandIsTakenToo() {
+    standingAndOverhangingTrees();
+    place("minecraft:snow", 7, -56, 7);
+    stranded.add(new Position(7, -56, 7));
+
+    var solution = assertInstanceOf(Solution.class, solve());
+
+    assertTrue(removed(solution.data()).contains("7 -56 7"), solution.summary());
+  }
+
+  /// Adding any of these to the room would fell the tree that it belongs to.
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:spruce_log", "minecraft:spruce_leaves", "minecraft:vine"})
+  void treeThatTheRemovalsWouldStrandStopsTheSolve(String block) {
+    standingAndOverhangingTrees();
+    var cell = new Position(13, -55, 7);
+    place(block, 13, -55, 7);
+    stranded.add(cell);
+
+    var stopped = assertInstanceOf(Stopped.class, solve());
+
+    var stop = stopped.stops().getFirst();
+    assertEquals("Clearing the room would leave " + block + " without support.", stop.reason());
+    assertEquals(new Box(cell, cell), stop.box());
   }
 
   @Test

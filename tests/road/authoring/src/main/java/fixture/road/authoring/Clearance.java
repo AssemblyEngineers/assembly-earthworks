@@ -2,6 +2,7 @@ package fixture.road.authoring;
 
 import earthworks.authoring.NaturalGround;
 import earthworks.authoring.Refusal;
+import earthworks.authoring.VanillaTraits;
 import earthworks.authoring.VegetationClearing;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -49,7 +50,9 @@ final class Clearance implements Solver {
   }
 
   /// The export does not check support, since it cannot know what else a structure writes. Snow on
-  /// a felled crown would be left on nothing, so the plants that the Engine names are taken too.
+  /// a felled crown would be left on nothing, so the plants that the Engine names are taken too. A
+  /// log, leaf or vine that it names is never added, since that would fell the tree it belongs to
+  /// and then whatever that tree holds up. The solve stops there, as at any other block.
   private static List<VegetationClearing.Clear> supported(Problem problem, List<Position> room) {
     var cells = new HashSet<>(room);
     while (true) {
@@ -59,9 +62,12 @@ final class Clearance implements Solver {
       if (stranded.isEmpty()) {
         return clears;
       }
-      if (!cells.addAll(stranded)) {
-        var left = stranded.getFirst();
-        throw new Refusal("Clearing the room would leave a block without support.", at(left));
+      for (Position left : stranded) {
+        var block = problem.world().block((int) left.x(), (int) left.y(), (int) left.z());
+        if (!VanillaTraits.foliage().contains(block) || !cells.add(left)) {
+          throw new Refusal(
+              "Clearing the room would leave " + block + " without support.", at(left));
+        }
       }
     }
   }
