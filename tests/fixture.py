@@ -818,6 +818,12 @@ def verify_older_levels(runtime, target, road_jar):
         ae = runtime / "ae"
         older = declared_at(road_jar, Path(tmp) / "older.jar", "0.5.11", "0.2.0")
         site = road_site(ae, target, Path(tmp), older)
+        locked = json.loads((site / "ae.lock").read_text())["components"]["roadfixture"]
+        installed = site / ".ae/components" / (locked.removeprefix("sha256:") + ".jar")
+        with ZipFile(installed) as jar:
+            descriptor = json.loads(jar.read("component.json"))
+        levels = (descriptor["api"], descriptor["authoring"]["api"])
+        assert levels == ("0.5.11", "0.2.0"), levels
         inputs = selectors(site, "stone")
         (site / "road.ae").write_text("fixture_road road { stations = [[7, -60, 7]] }\n")
         result = run(
@@ -830,7 +836,7 @@ def verify_older_levels(runtime, target, road_jar):
         event = run(ae, site, "plan", *inputs)[-1]
         assert event["event"] == "finished", event
         assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
-        print("older API levels: solved and planned at extension 0.5.11 and authoring 0.2.0")
+        print("older API levels: solved and planned at extension {} and authoring {}".format(*levels))
 
 
 def verify_dependent_exports(runtime, target, road_jar):
