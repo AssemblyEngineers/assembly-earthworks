@@ -189,6 +189,34 @@ final class SealingCellsTest {
           bytes(built.storeFiles().getFirst().data()));
     }
 
+    /// A quay cut into a whole bank. Its cells were dirt and grass, which an unsealed cell still
+    /// counts as, so the seals left out change nothing that the solve decides.
+    @Test
+    void anUnsealedCellInAWholeBankCountsAsItsGround() throws Exception {
+      var lake = world.fitBasin(BasinShape.LAKE);
+      var frozen = new ArrayList<byte[]>();
+      for (int unsealed : new int[] {0, 1, 8}) {
+        var quay = Formation.builder();
+        var cells = quayCells();
+        for (var cell : cells) {
+          int y = (int) cell.y();
+          int z = (int) cell.z();
+          var original = originalState(y == LEVEL ? "minecraft:grass_block" : "minecraft:dirt");
+          quay.hold(QUAY_X, z, y, y, original);
+          if (cells.indexOf(cell) >= unsealed) {
+            quay.seal(QUAY_X, z, y, y);
+          }
+        }
+        var name = world.registerFormation("quay" + unsealed, quay);
+        world.fitFormations(name, lake.name());
+        var solution = solved(world.solve(warm));
+        frozen.add(bytes(solution.data()));
+      }
+
+      assertArrayEquals(frozen.get(0), frozen.get(1));
+      assertArrayEquals(frozen.get(0), frozen.get(2));
+    }
+
     @Test
     void groundAndSealingCellsMakeOneRing() throws Exception {
       // Two columns keep their dirt under the quay's top course, and two keep all of their ground.

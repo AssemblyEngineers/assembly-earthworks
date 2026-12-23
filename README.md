@@ -522,7 +522,10 @@ win there. That holds in a cave too: the earthwork stops rather than fill part o
 cave, and it does not stop for a sealed cell, which the structure fills.
 
 If the structure accepts a formation without a sealed cell, the earthwork has to be solved
-again, and that solve stops at the open bank.
+again. A held cell that is not sealed counts as its original block, so that solve stops only
+where the original would not hold the water. Where a structure was cut into a whole bank, the
+originals are ground, and the solve passes with or without its seals. A structure that puts a
+fence, a slab or the like in a bank of water has to leave ground or a sealed cell behind it.
 
 ### Move or remove a built structure
 
