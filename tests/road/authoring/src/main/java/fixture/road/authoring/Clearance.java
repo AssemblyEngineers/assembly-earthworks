@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.authoring.api.Job;
@@ -42,9 +43,31 @@ final class Clearance implements Solver {
 
   private static Solution clear(Problem problem) {
     Box box = problem.element().box(BOX);
-    var clears = VegetationClearing.plan(problem, cells(box));
+    var clears = supported(problem, cells(box));
     String summary = "Clears " + clears.size() + " blocks. " + footing(problem, box);
     return new Solution(SOLVED, encode(clears), summary, List.of());
+  }
+
+  /// The export does not check support, since it cannot know what else a structure writes. Snow on
+  /// a felled crown would be left on nothing, so the plants that the Engine names are taken too.
+  private static List<VegetationClearing.Clear> supported(Problem problem, List<Position> room) {
+    var cells = new HashSet<>(room);
+    while (true) {
+      var clears = VegetationClearing.plan(problem, cells);
+      var removed = clears.stream().map(VegetationClearing.Clear::cell).toList();
+      var stranded = removed.isEmpty() ? List.<Position>of() : problem.stranded(removed);
+      if (stranded.isEmpty()) {
+        return clears;
+      }
+      if (!cells.addAll(stranded)) {
+        var left = stranded.getFirst();
+        throw new Refusal("Clearing the room would leave a block without support.", at(left));
+      }
+    }
+  }
+
+  private static Box at(Position cell) {
+    return new Box(cell, cell);
   }
 
   private static List<Position> cells(Box box) {

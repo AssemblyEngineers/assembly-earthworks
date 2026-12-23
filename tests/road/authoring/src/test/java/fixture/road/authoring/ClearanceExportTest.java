@@ -81,6 +81,7 @@ final class ClearanceExportTest {
       case "bounds" -> SITE;
       case "world" -> snapshot;
       case "protections" -> List.of();
+      case "stranded" -> List.of();
       case "setting" -> fake(Setting.class, (_, _) -> false);
       default -> throw new AssertionError("Unexpected problem read: " + method);
     };
