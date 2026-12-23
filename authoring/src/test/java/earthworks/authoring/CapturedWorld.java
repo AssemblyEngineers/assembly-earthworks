@@ -303,6 +303,10 @@ final class CapturedWorld {
     return Set.copyOf(exactStateReads);
   }
 
+  void forgetStateReads() {
+    exactStateReads.clear();
+  }
+
   /// Captures a block in a state other than its usual one.
   void captureState(Position cell, BlockState state) {
     captureBlock(cell, state.block());

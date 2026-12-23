@@ -791,6 +791,12 @@ final class SolverTest {
       }
 
       @Override
+      public String block(int x, int y, int z) {
+        var exact = properties.get(new Position(x, y, z));
+        return exact != null ? exact.block() : world.block(x, y, z);
+      }
+
+      @Override
       public boolean hasBlockEntity(int x, int y, int z) {
         return false;
       }

@@ -714,6 +714,167 @@ final class FinishedGroundCoverTest {
     assertArrayEquals(store(bare), store(covered));
   }
 
+  /// The excavation recorded the whole column, with nothing over the grass. A flower planted there
+  /// after the ground is back, or snow that falls on it, is as much part of that ground as before.
+  @ParameterizedTest
+  @ValueSource(strings = {"poppy", "snow"})
+  void coverOnNaturalGroundThatWasRecordedBareComesBack(String kind) throws Exception {
+    world.raisedPadAt(5, 3);
+    plan();
+    drop();
+    plan();
+    var cell = new Position(5, 6, 5);
+    coverColumn(kind, new Position(5, 5, 5));
+    first.put(cell, world.state(cell));
+
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  /// The grass under the snow is what the excavation recorded, but a structure holds it now.
+  @Test
+  void snowOnNaturalGroundThatAStructureHoldsIsNoPartOfTheFirstGround() throws Exception {
+    var grass = originalState("minecraft:grass_block");
+    world.raisedPadAt(5, 3);
+    plan();
+    drop();
+    plan();
+    fit(Formation.builder().hold(5, 5, 5, 5, grass));
+    coverColumn("snow", new Position(5, 5, 5));
+    var cell = new Position(5, 6, 5);
+
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+
+    assertEquals(Ground.AIR, at(cell));
+  }
+
+  /// A formation at `top` over an opening two blocks high in the stone below it. The solve records
+  /// the columns over the opening and, at natural grade, writes nothing on the ground there.
+  private void tunnelUnder(int top) throws Exception {
+    world.allowSlopes(9);
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, top, 0);
+      }
+    }
+    for (int z = 4; z <= 6; z++) {
+      formation.opening(5, z, 1, 2);
+    }
+    fit(formation);
+  }
+
+  @Test
+  void snowOnNaturalGroundOverATunnelSurvivesADroppedDesign() throws Exception {
+    var top = new Position(5, 5, 5);
+    var over = new Position(5, 6, 5);
+    tunnelUnder(5);
+    plan();
+    coverColumn("snow", top);
+    tunnelUnder(8);
+    plan();
+
+    drop();
+    plan();
+
+    assertEquals("minecraft:snow", at(over));
+    assertEquals(SNOWY, world.state(top));
+    solved(world.solve());
+    raise(false, 8);
+    plan();
+  }
+
+  /// The column was recorded with short grass in it, and bone meal then grew that into tall grass.
+  /// Its upper half stands where nothing was, on natural ground, so it is part of that ground.
+  @Test
+  void grassThatGrewTallOnNaturalGroundComesBackWhole() throws Exception {
+    world.captureState(new Position(5, 6, 5), originalState("minecraft:grass"));
+    tunnelUnder(5);
+    plan();
+    coverColumn("tall_grass", new Position(5, 5, 5));
+    tunnelUnder(8);
+    plan();
+
+    drop();
+    plan();
+
+    assertEquals(tall("lower"), world.state(new Position(5, 6, 5)));
+    assertEquals(tall("upper"), world.state(ON_PAD));
+  }
+
+  @Test
+  void plantOnNaturalGroundOverATunnelIsLeftAsItIs() throws Exception {
+    var over = new Position(5, 6, 5);
+    tunnelUnder(5);
+    plan();
+    set(over, "minecraft:poppy");
+
+    var changes = world.apply(solved(world.solve()));
+
+    assertEquals(null, changes.get(over), changes::toString);
+  }
+
+  /// `clear = all` clears nothing in a fitted column, so grass that grows on a formation stays.
+  @Test
+  void clearingAllVegetationLeavesTheCoverOfAFittedColumn() throws Exception {
+    world.clearAllVegetation();
+    raise(true, 6);
+    plan();
+    set(ON_PAD, "minecraft:grass");
+
+    var changes = world.apply(solved(world.solve()));
+
+    assertEquals(null, changes.get(ON_PAD), changes::toString);
+  }
+
+  /// A structure that finds snow on the platform holds that cell and builds there. The cell's claim
+  /// says what it found, so the earthwork takes the snow as come since, and does not record the
+  /// structure's block as ground to bring back.
+  @Test
+  void cellThatAStructureFoundSnowInIsNotRecorded() throws Exception {
+    raise(true, 6);
+    plan();
+    set(ON_PAD, "minecraft:stone_bricks");
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, 6, 0);
+      }
+    }
+    fit(formation.hold(5, 5, 7, 7, originalState("minecraft:snow")));
+
+    var solution = solved(world.solve());
+
+    var history = IntactGround.decodeWithoutDigest(ByteBuffer.wrap(store(solution)), 0, 12);
+    assertFalse(history.columns.get(Ground.key(5, 5)).writes().containsKey((int) ON_PAD.y()));
+  }
+
+  /// The survey asks about every plant in the Areas and reads none of their states, so what grows
+  /// on natural ground does not make a solution stale. Here one column has history and one has not.
+  @Test
+  void plantsOnNaturalGroundAreNoInputsOfTheSolve() throws Exception {
+    world.raisedPadAt(5, 3);
+    plan();
+    drop();
+    plan();
+    var plants = List.of(new Position(5, 6, 5), new Position(5, 7, 5), new Position(0, 6, 0));
+    plants.forEach(cell -> set(cell, "minecraft:sugar_cane"));
+    world.forgetStateReads();
+
+    solved(world.solve());
+
+    for (var cell : plants) {
+      assertFalse(world.exactStateReads().contains(cell), cell::toString);
+    }
+  }
+
   private static final Name SOLVED = new Name("solved");
   private static final StoreName STORE =
       new StoreName(java.util.Optional.of(new Name("grade")), "ground.aeground");
@@ -754,18 +915,80 @@ final class FinishedGroundCoverTest {
     assertEquals(Map.of(floor, Ground.AIR, ON_PAD, Ground.AIR), originals);
   }
 
-  /// A dependent asks for the first ground as an earthwork does. Where nothing stood, cover has
-  /// come since, whatever is under it. A plant that history found stays, and a torch is no cover.
+  /// A structure with a footing under a room: what comes to grow or fall in the room is not the
+  /// structure's own, so clearing the room returns it.
+  @ParameterizedTest
+  @CsvSource({"poppy, 1", "snow, 1", "oak_sapling, 1", "sugar_cane, 3"})
+  void dependentClearsWhatCameToGrowInItsRoom(String kind, int height) throws Exception {
+    var footing = new Position(5, 4, 5);
+    var brick = originalState("minecraft:stone_bricks");
+    var built = history();
+    built.write(footing, brick);
+    built.finish();
+    accept(built);
+    set(footing, brick);
+    var room = new ArrayList<Position>();
+    for (int y = 6; y < 6 + height; y++) {
+      room.add(new Position(5, y, 5));
+    }
+    room.forEach(cell -> set(cell, "minecraft:" + kind));
+    var next = history();
+    next.write(footing, brick);
+
+    var clears =
+        VegetationClearing.plan(
+            world.problem(),
+            room,
+            cell ->
+                NaturalGround.vegetation().contains(at(cell))
+                    && !next.originalBlock(cell).equals(at(cell)));
+
+    assertEquals(room, clears.stream().map(VegetationClearing.Clear::cell).toList());
+  }
+
+  /// A flower that came after the structure's first solve is not one that it wrote: it may not
+  /// write air over it, and a wall built there gives the flower back when it moves.
+  @Test
+  void dependentGivesBackAFlowerThatItsWallReplaced() throws Exception {
+    var footing = new Position(5, 4, 5);
+    var flower = new Position(5, 6, 5);
+    var brick = originalState("minecraft:stone_bricks");
+    var built = history();
+    built.write(footing, brick);
+    built.finish();
+    accept(built);
+    set(footing, brick);
+    set(flower, "minecraft:poppy");
+    var emptying = history();
+    assertThrows(Refusal.class, () -> emptying.write(flower, originalState(Ground.AIR)));
+    var walled = history();
+    walled.write(footing, brick);
+    walled.write(flower, brick);
+    walled.finish();
+    accept(walled);
+    set(flower, brick);
+    var moved = history();
+    moved.write(footing, brick);
+
+    var restorations = moved.finish().restorations();
+
+    assertEquals(1, restorations.size(), restorations::toString);
+    assertEquals(originalState("minecraft:poppy"), restorations.getFirst().original());
+  }
+
+  /// A dependent asks for the first ground as an earthwork does. Cover that came where nothing
+  /// stood is no part of it only on a block that the dependent put there. A plant that history
+  /// found stays, and a torch is no cover.
   @ParameterizedTest
   @CsvSource({
     // Block now under the cell, what history first found in it, what it holds now, first ground.
     "dirt, air, snow, air",
-    "stone_bricks, air, snow, air",
-    "air, air, snow, air",
+    "stone_bricks, air, snow, snow",
+    "air, air, snow, snow",
     "dirt, poppy, poppy, poppy",
     "dirt, air, torch, torch",
   })
-  void dependentTakesCoverWhereNothingStoodToBeNew(
+  void dependentTakesCoverToBeNewOnlyOnItsOwnBlock(
       String under, String found, String now, String expected) throws Exception {
     var floor = new Position(5, 6, 5);
     set(ON_PAD, "minecraft:" + found);
