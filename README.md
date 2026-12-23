@@ -472,6 +472,58 @@ the structure is built, the earthwork's solution is the same except for the Engi
 fingerprint of the fitted structure, which changes when the structure is solved against a new
 capture.
 
+### Seal the cells that hold water back
+
+A quay, dam or headwall can stand in the bank or the bed of a
+[water body](#water-bodies). Its formation says which of its cells hold the water, and an
+earthwork that fits it counts them as bank and bed, whether they are built or still planned.
+Sealing is new in 0.1.1.
+
+```java
+formation.hold(x, z, fromY, toY, original).seal(x, z, fromY, toY);
+```
+
+A sealed cell has to be held. `hold` and `seal` may come in either order, and
+`GroundHistory.addClaimsTo` declares the holds of a structure that keeps its ground there.
+It seals nothing, so call `seal` for the cells whose blocks hold water.
+
+Earthworks cannot see the structure's blocks and does not check them. The structure's author
+owes that every sealed cell gets a block that
+
+- fills its whole cell,
+- lets no water through it or into it,
+- does not fall, and
+- is not washed away, melted or changed by the water beside it.
+
+Stone bricks qualify. Slabs, stairs, fences, waterlogged blocks, sand, gravel and concrete
+powder do not. The blocks also have to be in the world when the water is, so place them in
+the plan that places the water or in an earlier one. An earthwork applied without them
+pours through the sealed cells.
+
+A sealed cell counts only inside the earthwork's `areas`, and these are the places where it
+counts.
+
+- Beside the water, from the block above the bed to the water level. A bank ring may be made
+  of ground, sealed cells or both.
+- In the two cells under the water, for a dam or quay footing. A footing may stand higher
+  than the ground, and then it needs sealed cells all the way down to the ground, since
+  Earthworks fills no void under one. The earthwork writes the shore material into the
+  sealed cells from the ground up to the bed, as it writes any held cell, and the
+  structure's blocks win there.
+- Under the sand or gravel of a bank, which may rest on it.
+
+Water crosses only the faces of a cell, so a ring needs no corner cells, and a cell that is
+diagonal to a gap does not close it. The rules for existing water read a sealed cell's
+original block like any other, so a structure does not hide water that was there before it.
+
+The solve stops at a sealed cell that a formation also keeps empty, in an opening or in the
+clearance above a column, and at one where the water body would put water. An earthwork that
+cuts or fills a sealed cell writes it as it writes any held cell, and the structure's blocks
+win there.
+
+If the structure accepts a formation without a sealed cell, the earthwork has to be solved
+again, and that solve stops at the open bank.
+
 ### Move or remove a built structure
 
 After a plan, solve the structure and the earthwork again as before. `GroundHistory.open`
@@ -1156,21 +1208,24 @@ AEFM is the formation file that a structure publishes. Its integers are signed a
 big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each
 row holds `x`, `z`, the top Y, the clearance and the face mask. Version 2 adds an opening
 count and, for each opening, `x`, `z`, `fromY` and `toY`. Version 3 keeps both sections,
-where the opening count may be zero, and adds the claims:
+where the opening count may be zero, and adds the claims. Version 4 has the same layout, and
+at least one of its claims seals.
 
 1. A palette count and that many block states. A state is a block ID, a property count and
    each property's name and value in name order. A token is a length byte followed by 1 to
    255 characters from `a` to `z`, `0` to `9` and `_./:-`.
 2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
-   and a palette index, then a byte that is 0 for held and 1 for given back.
+   and a palette index, then a byte that is 0 for held, 1 for given back and, in version 4
+   only, 2 for held and sealing.
 
 Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
 state and holding are one claim. The palette holds each state once, in the order the claims
 first use them. Nothing follows the last claim, so one set of claims has one encoding.
-`Formation.Builder` writes version 3 only for a formation with a claim, and otherwise
-version 1 or 2 as before. `Formation.decode` reads all three, and `Formation.read` refuses a
-file that holds openings or claims.
-[`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example.
+`Formation.Builder` writes version 4 only when a claim seals and version 3 only for other
+formations with a claim, and otherwise version 1 or 2 as before. `Formation.decode` reads
+all four, and `Formation.read` refuses a file that holds openings or claims.
+[`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example, and
+[`tests/store/formation-v4.hex`](tests/store/formation-v4.hex) a version 4 one.
 
 AEGS is the companion ground file and has its own version. A dependent's ground file from
 `GroundHistory` uses the same layouts with no surveyed columns. AEGS v5 keeps the v4
@@ -1187,7 +1242,7 @@ accepting a solve that writes AEWS v7, AEWS v8 or AEGS v6, keep a backup of the 
 pair and update the Earthworks component used by Engine and Studio. An older component may
 fail to plan an AEWS v7 or v8 payload, or to re-solve and show the saved survey from AEGS
 v6. To return to an older component, restore an accepted pair that it can read. An older
-component cannot read a version 3 formation either.
+component cannot read a version 3 or 4 formation either.
 
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them
@@ -1397,7 +1452,8 @@ of a channel that crosses the opening takes its cell as before.
 Name a `water_body` in the earthwork's `fits` list. A `lake` takes a simple X/Z
 outline. A `channel` takes a center line and a positive full `width`. Set `level` to
 the Y of the top source block. The bed sits at `level - depth`, and `shore` defaults
-to clay. Include a complete ring of captured banks inside `areas`. A channel can
+to clay. Include a complete ring of banks inside `areas`: captured ground, cells that a
+fitted structure [seals](#seal-the-cells-that-hold-water-back), or both. A channel can
 cross a fitted road only where an opening in the formation holds it.
 
 The solver checks captured biome evidence for freezing risk. It refuses bank gaps,
