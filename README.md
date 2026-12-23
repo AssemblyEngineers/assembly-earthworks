@@ -919,10 +919,6 @@ cell, or fill has since covered the plant, so a structure may keep such a cell, 
 claim says that it found the plant there. A plant that `extra_natural` lists counts as
 ground and is not taken whole.
 
-A plant which this earthwork itself planted in an opening, on a cell whose first block was
-another, still stops the solve. Apply the design without the opening first, then add the
-opening.
-
 Leaves and vines whose trunk the survey did not capture are never removed by themselves, and
 one in the space that has to be cleared stops the solve. Leaves that a standing trunk still
 supports stay too, and stop the solve where the fill or an opening would take one. So does a
@@ -973,23 +969,25 @@ now holds this earthwork's own fill or lining. That happens when a platform buil
 moved down into a cut, and when an opening goes through an embankment or a clay bed that the
 earthwork built. The removal then takes the block that stands there, guarded by its ID at that
 cell as a restoration is, and the saved original stays. That block has to be natural ground,
-which is all that a fill or a lining puts there apart from water: rock, soil and the site's
-`extra_natural` blocks. A block that is not natural ground is never taken this way, even where
-the history has recorded it, as it can record a structure's block that stood while its cell was
-given back. The solve stops and names it. A plant that this earthwork replanted where a taller
-plant stood stops the solve in the same way. The check against the recorded states comes first,
-so a block that they do not hold stops the solve too. A block that someone else put there in a
-recorded state cannot be told from the earthwork's own and is removed with it, as it is
-replaced when one fill changes to another. That goes for the same dirt put back into a dirt
+which is all that a fill or a lining puts there apart from water (rock, soil and the site's
+`extra_natural` blocks), or a plant or part of a tree that this earthwork replanted there. Any
+other block is never taken this way, even where the history has recorded it, as it can record a
+structure's block that stood while its cell was given back. The solve stops and names it. The
+check against the recorded states comes first, so a block that they do not hold stops the solve
+too. A block that someone else put there in a recorded state cannot be told from the
+earthwork's own and is removed with it, as it is replaced when one fill changes to another. That goes for the same dirt put back into a dirt
 fill, and for the stone or clay of a structure that stood there while its cell was given back.
 A removal at a claimed cell keeps the name the survey gave it, and a removal over water keeps
 the exact source guard described under [Move or retire a channel](#move-or-retire-a-channel).
 
 To remove former planting while keeping a valley, keep the cut in the design and
-set `replant = none` before re-solving. A guarded cut needs a paired placement with
-a matching saved target and an exact capture of the former planting that differs
-from the original. An accepted guard can carry that same witness across re-solves
-while removal is pending.
+set `replant = none` before re-solving. Grass, flowers and trees that the earthwork
+planted also go when a later design cuts deeper or opens the ground there. A plant
+is the earthwork's own where the saved solution placed that block and it stands in
+the state that the plan gave it. A guarded cut needs that placement, a matching saved
+target and an exact capture of the former planting that differs from the original.
+An accepted removal can carry that same witness across re-solves while it is pending.
+A block of another kind or state there stops the solve.
 
 ### Move or retire a channel
 
@@ -1067,8 +1065,9 @@ Ordinary unguarded writes keep their existing layouts,
 typically AEWS v3, v4 with openings or v5 with restorations. Water-only guards use v6.
 
 AEWS v8 keeps the v7 layout and admits any predecessor in a source guard, air included, apart
-from water that is not a source. Earthworks writes it only for a write at a cell that a
-structure is giving back.
+from water that is not a source. Earthworks writes it for a write at a cell that a structure is
+giving back, and for a cut that removes a plant other than a log or leaf that it replanted, such
+as grass or a flower.
 
 AEFM is the formation file that a structure publishes. Its integers are signed and
 big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each

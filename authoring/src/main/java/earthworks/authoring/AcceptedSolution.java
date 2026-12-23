@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.zip.CRC32;
 import org.assemblyengine.extension.api.space.BlockState;
 
-/// Reads the authored footprint and bare tree placements from the payload paired with accepted
+/// Reads the authored footprint, planting and removals from the payload paired with accepted
 /// ground. The ground stores the payload digest, so replay can use this evidence after the design
 /// changes.
 final class AcceptedSolution {
@@ -90,6 +90,15 @@ final class AcceptedSolution {
     return evidence().plantingGuards.get(new ForestCell(cell.x(), cell.y(), cell.z()));
   }
 
+  /// Whether the payload removes this plant from this cell, by name or by the guard of a cut. A
+  /// guard outside a cut is no evidence of planting: a structure's block that its cell gives back
+  /// has one, beside a removal that names what the survey saw.
+  boolean removesPlanting(Cell cell, BlockState plant) {
+    var at = new ForestCell(cell.x(), cell.y(), cell.z());
+    return plant.block().equals(evidence().removals.get(at))
+        || containsCut(cell) && plant.equals(plantingCutPredecessor(cell));
+  }
+
   private Evidence evidence() {
     if (evidence == null) {
       try {
@@ -146,6 +155,7 @@ final class AcceptedSolution {
   private static final class Evidence {
     private final int version;
     private final Map<ForestCell, String> plantings = new HashMap<>();
+    private final Map<ForestCell, String> removals = new HashMap<>();
     private final Map<Long, Cut> cuts = new HashMap<>();
     private final Map<ForestCell, BlockState> plantingGuards = new HashMap<>();
 
@@ -162,6 +172,23 @@ final class AcceptedSolution {
       for (var cell : plantingGuards.keySet()) {
         if (!containsCut(cell)) throw invalid("a planting guard has no ground cut");
       }
+    }
+
+    /// Keeps what one palette reference of an exact cell says about planting.
+    private void note(ExactSection section, Palette palette, int index, ForestCell cell) {
+      switch (section) {
+        case WATER_GUARDS -> readSourceGuard(palette, index, cell, false);
+        case SOURCE_GUARDS -> readSourceGuard(palette, index, cell, true);
+        case PLACEMENTS -> keepPlant(plantings, palette, index, cell);
+        case CLEARS, UNIFORM_CLEARS -> keepPlant(removals, palette, index, cell);
+        case RESTORATIONS -> {}
+      }
+    }
+
+    private static void keepPlant(
+        Map<ForestCell, String> plants, Palette palette, int index, ForestCell cell) {
+      String block = palette.barePlants.get(index);
+      if (block != null) plants.put(cell, block);
     }
 
     /// V7 admits exact planting predecessors. Its other guard entries are still water. A v8 guard
@@ -289,19 +316,13 @@ final class AcceptedSolution {
       }
       if (section.authored) footprint.claim(Ground.key(x, z), y, y);
       for (int reference = 0; reference < section.paletteReferences; reference++) {
-        int index = palette.index(data);
-        if (section == ExactSection.SOURCE_GUARDS || section == ExactSection.WATER_GUARDS) {
-          parsed.readSourceGuard(palette, index, cell, section == ExactSection.SOURCE_GUARDS);
-        } else if (section == ExactSection.PLACEMENTS) {
-          String block = palette.bareTrees.get(index);
-          if (block != null) parsed.plantings.put(cell, block);
-        }
+        parsed.note(section, palette, palette.index(data), cell);
       }
     }
   }
 
   private record Palette(
-      int size, Map<Integer, String> bareTrees, Map<Integer, BlockState> sourceStates) {
+      int size, Map<Integer, String> barePlants, Map<Integer, BlockState> sourceStates) {
     int index(ByteBuffer data) {
       int index = data.getInt();
       if (index < 0 || index >= size) throw invalid("material index out of range");
@@ -312,25 +333,52 @@ final class AcceptedSolution {
   /// Preserve indexes and validate the wire tokens without materializing unrelated block states.
   private static Palette readPalette(ByteBuffer data, int version) {
     int states = count(data, 6);
-    var bareTrees = new HashMap<Integer, String>();
+    var barePlants = new HashMap<Integer, String>();
     var sourceStates = new HashMap<Integer, BlockState>();
     for (int i = 0; i < states; i++) {
       String block = token(data);
       int propertyCount = count(data, 4);
-      boolean tree = Forest.vanillaTreeBlock(block);
-      if (version >= LAYERED_EXACT_VERSION && propertyCount == 0 && tree) {
-        bareTrees.put(i, block);
+      if (version >= LAYERED_EXACT_VERSION && propertyCount == 0 && Forest.organism(block)) {
+        barePlants.put(i, block);
       }
-      boolean source =
-          (version >= LAYERED_SOURCE_GUARDS_VERSION && WaterBodies.SOURCE.block().equals(block))
-              || (version >= LAYERED_PLANTING_GUARDS_VERSION && tree);
-      var properties = readProperties(data, propertyCount, source);
-      if (source && !properties.isEmpty()) {
+      var guardable = guardable(version, block);
+      var properties = readProperties(data, propertyCount, guardable != Guardable.NO);
+      if (guardable != Guardable.NO) {
         var state = new BlockState(block, properties);
-        if (tree || WaterBodies.SOURCE.equals(state)) sourceStates.put(i, state);
+        if (guardable.admits(state)) sourceStates.put(i, state);
       }
     }
-    return new Palette(states, bareTrees, sourceStates);
+    return new Palette(states, barePlants, sourceStates);
+  }
+
+  /// Which states of a block a source guard can name as evidence.
+  private enum Guardable {
+    NO,
+    WATER_SOURCE,
+    TREE,
+    PLANT;
+
+    private boolean admits(BlockState state) {
+      return switch (this) {
+        case NO -> false;
+        case WATER_SOURCE -> WaterBodies.SOURCE.equals(state);
+        case TREE -> !state.properties().isEmpty();
+        // A guard of a replanted grass or flower names a state without properties.
+        case PLANT -> true;
+      };
+    }
+  }
+
+  private static Guardable guardable(int version, String block) {
+    if (WaterBodies.SOURCE.block().equals(block)) {
+      return version >= LAYERED_SOURCE_GUARDS_VERSION ? Guardable.WATER_SOURCE : Guardable.NO;
+    }
+    if (Forest.vanillaTreeBlock(block)) {
+      return version >= LAYERED_PLANTING_GUARDS_VERSION ? Guardable.TREE : Guardable.NO;
+    }
+    return version >= LAYERED_CLAIM_GUARDS_VERSION && Forest.organism(block)
+        ? Guardable.PLANT
+        : Guardable.NO;
   }
 
   private static Map<String, String> readProperties(ByteBuffer data, int count, boolean keep) {

@@ -582,6 +582,10 @@ final class CapturedWorld {
     members.put("replant", 0);
   }
 
+  void replantNothing() {
+    members.put("replant", 1);
+  }
+
   void clearAllVegetation() {
     members.put("clear", 1);
   }

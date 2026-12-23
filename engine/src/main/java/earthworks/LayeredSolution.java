@@ -263,7 +263,8 @@ final class LayeredSolution {
     }
 
     /// The state properties belong to the solve's exact evidence. The planner consumes its ID. V8
-    /// guards a structure's block, which may be any block but water that is not a source.
+    /// guards a structure's block or a replanted plant, which may be any block but water that is
+    /// not a source.
     private static void validatePredecessor(int version, BlockState predecessor)
         throws LoweringRefusal {
       if (WATER_SOURCE.equals(predecessor)) return;

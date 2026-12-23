@@ -414,7 +414,7 @@ final class SolveHistory {
     // An exact placement can replace a cell of a cut. Store its final block after the cut.
     var clears = new ArrayList<>(plantClears);
     clears.addAll(openingClears);
-    clears.replaceAll(removal -> removalOfStandingGround(survey, removal));
+    clears.replaceAll(removal -> removalOfStandingBlock(survey, removal));
     recordClears(survey, clears);
     recordPlacements(survey, placements);
     var restorations = finishFootprint(survey);
@@ -532,22 +532,37 @@ final class SolveHistory {
     }
   }
 
-  /// The paired cut must already contain the cell. A paired planting and its saved target establish
-  /// ownership independently of the applied state. A pending cut instead needs the paired guard and
-  /// an exact saved witness for its air target.
-  private boolean matchesFormerPlanting(Cell cell, BlockState captured, Write previous) {
-    if (acceptedSolution == null
-        || !acceptedSolution.containsCut(cell)
-        || captured.properties().isEmpty()) {
+  /// Whether the paired payload planted what stands here. It takes the placement, the saved target
+  /// and the state that the plan gives it. A log or leaf needs its saved or derived applied state,
+  /// since its recorded target can leave out what the plan adds.
+  private boolean standsAsPlanted(Cell cell, BlockState captured, Write previous) {
+    var block = previous.target().block();
+    if (!captured.block().equals(block) || !acceptedSolution.placesPlanting(cell, block)) {
       return false;
     }
-    if (acceptedSolution.placesPlanting(cell, previous.target().block())
-        && captured.equals(acceptedAppliedState(cell, previous))) {
-      return true;
-    }
+    var planted =
+        Forest.vanillaTreeBlock(block)
+            ? acceptedAppliedState(cell, previous)
+            : previous.applied().orElse(previous.target());
+    return captured.equals(planted);
+  }
+
+  /// Whether the accepted solve already removed this planting, and its plan has not taken effect.
+  /// The paired removal and an exact saved witness for its air target show that.
+  private boolean awaitsRemoval(Cell cell, BlockState captured, Write previous) {
     return CLEAR.equals(previous.target())
         && captured.equals(previous.witnessed())
-        && captured.equals(acceptedSolution.plantingCutPredecessor(cell));
+        && acceptedSolution.removesPlanting(cell, captured);
+  }
+
+  /// Whether a cut may take what stands here as this element's former planting. A planting that
+  /// still stands has to lie in the paired cut.
+  private boolean matchesFormerPlanting(Cell cell, BlockState captured, Write previous) {
+    if (acceptedSolution == null) {
+      return false;
+    }
+    return acceptedSolution.containsCut(cell) && standsAsPlanted(cell, captured, previous)
+        || awaitsRemoval(cell, captured, previous);
   }
 
   /// Records the resulting air, rather than the expected material, for each removal.
@@ -562,20 +577,31 @@ final class SolveHistory {
     }
   }
 
-  /// The removal of a plant or of an opening's ground takes the block that stands where this
-  /// element could have written it as ground: natural ground, at a cell that no structure claims.
-  /// The survey reads the removal's name from the saved ground, while this element's own fill or
-  /// lining may stand in the cell, which [#recordClears] then verifies against history. Any other
-  /// block keeps the survey's name, so the guard rule stops on it: history can hold a structure's
-  /// block that this element only saw while the cell was given back.
-  private Placement removalOfStandingGround(HistoryRules rules, Placement removal) {
+  /// The removal of a plant or of an opening's ground takes the block that stands there where this
+  /// element could have put it, at a cell that no structure claims: natural ground, or its own
+  /// planting. The survey reads the removal's name from the saved ground, while this element's own
+  /// fill, lining or planting may stand in the cell, which [#recordClears] then verifies against
+  /// history. Any other block keeps the survey's name, so the guard rule stops on it: history can
+  /// hold a structure's block that this element only saw while the cell was given back.
+  private Placement removalOfStandingBlock(HistoryRules rules, Placement removal) {
     var cell = removal.cell();
-    var standing = capturedState(cell).block();
-    boolean ownGround =
-        rules.claim(cell.x(), cell.y(), cell.z()).isEmpty()
-            && rules.isNatural(standing)
-            && !Ground.fluid(standing);
-    return ownGround ? new Placement(cell, new BlockState(standing, Map.of())) : removal;
+    if (rules.claim(cell.x(), cell.y(), cell.z()).isPresent()) {
+      return removal;
+    }
+    var standing = capturedState(cell);
+    boolean ownGround = rules.isNatural(standing.block()) && !Ground.fluid(standing.block());
+    return ownGround || isOwnPlanting(cell, standing)
+        ? new Placement(cell, new BlockState(standing.block(), Map.of()))
+        : removal;
+  }
+
+  /// The same outside a cut, where the cell's own record is the only one in hand.
+  private boolean isOwnPlanting(Cell cell, BlockState standing) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    var previous = column == null ? null : column.writes().get(cell.y());
+    return previous != null
+        && acceptedSolution != null
+        && (standsAsPlanted(cell, standing, previous) || awaitsRemoval(cell, standing, previous));
   }
 
   /// Records the replacement block for each exact placement.
