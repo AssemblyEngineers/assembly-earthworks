@@ -232,6 +232,25 @@ final class VegetationCutTest {
       assertEquals(keep(at(10, 6, 5)), cut(at(10, 6, 5)));
     }
 
+    /// The leaf at X 1 is seven steps from the trunk at X 8, so no captured log holds it. Leaves of
+    /// the structure's own lead from it to a missed cell, six steps off and seven from the cut.
+    @Test
+    void leafThatNoCapturedLogHeldStaysBesideAMissedCell() {
+      trunk(8, 9);
+      leafRow(1, 7, 9);
+      var own = new HashSet<Position>();
+      for (int z = 6; z <= 10; z++) {
+        own.add(at(1, 9, z));
+        place(LEAF, at(1, 9, z));
+      }
+      world.omitCapturedColumn(1, 11);
+
+      var clears =
+          VegetationClearing.plan(world.problem(), List.of(at(2, 9, 5)), own::contains, Crowns.CUT);
+
+      assertEquals(Set.of(at(2, 9, 5)), cellsOf(clears));
+    }
+
     /// The reach of what the solve reads covers a leaf that a felled log holds past the clear reach
     /// and another log holds from six further.
     @Test
@@ -480,6 +499,27 @@ final class VegetationCutTest {
           () ->
               VegetationClearing.plan(
                   world.problem(), List.of(at(2, 6, 5)), own::contains, Crowns.CUT));
+    }
+
+    /// The only way from the leaf at X 1 to the missed cell is through the leaf that is cut, so
+    /// whether it loses a log there cannot be told.
+    @Test
+    void missedCellThatOnlyTheCutLeafLedToStops() {
+      trunk(8, 9);
+      leafRow(1, 7, 9);
+      var own = Set.of(at(2, 9, 6), at(2, 9, 7));
+      own.forEach(cell -> place(LEAF, cell));
+      world.omitCapturedColumn(2, 8);
+
+      var refused =
+          assertThrows(
+              Refusal.class,
+              () ->
+                  VegetationClearing.plan(
+                      world.problem(), List.of(at(2, 9, 5)), own::contains, Crowns.CUT));
+
+      var reason = refused.getMessage();
+      assertTrue(reason.startsWith("The ground capture is missing a block"), reason);
     }
 
     @Test
