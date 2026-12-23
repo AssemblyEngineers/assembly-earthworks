@@ -222,6 +222,53 @@ final class VegetationCutTest {
       assertEquals(Set.of(at(6, 9, 5)), cellsOf(clears));
     }
 
+    /// Five leaves that a second tree holds lead from the felled log at X 1 to a sixth, which a
+    /// vine gives to the tree at X 9. Only the felled log holds that one, from six steps away.
+    private void leafSixStepsFromTheFelledLog() {
+      trunk(1, 9);
+      for (int y = 6; y <= 9; y++) {
+        place("minecraft:birch_log", at(2, y, 7));
+      }
+      leafRow(2, 7, 9);
+      place(LEAF, at(2, 9, 6));
+      place("minecraft:vine", at(8, 9, 5));
+      trunk(9, 9);
+    }
+
+    @Test
+    void leafSixStepsFromARemovedLogIsFound() {
+      leafSixStepsFromTheFelledLog();
+
+      var clears = cut(at(1, 6, 5));
+
+      var expected = Set.of(at(1, 6, 5), at(1, 7, 5), at(1, 8, 5), at(1, 9, 5), at(7, 9, 5));
+      assertEquals(expected, cellsOf(clears));
+      var refused = assertThrows(Refusal.class, () -> keep(at(1, 6, 5)));
+      var there = new Box(at(7, 9, 5), at(7, 9, 5));
+      assertEquals(there, refused.stopped().stops().getFirst().box());
+    }
+
+    @Test
+    void structuresOwnLeafThatLosesItsLogStays() {
+      var felled = trunk(5, 8);
+      place(LEAF, at(6, 8, 5));
+      var own = Set.of(at(6, 8, 5));
+
+      var clears =
+          VegetationClearing.plan(world.problem(), List.of(at(5, 6, 5)), own::contains, Crowns.CUT);
+
+      assertEquals(Set.copyOf(felled), cellsOf(clears));
+    }
+
+    @Test
+    void leafThatTheSiteCountsAsGroundIsLeftToTheCaller() {
+      trunk(5, 8);
+      place(LEAF, at(6, 8, 5));
+      world.addNaturalBlock(LEAF);
+
+      assertEquals(List.of(), cut(at(6, 8, 5)));
+    }
+
     /// The capture ends at the Site edge at X 10, and the grass stands there.
     @Test
     void removedPlantBesideTheEndOfTheCaptureStopsNothing() {
