@@ -1,0 +1,93 @@
+package fixture.road.authoring;
+
+import earthworks.authoring.NaturalGround;
+import earthworks.authoring.Refusal;
+import earthworks.authoring.VegetationClearing;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.authoring.api.Job;
+import org.assemblyengine.authoring.api.Outcome;
+import org.assemblyengine.authoring.api.Problem;
+import org.assemblyengine.authoring.api.Solution;
+import org.assemblyengine.authoring.api.Solver;
+import org.assemblyengine.authoring.api.StopSubject;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+
+/// Stands in for a dependent's structure that needs room: a box that has to be free of trees and
+/// plants. It takes the blocks to remove from Earthworks, and judges the ground under the box by
+/// Earthworks' definition with a rule of its own on top, which is that only rock bears a footing.
+final class Clearance implements Solver {
+  private static final Name BOX = new Name("box");
+  private static final Name SOLVED = new Name("solved");
+  private static final int PAYLOAD = 1;
+  private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
+
+  @Override
+  public Outcome solve(Problem problem, Job job) {
+    try {
+      return clear(problem);
+    } catch (Refusal refused) {
+      return refused.at(new StopSubject(problem.element().name(), BOX)).stopped();
+    }
+  }
+
+  private static Solution clear(Problem problem) {
+    Box box = problem.element().box(BOX);
+    var clears = VegetationClearing.plan(problem, cells(box));
+    String summary = "Clears " + clears.size() + " blocks. " + footing(problem, box);
+    return new Solution(SOLVED, encode(clears), summary, List.of());
+  }
+
+  private static List<Position> cells(Box box) {
+    var cells = new ArrayList<Position>();
+    for (long x = box.min().x(); x <= box.max().x(); x++) {
+      for (long y = box.min().y(); y <= box.max().y(); y++) {
+        for (long z = box.min().z(); z <= box.max().z(); z++) {
+          cells.add(new Position(x, y, z));
+        }
+      }
+    }
+    return cells;
+  }
+
+  private static String footing(Problem problem, Box box) {
+    var ground = NaturalGround.read(problem);
+    int under = Math.toIntExact(box.min().y() - 1);
+    int columns = 0;
+    int bearing = 0;
+    for (long x = box.min().x(); x <= box.max().x(); x++) {
+      for (long z = box.min().z(); z <= box.max().z(); z++) {
+        var state = problem.world().blockState(Math.toIntExact(x), under, Math.toIntExact(z));
+        columns++;
+        if (ground.kindOf(state) == NaturalGround.Kind.ROCK) {
+          bearing++;
+        }
+      }
+    }
+    return bearing + " of " + columns + " columns stand on rock.";
+  }
+
+  /// Writes the pier's layout: each removal is a change to air over the captured block.
+  private static ByteBuffer encode(List<VegetationClearing.Clear> clears) {
+    var bytes = new ByteArrayOutputStream();
+    try (var data = new DataOutputStream(bytes)) {
+      data.writeByte(PAYLOAD);
+      data.writeInt(clears.size());
+      for (var clear : clears) {
+        Pier.change(data, clear.cell(), AIR, clear.predecessor());
+      }
+    } catch (IOException impossible) {
+      throw new UncheckedIOException("Could not encode the clearance", impossible);
+    }
+    return ByteBuffer.wrap(bytes.toByteArray());
+  }
+}
