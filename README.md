@@ -497,8 +497,7 @@ owes that every sealed cell gets a block that
 
 Stone bricks qualify. Slabs, stairs, fences, waterlogged blocks, sand, gravel and concrete
 powder do not. The blocks also have to be in the world when the water is, so place them in
-the plan that places the water or in an earlier one. An earthwork applied without them
-pours through the sealed cells.
+the plan that places the water or in an earlier one. Without them nothing holds the water in.
 
 A sealed cell counts only inside the earthwork's `areas`, and these are the places where it
 counts.
