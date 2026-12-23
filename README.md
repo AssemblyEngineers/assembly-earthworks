@@ -323,6 +323,22 @@ block, or would cover only one block of a standing plant. When the structure unc
 of a plant and still covers the other, the cell becomes air, and the plant comes back once both
 are uncovered.
 
+A leaf is not put back where nothing would hold it. A structure can cover a leaf and move off it
+after the tree has been felled, by the earthwork that fits the structure or by anyone else. The
+game would let that leaf decay, and the Engine refuses a plan that writes it. So its cell gets
+air, and air takes the leaf's place as the original: the history keeps it, and the claim on the
+cell gives air back. The leaf comes back as before where it is persistent, or where a log, wood
+or stem holds it within six steps through leaves. That block may stand in the world, be put back
+by the same solve or be written by the structure. Where no captured block holds the leaf and the
+capture misses one that could, `finish` stops at the missing block. The Engine counts it as no
+log, and dropping the leaf could lose one that a log there holds. Capture that block and solve
+again.
+
+A person who drops the design still gets the leaf back with its tree, since the earthwork that
+felled the tree keeps both in its own saved ground. A structure with no such earthwork, over a
+tree that somebody else felled, leaves air. A vine that hung on that leaf and on nothing else
+then has no support, and the plan says so. Remove the vine in the world and capture again.
+
 A solver cannot ask which values a property takes, or whether a modded block can hold data. A
 target that is wrong in either way passes the solve and the plan refuses it. The Engine then
 refuses the next solve for the same reason, so put back the solution and the store that you had
@@ -442,8 +458,8 @@ cell must then name the same original, and a cell claimed both ways is held.
 
 A structure that keeps its ground in `GroundHistory` declares every claim at once, after
 `finish`. Its formation solver opens the history, tells it the same cells as the solver that
-places the blocks, and adds the claims to the formation that it publishes. It returns no
-payload or store from that history.
+places the blocks, and adds the claims to the formation that
+it publishes. It returns no payload or store from that history.
 
 ```java
 var history = GroundHistory.open(problem, SOLVED, store, List.of());
@@ -664,7 +680,8 @@ A structure that also places blocks leaves out the clears at the cells it writes
 write replaces what stands there. `GroundHistory` knows nothing of the clears:
 
 - Moving your structure does not bring a felled tree back. Where you wrote a block over a log
-  or leaf, the history puts that one block back.
+  or leaf, the history puts that one block back, unless it is a leaf that
+  [nothing would hold](#keep-the-ground-under-a-dependents-structure).
 - The block that the history puts back can land in a cell that has to stay clear. On every
   solve, where `originalBlock` at such a cell is vegetation and differs from the captured block,
   write air there through the history. That holds while your block stands in the cell, and
@@ -716,7 +733,7 @@ Such a cut has these limits:
   block that would be left on nothing is for `Problem.stranded` to name.
 
 The tree that stays keeps a hole. The game does not grow the leaves back, and `GroundHistory`
-knows nothing of the cut, so moving or removing your structure, or solving again without
+keeps no record of the cut, so moving or removing your structure, or solving again without
 `CUT`, leaves the hole there. To close it, run `ae rollback` on the plan that removed the
 leaves, which takes back the rest of that plan too. After a later solve, first put back the
 solved files and stores from when you made that plan.

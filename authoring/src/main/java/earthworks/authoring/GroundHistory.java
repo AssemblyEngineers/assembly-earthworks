@@ -1,5 +1,6 @@
 package earthworks.authoring;
 
+import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.SolvedWriter.Cell;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -55,7 +56,8 @@ public final class GroundHistory {
   ///
   /// @param cell the vacated cell
   /// @param predecessor the state that the solve captured there, which guards the write
-  /// @param original the state the cell held before the structure first wrote it
+  /// @param original the state the cell held before the structure first wrote it, or air where that
+  ///   could not stand
   public record Restoration(Position cell, BlockState predecessor, BlockState original) {}
 
   /// The one block that a write may replace: the state the solve captured at its cell. A lowerer
@@ -279,13 +281,19 @@ public final class GroundHistory {
   /// Records the writes and plans a restoration for every tracked cell that none of them claimed. A
   /// cell that already shows its original is released instead.
   ///
+  /// A leaf that would decay is not put back, since the Engine refuses a plan that writes one. That
+  /// is a leaf that is not persistent, with no log, wood or stem within six steps through leaves in
+  /// what the plan leaves standing, as where its tree was felled while the structure covered it.
+  /// Air becomes the original of its cell, for this solve and every later one.
+  ///
   /// One half of a two-block plant cannot stand while the structure still covers the other. Its
   /// cell becomes air and stays tracked, and both halves come back once neither is covered.
   ///
   /// @return the restorations and source guards for the solved payload
   /// @throws Refusal if a vacated cell may not be restored, or changed since the saved solution was
   ///   accepted, if a write places one half of a two-block block, or if one would leave half of a
-  ///   standing one
+  ///   standing one. Also if no captured log holds up a leaf to put back and the capture misses a
+  ///   cell where one could be, with that cell as the box
   /// @throws IllegalStateException if called twice
   public Changes finish() {
     requireOpen();
@@ -391,14 +399,20 @@ public final class GroundHistory {
     }
   }
 
-  /// Turns the restoration of a lone half into a removal and keeps its cell in the history, so that
-  /// the saved half is still there to put back with the other one.
+  /// Turns the restoration of a leaf that would decay, or of a lone half, into a removal. The leaf
+  /// is forgotten. The half keeps its cell in the history, so that the saved one is still there to
+  /// put back with the other one.
   private List<Restoration> restorations(
       List<SolvedWriter.Restoration> retired, Map<Cell, BlockState> planned) {
     var restorations = new ArrayList<Restoration>();
     for (var cell : retired) {
       var original = cell.original();
-      if (isLoneHalf(cell.cell(), original, planned)) {
+      if (wouldDecay(cell.cell(), original, planned)) {
+        if (!history.forgetOriginal(rules, cell.cell())) {
+          continue;
+        }
+        original = AIR;
+      } else if (isLoneHalf(cell.cell(), original, planned)) {
         history.record(rules, cell.cell(), AIR);
         original = AIR;
         if (Ground.air(cell.predecessor().block())) {
@@ -408,6 +422,47 @@ public final class GroundHistory {
       restorations.add(new Restoration(position(cell.cell()), cell.predecessor(), original));
     }
     return restorations;
+  }
+
+  /// Whether a leaf to put back would decay in what the plan leaves standing.
+  private boolean wouldDecay(Cell at, BlockState original, Map<Cell, BlockState> planned) {
+    if (!Forest.vanillaLeaf(original.block())
+        || "true".equals(original.properties().get("persistent"))) {
+      return false;
+    }
+    var support =
+        Forest.support(new ForestCell(at.x(), at.y(), at.z()), next -> standing(next, planned));
+    // The Engine counts an unknown cell as no log, so putting the leaf back could leave a plan that
+    // it refuses. Forgetting it could lose a leaf whose log stands just past the capture.
+    if (support.missed().isPresent()) {
+      var missed = support.missed().get();
+      throw new Refusal(
+          "The leaves to put back at X "
+              + at.x()
+              + ", Y "
+              + at.y()
+              + ", Z "
+              + at.z()
+              + " may have no log to hold them up, and the ground capture is missing a block near"
+              + " them. Details: leaf support past the capture.",
+          Ground.cell(missed.x(), missed.y(), missed.z()));
+    }
+    return !support.isHeld();
+  }
+
+  /// The block at a cell once the plan is written, or null where the capture misses it. A read of
+  /// the capture is an input of the solve, so the solution goes stale when a log there goes.
+  private String standing(ForestCell at, Map<Cell, BlockState> planned) {
+    var cell = new Cell(at.x(), at.z(), at.y());
+    var target = planned.get(cell);
+    if (target != null) {
+      return target.block();
+    }
+    try {
+      return problem.world().blockState(at.x(), at.y(), at.z()).block();
+    } catch (IllegalStateException unknown) {
+      return null;
+    }
   }
 
   /// Whether a planned state is half of a block whose other cell will not hold the other half.

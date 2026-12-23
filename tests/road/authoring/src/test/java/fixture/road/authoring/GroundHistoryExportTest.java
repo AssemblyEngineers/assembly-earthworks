@@ -369,6 +369,197 @@ final class GroundHistoryExportTest {
     }
   }
 
+  /// A leaf that the structure covered, after the leaf beside it and the log that held both go.
+  @Nested
+  class Leaves {
+    private final Position covered = new Position(5, -59, 6);
+    // Off the structure's row, so that no write reads the column of the trunk.
+    private final Position beside = new Position(5, -59, 7);
+    private final Position trunk = new Position(5, -59, 8);
+
+    private BlockState leaf(boolean persistent) {
+      return new BlockState(
+          "minecraft:oak_leaves",
+          Map.of(
+              "distance", "1",
+              "persistent", Boolean.toString(persistent),
+              "waterlogged", "false"));
+    }
+
+    private void cover(BlockState original) {
+      world.put(covered, original);
+      world.put(beside, leaf(false));
+      world.put(trunk, TRUNK);
+      apply(accept(BRICKS, covered), BRICKS);
+    }
+
+    private void fell() {
+      world.put(beside, AIR);
+      world.put(trunk, AIR);
+    }
+
+    /// The history of a solve for the structure once it has moved off the leaf.
+    private GroundHistory movedOff() {
+      var history = open();
+      history.write(EAST, BRICKS);
+      return history;
+    }
+
+    private Restoration givenBack(GroundHistory history) {
+      return history.finish().restorations().getFirst();
+    }
+
+    @Test
+    void leafWhoseTreeIsGoneIsGivenBackAsAirUntilTheCellIsEmpty() {
+      cover(leaf(false));
+      fell();
+      var air = new Restoration(covered, BRICKS, AIR);
+
+      var history = movedOff();
+      var changes = history.finish();
+
+      assertEquals(List.of(air), changes.restorations());
+      assertEquals(
+          List.of(
+              claim(covered, AIR, Formation.Holding.GIVING_BACK),
+              claim(EAST, DIRT, Formation.Holding.HELD)),
+          claims(history));
+      assertEquals(changes, accept(movedOff()));
+      assertEquals(changes.restorations(), accept(movedOff()).restorations());
+
+      apply(changes, BRICKS);
+      assertEquals(List.of(), accept(movedOff()).restorations());
+      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(finished(EAST)));
+    }
+
+    /// An earthwork that fits the structure fills the cell before it is solved again.
+    @Test
+    void groundPutWhereALeafWasForgottenIsNoChangeOfTheStructures() {
+      cover(leaf(false));
+      fell();
+      apply(accept(movedOff()), BRICKS);
+      world.put(covered, DIRT);
+
+      var history = movedOff();
+
+      assertEquals(List.of(), history.finish().restorations());
+      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
+    }
+
+    @Test
+    void persistentLeafComesBackWithoutATree() {
+      cover(leaf(true));
+      fell();
+
+      assertEquals(new Restoration(covered, BRICKS, leaf(true)), givenBack(movedOff()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+          "minecraft:oak_log",
+          "minecraft:oak_wood",
+          "minecraft:stripped_oak_log",
+          "minecraft:crimson_stem"
+        })
+    void leafThatACapturedLogHoldsComesBack(String log) {
+      cover(leaf(false));
+      world.put(trunk, state(log));
+
+      assertEquals(leaf(false), givenBack(movedOff()).original());
+      assertTrue(trackedReads.contains(trunk), "the log is an input of the solve");
+    }
+
+    /// The Engine lets a leaf decay seven steps from a log.
+    @ParameterizedTest
+    @ValueSource(ints = {6, 7})
+    void leafIsHeldThroughLeavesForSixSteps(int steps) {
+      cover(leaf(false));
+      fell();
+      for (int step = 1; step < steps; step++) {
+        world.put(new Position(5 + step, -59, 6), leaf(false));
+      }
+      world.put(new Position(5 + steps, -59, 6), TRUNK);
+
+      assertEquals(steps == 6 ? leaf(false) : AIR, givenBack(movedOff()).original());
+    }
+
+    @Test
+    void leafThatALogOfTheStructureHoldsComesBack() {
+      cover(leaf(false));
+      fell();
+      var history = movedOff();
+      history.write(beside, TRUNK);
+
+      assertEquals(leaf(false), givenBack(history).original());
+    }
+
+    @Test
+    void leafThatALogPutBackBySameSolveHoldsComesBack() {
+      world.put(covered, leaf(false));
+      world.put(beside, TRUNK);
+      apply(accept(BRICKS, covered, beside), BRICKS);
+
+      var restorations = movedOff().finish().restorations();
+
+      assertEquals(
+          List.of(
+              new Restoration(covered, BRICKS, leaf(false)),
+              new Restoration(beside, BRICKS, TRUNK)),
+          restorations);
+    }
+
+    @Test
+    void logThatTheStructureWritesOverHoldsNothing() {
+      cover(leaf(false));
+      var history = movedOff();
+      history.write(trunk, BRICKS);
+
+      assertEquals(AIR, givenBack(history).original());
+    }
+
+    /// A structure that wrote air to keep the cell clear leaves nothing to restore.
+    @Test
+    void forgottenLeafInAnEmptyCellNeedsNoRestoration() {
+      cover(leaf(false));
+      apply(accept(AIR, covered), AIR);
+      world.put(covered, AIR);
+      fell();
+
+      var history = movedOff();
+
+      assertEquals(List.of(), history.finish().restorations());
+      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
+    }
+
+    @Test
+    void captureThatMissesACellNearAnUnheldLeafStops() {
+      cover(leaf(false));
+      fell();
+      var missed = new Position(5, -58, 6);
+      uncaptured.add(missed);
+      var history = movedOff();
+
+      var stop = refusal(history::finish);
+
+      assertEquals(
+          stopAt(
+              "The leaves to put back at X 5, Y -59, Z 6 may have no log to hold them up, and the"
+                  + " ground capture is missing a block near them. Details: leaf support past the"
+                  + " capture.",
+              missed),
+          stop);
+    }
+
+    @Test
+    void cellThatTheCaptureMissesStopsNothingWhereALogHoldsTheLeaf() {
+      cover(leaf(false));
+      uncaptured.add(new Position(5, -58, 6));
+
+      assertEquals(leaf(false), givenBack(movedOff()).original());
+    }
+  }
+
   @Nested
   class Claiming {
     @Test
@@ -1207,6 +1398,25 @@ final class GroundHistoryExportTest {
       world.put(LOWER, tallGrass("lower"));
 
       assertEquals(1, accept(BRICKS, LOWER).sourceGuards().size());
+    }
+
+    /// The air in the lower half's cell is a write of the structure's, unlike a forgotten leaf, so
+    /// an earthwork that fills the cell stops the next solve.
+    @Test
+    void groundPutOnTheAirThatStandsForALoneHalfStops() {
+      var lower = new Position(5, -60, 6);
+      var upper = new Position(5, -59, 6);
+      world.put(lower, tallGrass("lower"));
+      world.put(upper, tallGrass("upper"));
+      apply(accept(BRICKS, lower, upper), BRICKS);
+      apply(accept(BRICKS, upper), BRICKS);
+      world.put(lower, DIRT);
+      var history = open();
+      history.write(upper, BRICKS);
+
+      var stop = refusal(history::finish);
+
+      assertTrue(stop.reason().startsWith("This block changed"), stop::reason);
     }
 
     @Test
