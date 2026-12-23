@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import earthworks.authoring.NaturalGround;
 import earthworks.authoring.VanillaTraits;
+import earthworks.authoring.VegetationClearing;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -130,6 +131,29 @@ final class ClearanceExportTest {
     assertEquals(
         List.of("5 -57 7", "6 -57 7", "7 -60 7", "7 -59 7", "7 -58 7", "7 -57 7"),
         removed(solution.data()));
+  }
+
+  /// The spruce's limb reaches into the room, and a vine hangs beside the room on a leaf of it.
+  @Test
+  void crownsAreCutWhereTheDependentAsks() {
+    for (int y = -60; y <= -55; y++) {
+      place("minecraft:spruce_log", 12, y, 7);
+    }
+    for (int x = 7; x <= 11; x++) {
+      place("minecraft:spruce_leaves", x, -58, 7);
+    }
+    place("minecraft:spruce_leaves", 7, -58, 8);
+    place("minecraft:vine", 7, -58, 9);
+    stranded.add(new Position(7, -58, 9));
+
+    var kept = assertInstanceOf(Solution.class, solve());
+    var cut =
+        assertInstanceOf(
+            Solution.class, new Clearance(VegetationClearing.Crowns.CUT).solve(problem, null));
+
+    assertEquals("Clears 13 blocks. 12 of 12 columns stand on rock.", kept.summary());
+    assertEquals(
+        List.of("7 -58 7", "7 -58 8", "7 -58 9", "8 -58 7", "9 -58 7"), removed(cut.data()));
   }
 
   @Test

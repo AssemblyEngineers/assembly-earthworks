@@ -27,11 +27,22 @@ import org.assemblyengine.extension.api.space.Position;
 /// Stands in for a dependent's structure that needs room: a box that has to be free of trees and
 /// plants. It takes the blocks to remove from Earthworks, and judges the ground under the box by
 /// Earthworks' definition with a rule of its own on top, which is that only rock bears a footing.
+/// It can ask for the crowns to be cut, so that a tree with no log in the box stays.
 final class Clearance implements Solver {
   private static final Name BOX = new Name("box");
   private static final Name SOLVED = new Name("solved");
   private static final int PAYLOAD = 1;
   private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
+
+  private final VegetationClearing.Crowns crowns;
+
+  Clearance() {
+    this(VegetationClearing.Crowns.KEEP);
+  }
+
+  Clearance(VegetationClearing.Crowns crowns) {
+    this.crowns = crowns;
+  }
 
   @Override
   public Outcome solve(Problem problem, Job job) {
@@ -42,7 +53,7 @@ final class Clearance implements Solver {
     }
   }
 
-  private static Solution clear(Problem problem) {
+  private Solution clear(Problem problem) {
     Box box = problem.element().box(BOX);
     var clears = supported(problem, cells(box));
     String summary = "Clears " + clears.size() + " blocks. " + footing(problem, box);
@@ -51,12 +62,13 @@ final class Clearance implements Solver {
 
   /// The export does not check support, since it cannot know what else a structure writes. Snow on
   /// a felled crown would be left on nothing, so the plants that the Engine names are taken too. A
-  /// log, leaf or vine that it names is never added, since that would fell the tree it belongs to
-  /// and then whatever that tree holds up. The solve stops there, as at any other block.
-  private static List<VegetationClearing.Clear> supported(Problem problem, List<Position> room) {
+  /// log, leaf or vine that it names is not added, since that would fell the tree it belongs to and
+  /// then whatever that tree holds up. The solve stops there, as at any other block. The exception
+  /// is a vine where the crowns are cut: adding it fells nothing, so it is taken too.
+  private List<VegetationClearing.Clear> supported(Problem problem, List<Position> room) {
     var cells = new HashSet<>(room);
     while (true) {
-      var clears = VegetationClearing.plan(problem, cells);
+      var clears = VegetationClearing.plan(problem, cells, _ -> false, crowns);
       var removed = clears.stream().map(VegetationClearing.Clear::cell).toList();
       var stranded = removed.isEmpty() ? List.<Position>of() : problem.stranded(removed);
       if (stranded.isEmpty()) {
@@ -64,12 +76,17 @@ final class Clearance implements Solver {
       }
       for (Position left : stranded) {
         var block = problem.world().block((int) left.x(), (int) left.y(), (int) left.z());
-        if (!VanillaTraits.foliage().contains(block) || !cells.add(left)) {
+        if (!canTake(block) || !cells.add(left)) {
           throw new Refusal(
               "Clearing the room would leave " + block + " without support.", at(left));
         }
       }
     }
+  }
+
+  private boolean canTake(String block) {
+    return VanillaTraits.foliage().contains(block)
+        || crowns == VegetationClearing.Crowns.CUT && block.equals("minecraft:vine");
   }
 
   private static Box at(Position cell) {
