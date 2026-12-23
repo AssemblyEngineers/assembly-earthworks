@@ -1,4 +1,10 @@
-"""Positive basins apply and roll back on hills; refusal cases must write nothing."""
+"""Positive basins apply and roll back on hills; refusal cases must write nothing.
+
+Water stays where it was put in a chunk that does not tick, so the hills sandbox has to keep the
+chunks of the pond, canal and quay cases ticking. Run `/forceload add 4010 1528 4024 1543` on it
+once. Each of those cases first puts water into closed troughs at its place, and fails if the
+water does not flow.
+"""
 import argparse
 import json
 from pathlib import Path
@@ -74,6 +80,50 @@ def settled_capture(first):
         if tick(later)-start>=200:return later,tick(later)-start
     raise RuntimeError('did not observe 200 server ticks after first post-transaction capture')
 
+def trough_site(capture,cx,cz):
+    """A place in the work box's part of a chunk for a trough on a pillar, clear down to ground."""
+    x1,z1,x2,z2=REGION
+    for x in range(max(x1,cx*16)+1,min(x2,cx*16+15)-1):
+        for z in range(max(z1,cz*16)+1,min(z2,cz*16+15)):
+            ground=capture.top(x,z)
+            open_cells=[(x,y,z) for y in range(ground+1,97)]
+            open_cells+=[(x+i,y,z+j) for i in (-1,0,1,2) for y in (97,98) for j in (-1,0,1)]
+            if all(capture.block(*at)=='minecraft:air' for at in open_cells):return x,ground,z
+    raise RuntimeError(f'no clear column for a water trough in chunk {cx},{cz}')
+
+def require_fluid_ticks(reg,case):
+    """Fail unless water moves at the case's place, and leave the world as it was.
+
+    The game time that settled_capture waits on goes on whether or not a chunk ticks, so a case
+    could otherwise find no spread of water that never ticked. Over each chunk of the work box, a
+    plan builds a closed stone trough with a source beside one empty cell, which only a fluid tick
+    fills. Each trough stands on a pillar, since a plan may not leave blocks floating.
+    """
+    x1,z1,x2,z2=REGION
+    before=snap(CAPTURE)
+    troughs=[trough_site(before,cx,cz) for cx in range(x1//16,x2//16+1) for cz in range(z1//16,z2//16+1)]
+    cells=[]
+    for x,ground,z in troughs:
+        # The pillar, the floor, the four sides at the water, and the source.
+        cells+=[((x,ground+1,z),(x,96,z),'stone'),((x-1,97,z-1),(x+2,97,z+1),'stone'),
+                ((x-1,98,z-1),(x+2,98,z-1),'stone'),((x-1,98,z+1),(x+2,98,z+1),'stone'),
+                ((x-1,98,z),(x-1,98,z),'stone'),((x+2,98,z),(x+2,98,z),'stone'),((x,98,z),(x,98,z),'water')]
+    control=SITE/'control.ae'
+    control.write_text(''.join(f'cells control_{n} {{ box = {{ min = {list(low)} max = {list(high)} }} block = "minecraft:{block}" }}\n'
+        for n,(low,high,block) in enumerate(cells)))
+    pid,path,_=plans(selectors(reg,before));receipt=ae('apply',pid,*TARGET)['receipt_id']
+    try:
+        later,ticks=settled_capture(snap(CAPTURE))
+        still=[(x+1,98,z) for x,_,z in troughs if later.block(x+1,98,z)!='minecraft:water']
+        if still:
+            raise RuntimeError(f'Water did not flow in {ticks} ticks into {still}, so fluids at the site do not tick '
+                f'and the gate cannot tell a leak from still water. Run "/forceload add {x1} {z1} {x2} {z2}" on the sandbox.')
+    finally:
+        ae('rollback',receipt,*TARGET)
+        restored,_=settled_capture(snap(CAPTURE));assert not before.diff(restored)
+        control.rename(SITE/'control.input')
+    return {'troughs':troughs,'ticks':ticks}
+
 def verify_water(case,before,after,planned):
     changes=before.diff(after);assert changes==planned,(len(changes),len(planned))
     wet={p for p,(old,new) in changes.items() if contains_water(old) or contains_water(new)}
@@ -106,11 +156,13 @@ def open_site(case, components):
 
 def run_case(case):
     dest=open_site(case,[])
-    reg=Path(ae('fetch','registry',*TARGET)['path']).stem;b=snap(CAPTURE);sel=selectors(reg,b)
+    expected_stop={'bank-gap':'gap in bank','falling-bank':'temporarily leave falling blocks unsupported'}.get(case,'')
+    reg=Path(ae('fetch','registry',*TARGET)['path']).stem
+    control=None if expected_stop else require_fluid_ticks(reg,case)
+    b=snap(CAPTURE);sel=selectors(reg,b)
     (SITE/'grade.ae').write_text(grade_design(case, REGION))
     (SITE/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design(case))
-    expected_stop={'bank-gap':'gap in bank','falling-bank':'temporarily leave falling blocks unsupported'}.get(case,'')
-    e={'case':case,'seed':SEED,'registry':reg,'initial_snapshot':b.path.stem,'mode':'gate',
+    e={'fluid_control':control,'case':case,'seed':SEED,'registry':reg,'initial_snapshot':b.path.stem,'mode':'gate',
        'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'work_box':REGION,
        'whole_area_cells':sum(map(len,b.chunks.values())),'before_content_sha256':b.digest()}
     if not expected_stop:e['observed_biomes_at_water_level']=observed_biomes(b,case)
@@ -149,8 +201,9 @@ def run_quay():
     dest=open_site('quay',['roadfixture'])
     dx,dz,_=location('quay');bed=LEVEL-DEPTH
     cells=[[102+dx,y,z+dz] for z in range(87,90) for y in range(bed+1,LEVEL+1)]
-    reg=Path(ae('fetch','registry',*TARGET)['path']).stem;initial=snap(CAPTURE)
-    e={'case':'quay','seed':SEED,'registry':reg,'initial_snapshot':initial.path.stem,'mode':'gate',
+    reg=Path(ae('fetch','registry',*TARGET)['path']).stem
+    control=require_fluid_ticks(reg,'quay');initial=snap(CAPTURE)
+    e={'fluid_control':control,'case':'quay','seed':SEED,'registry':reg,'initial_snapshot':initial.path.stem,'mode':'gate',
        'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'work_box':REGION,'sealing_cells':cells}
     # Dig the eastern bank away from the water's lowest block up, and a column behind it, so that
     # water has somewhere to go if the quay does not hold it.
