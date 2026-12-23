@@ -391,6 +391,15 @@ final class VegetationClearingTest {
       assertStops("water, protection or site edge", at(5, 6, 5), at(5, 6, 5));
     }
 
+    /// An acacia's trunk steps diagonally, so each step is a tree of its own to this rule.
+    @Test
+    void onlyThePiecesOfADiagonalTrunkWithAPartInTheCellsAreFelled() {
+      var foot = trunk(5, 7);
+      place(LOG, at(6, 8, 5), at(7, 9, 5));
+
+      assertEquals(new HashSet<>(foot), cellsOf(plan(at(5, 6, 5))));
+    }
+
     @Test
     void structuresOwnLogsAreNotFelled() {
       trunk(5, 7);

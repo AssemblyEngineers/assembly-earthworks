@@ -42,6 +42,8 @@ import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// The exported ground history, used from another module on a structure of the dependent's own
 /// kind, with its own solved member and store file.
@@ -333,9 +335,11 @@ final class GroundHistoryExportTest {
       return refused.stopped().stops().getFirst();
     }
 
-    @Test
-    void airWrittenWhereTheStructureStoodKeepsALogFromComingBack() {
-      world.put(WEST, TRUNK);
+    @ParameterizedTest
+    @ValueSource(strings = {"minecraft:oak_log", "minecraft:grass"})
+    void airWrittenWhereTheStructureStoodKeepsVegetationFromComingBack(String block) {
+      var original = block.equals(TRUNK.block()) ? TRUNK : state(block);
+      world.put(WEST, original);
       apply(accept(BRICKS, WEST), BRICKS);
 
       var moved = open();
@@ -347,7 +351,7 @@ final class GroundHistoryExportTest {
       leftAlone.write(MIDDLE, BRICKS);
       var back = leftAlone.finish().restorations().getFirst();
       assertEquals(WEST, back.cell());
-      assertEquals(TRUNK, back.original());
+      assertEquals(original, back.original());
     }
   }
 
