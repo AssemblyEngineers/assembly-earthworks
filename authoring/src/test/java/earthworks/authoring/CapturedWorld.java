@@ -30,7 +30,9 @@ import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.ElementKind;
 import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.MemberPresentation.ChoiceValue;
+import org.assemblyengine.extension.api.MemberPresentation.DataFileValue;
 import org.assemblyengine.extension.api.MemberPresentation.Declaration;
+import org.assemblyengine.extension.api.MemberPresentation.ElementValue;
 import org.assemblyengine.extension.api.MemberPresentation.IntegerValue;
 import org.assemblyengine.extension.api.MemberPresentation.NumberValue;
 import org.assemblyengine.extension.api.Name;
@@ -192,6 +194,10 @@ final class CapturedWorld {
       case ChoiceValue(var word) -> declaration.member().choices().indexOf(word);
       case IntegerValue(var integer) -> integer;
       case NumberValue(var number) -> number;
+      case ElementValue(var name) ->
+          throw new AssertionError("Unexpected element default: " + name.text());
+      case DataFileValue(var file) ->
+          throw new AssertionError("Unexpected data file default: " + file);
     };
   }
 

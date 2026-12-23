@@ -1,9 +1,9 @@
 {
   "id": "earthworks",
-  "api": "0.5.23",
+  "api": "0.5.24",
   "entry": "earthworks.Engine",
   "exports": [],
   "requires": ["vanilla_1_20_1"],
-  "authoring": {"api": "0.2.3", "entry": "earthworks.authoring.Library", "exports": ["earthworks.authoring"]},
+  "authoring": {"api": "0.2.4", "entry": "earthworks.authoring.Library", "exports": ["earthworks.authoring"]},
   "studio": {"api": "1.8.0", "entry": "earthworks.studio.EarthworksStudio"}
 }
