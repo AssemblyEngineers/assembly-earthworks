@@ -67,14 +67,6 @@ public final class VegetationClearing {
     CUT
   }
 
-  /// What the capture says of the log that would hold a leaf up.
-  private enum Hold {
-    HELD,
-    UNHELD,
-    /// No log was found, and the capture misses a cell where one could be.
-    UNKNOWN
-  }
-
   /// Far enough for everything that a call removes and for what decides it.
   ///
   /// A felled tree has no block more than [Forest#MAX_CLEAR_REACH] columns from the cells to clear,
@@ -338,7 +330,7 @@ public final class VegetationClearing {
     var frontier = new ArrayDeque<ForestCell>();
     for (ForestCell position : cleared) {
       String block = standing(position);
-      if (Forest.leaf(block) || supportsLeaves(block)) {
+      if (Forest.leaf(block) || Forest.supportsLeaves(block)) {
         frontier.add(position);
       }
     }
@@ -363,46 +355,13 @@ public final class VegetationClearing {
   }
 
   private boolean logHolds(ForestCell leaf, Set<ForestCell> gone) {
-    return hold(leaf, gone) == Hold.HELD;
+    return support(leaf, gone).isHeld();
   }
 
-  /// Whether a log holds a leaf up by the Engine's rule, once the blocks in `gone` are removed:
-  /// within six steps through leaves, with wood, stripped logs and stems counting as logs. The
-  /// structure's own blocks count too, since felling leaves them where they stand.
-  private Hold hold(ForestCell leaf, Set<ForestCell> gone) {
-    var frontier = new ArrayDeque<ForestCell>();
-    var seen = new HashSet<ForestCell>();
-    frontier.add(leaf);
-    seen.add(leaf);
-    boolean missed = false;
-    for (int step = 0; step < Forest.LEAF_SUPPORT_DISTANCE; step++) {
-      for (int remaining = frontier.size(); remaining > 0; remaining--) {
-        ForestCell from = frontier.remove();
-        for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
-          ForestCell next = from.step(direction);
-          if (gone.contains(next)) {
-            continue;
-          }
-          String block = standing(next);
-          if (block == null) {
-            missed = true;
-            continue;
-          }
-          if (supportsLeaves(block)) {
-            return Hold.HELD;
-          }
-          if (Forest.leaf(block) && seen.add(next)) {
-            frontier.add(next);
-          }
-        }
-      }
-    }
-    return missed ? Hold.UNKNOWN : Hold.UNHELD;
-  }
-
-  /// Whether a block holds leaves up as a log does.
-  private static boolean supportsLeaves(String block) {
-    return block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block));
+  /// The support of a leaf once the blocks in `gone` are removed. The structure's own blocks count
+  /// too, since felling leaves them where they stand.
+  private Forest.Support support(ForestCell leaf, Set<ForestCell> gone) {
+    return Forest.support(leaf, at -> gone.contains(at) ? Ground.AIR : standing(at));
   }
 
   /// The block that stands at a cell, the structure's own included, or null where the capture
@@ -475,14 +434,14 @@ public final class VegetationClearing {
     if (!Forest.leaf(block(leaf.x(), leaf.y(), leaf.z()))) {
       return false;
     }
-    Hold after = hold(leaf, cleared);
+    Forest.Support after = support(leaf, cleared);
     // A leaf that no captured log held before is left, even where a cell past the capture could
     // hold it. leavesNearCleared has refused every path from a removed block to such a cell, so
     // the removals are on no path to it, and what may hold the leaf there holds it still.
-    if (after == Hold.HELD || persistent(leaf) || !logHolds(leaf, Set.of())) {
+    if (after.isHeld() || persistent(leaf) || !logHolds(leaf, Set.of())) {
       return false;
     }
-    if (after == Hold.UNKNOWN) {
+    if (after.missed().isPresent()) {
       throw refuseCut(
           "The cut cannot tell whether a log holds up the leaves at "
               + leaf.coordinates()

@@ -54,7 +54,9 @@ final class LeafWriteStates {
       for (var cell : entry.getValue().writes().entrySet()) {
         var write = cell.getValue();
         var target = write.target();
-        if (!leaf(target.block()) || !target.properties().containsKey(DISTANCE)) continue;
+        if (!Forest.vanillaLeaf(target.block()) || !target.properties().containsKey(DISTANCE)) {
+          continue;
+        }
         if (inPlace(write)) {
           cell.setValue(write.withApplied(write.witnessed()));
         } else if ("true".equals(target.properties().get("persistent"))) {
@@ -164,10 +166,6 @@ final class LeafWriteStates {
           case "crimson_stem", "crimson_hyphae", "warped_stem", "warped_hyphae" -> true;
           default -> false;
         };
-  }
-
-  private static boolean leaf(String block) {
-    return block.startsWith("minecraft:") && Forest.leaf(block);
   }
 
   /// Keep the target, witness and original even when Engine applies different leaf properties.
