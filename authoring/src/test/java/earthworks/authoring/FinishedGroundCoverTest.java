@@ -1713,6 +1713,40 @@ final class FinishedGroundCoverTest {
     world.acceptProposal(new Solution(SOLVED, payload, "", List.of(), List.of(store)));
   }
 
+  /// Snow that a dependent's solve saw over a cell it cleared is the witness of that cell. When it
+  /// melts, the plant or log has still not been put back.
+  @ParameterizedTest
+  @CsvSource({"poppy, false", "poppy, true", "oak_log, false", "oak_log, true"})
+  void dependentGivesBackAPlantThatItClearedAfterTheSnowMelts(String kind, boolean isSnowNatural)
+      throws Exception {
+    var cleared = new Position(5, 6, 5);
+    var replaceable = new ArrayList<>(List.of("minecraft:poppy", "minecraft:oak_log"));
+    if (isSnowNatural) {
+      replaceable.add("minecraft:snow");
+    }
+    set(cleared, "minecraft:" + kind);
+    var clearing = GroundHistory.open(world.problem(), SOLVED, STORE, replaceable);
+    clearing.write(cleared, originalState(Ground.AIR));
+    clearing.finish();
+    accept(clearing);
+    set(cleared, Ground.AIR);
+    set(cleared, "minecraft:snow");
+    var dropping = GroundHistory.open(world.problem(), SOLVED, STORE, replaceable);
+    dropping.finish();
+    accept(dropping);
+    set(cleared, Ground.AIR);
+
+    var removing = GroundHistory.open(world.problem(), SOLVED, STORE, replaceable);
+    var restorations = removing.finish().restorations();
+    accept(removing);
+    var again = GroundHistory.open(world.problem(), SOLVED, STORE, replaceable).finish();
+
+    for (var left : List.of(restorations, again.restorations())) {
+      assertEquals(1, left.size(), left::toString);
+      assertEquals("minecraft:" + kind, left.getFirst().original().block());
+    }
+  }
+
   /// A structure's own floor is finished ground too.
   @Test
   void dependentTakesTheCellUnderSnowOnItsFloorToHaveBeenEmpty() throws Exception {
