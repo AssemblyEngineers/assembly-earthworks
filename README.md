@@ -573,7 +573,8 @@ through a solved data-file member named `formation`.
 
 Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.24`. Compile
 `MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.4` and
-`org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` takes the last from the
+`org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` compiles it against the version
+this checkout builds instead. It takes that jar from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring
 jar inside the installed component. In Gradle, use nontransitive `compileOnly`
 dependencies so the engine and authoring parts each compile against the declared API
