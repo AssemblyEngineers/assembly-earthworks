@@ -674,6 +674,25 @@ final class SolveHistory {
     return restorations;
   }
 
+  /// Takes air for the original of a cell that [#finishFootprint] gave back, where the block saved
+  /// there could not stand any more. False where the cell is empty already, so that it leaves the
+  /// history and needs no restoration.
+  boolean forgetOriginal(HistoryRules rules, Cell cell) {
+    long columnKey = key(cell.x(), cell.z());
+    var column = acceptedOriginals.columns.get(columnKey);
+    var write = column.writes().get(cell.y());
+    if (!Ground.air(write.witnessed().block())) {
+      column.writes().put(cell.y(), new Write(CLEAR, write.witnessed()));
+      acceptedOriginals.columns.put(columnKey, column.withOriginal(rules.minY(), cell.y(), CLEAR));
+      return true;
+    }
+    column.writes().remove(cell.y());
+    if (column.writes().isEmpty()) {
+      acceptedOriginals.columns.remove(columnKey);
+    }
+    return false;
+  }
+
   /// The state that history records for an authored write, which for a bare block is the registry's
   /// default.
   BlockState targetFor(BlockState authored, Cell at) {
