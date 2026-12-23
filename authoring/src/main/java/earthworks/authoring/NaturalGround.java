@@ -10,7 +10,7 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// shares with a dependent. A dependent adds its own rules on top, such as which ground bears a
 /// footing, without copying the tables.
 ///
-/// Natural ground is the rock and soil of Minecraft [VanillaTraits#GAME_VERSION] that Earthworks
+/// Natural ground is the rock and soil of Minecraft [VanillaTraits#gameVersion()] that Earthworks
 /// knows, with the blocks that the site lists in `extra_natural`. The tables are those of that
 /// version alone: a block that a later version adds is not in them unless the site lists it.
 public final class NaturalGround {

@@ -5,9 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -117,9 +122,52 @@ final class NaturalGroundTest {
     assertEquals(NaturalGround.Kind.SOIL, kind("minecraft:dirt"));
   }
 
+  /// The split between rock and soil is what a footing rule turns on, so it is pinned by name.
+  @Test
+  void soilIsTheseBlocksAndNoOther() {
+    var soil =
+        List.of(
+                "clay",
+                "coarse_dirt",
+                "dirt",
+                "grass_block",
+                "gravel",
+                "mud",
+                "mycelium",
+                "podzol",
+                "red_sand",
+                "rooted_dirt",
+                "sand")
+            .stream()
+            .map("minecraft:"::concat)
+            .toList();
+
+    assertEquals(soil, List.copyOf(NaturalGround.soil()));
+  }
+
+  /// Both tables were compared with the Engine's `registry-1.20.1.json` capture, which this
+  /// repository does not hold: its blocks with a `waterlogged` property and with
+  /// `traits.block_entity`. Their sizes and digests are pinned in its place.
+  @Test
+  void longTablesAreThoseOfTheRegistryCapture() throws NoSuchAlgorithmException {
+    assertEquals(310, VanillaTraits.waterloggable().size());
+    assertEquals(
+        "79c1d5f90f568a5d982b3f633aa20edb302080eecea19a90b853ff01c1d0fe20",
+        digest(VanillaTraits.waterloggable()));
+    assertEquals(163, VanillaTraits.blockEntities().size());
+    assertEquals(
+        "bb346d0b04dea9dbc171439f9f2c15ee32d980cec2522d45ede69c4d5f61347f",
+        digest(VanillaTraits.blockEntities()));
+  }
+
+  private static String digest(Set<String> ids) throws NoSuchAlgorithmException {
+    var bytes = String.join("\n", ids).getBytes(StandardCharsets.UTF_8);
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+
   @Test
   void tablesHoldFullIds() {
-    assertEquals("1.20.1", VanillaTraits.GAME_VERSION);
+    assertEquals("1.20.1", VanillaTraits.gameVersion());
     assertTrue(VanillaTraits.logs().contains("minecraft:cherry_log"));
     assertFalse(VanillaTraits.logs().contains("minecraft:oak_wood"));
     assertTrue(VanillaTraits.leaves().contains("minecraft:azalea_leaves"));

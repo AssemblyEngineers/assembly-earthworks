@@ -6,9 +6,9 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 
-/// Recognizes vanilla blocks of Minecraft [#GAME_VERSION]: logs, leaves, plants and the other kinds
-/// that clearing and grading treat apart. The tables hold for that version alone. A block that a
-/// later version adds is in none of them, and neither is a block of another namespace.
+/// Recognizes vanilla blocks of Minecraft [#gameVersion()]: logs, leaves, plants and the other
+/// kinds that clearing and grading treat apart. The tables hold for that version alone. A block
+/// that a later version adds is in none of them, and neither is a block of another namespace.
 ///
 /// Every ID is a full one, such as `minecraft:oak_log`, and every set is in alphabetical order.
 ///
@@ -19,8 +19,13 @@ import java.util.TreeSet;
 /// compare sets. The vegetation rules classify IDs only; a matching block ID does not reveal the
 /// captured state's properties.
 public final class VanillaTraits {
-  /// The Minecraft version that the tables were taken from.
-  public static final String GAME_VERSION = "1.20.1";
+  /// The Minecraft version that the tables were taken from. A method, so that a dependent reads the
+  /// version of the Earthworks that it runs with, where a constant would be copied into its class.
+  ///
+  /// @return the version
+  public static String gameVersion() {
+    return "1.20.1";
+  }
 
   private VanillaTraits() {}
 
@@ -40,7 +45,8 @@ public final class VanillaTraits {
 
   /// The plants that clearing takes: saplings, flowers, grass, mushrooms, cactus, snow layers and
   /// the like. Logs, leaves and `minecraft:vine` are not among them, though they are vegetation too
-  /// ([NaturalGround#vegetation()]).
+  /// ([NaturalGround#vegetation()]). `minecraft:short_grass` is the name that later versions give
+  /// `minecraft:grass`, and no block of Minecraft 1.20.1.
   ///
   /// @return their IDs
   public static Set<String> foliage() {
