@@ -726,21 +726,25 @@ final class SolveHistory {
           writes.remove();
           continue;
         }
-        rules.verifyPermission(x, y, z);
-        verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
         var cell = Cell.fromWorldCoordinates(x, y, z);
+        var target = original;
+        boolean isWritten = true;
+        if (plants.cutsOff(cell, original)) {
+          target = CLEAR;
+          isWritten = !isLeftEmpty(claim, captured);
+          heldBack.add(cell);
+        }
+        // A cell that only waits needs no permission, and may be outside the Areas by now.
+        if (isWritten) {
+          rules.verifyPermission(x, y, z);
+        }
+        verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
         // A restoration guards on the block that stands here, which water that flows cannot be.
         if (flows(captured) && !rules.guardsPredecessor(captured)) {
           throw cannotReplace(rules, cell, captured, original);
         }
-        var target = original;
-        if (plants.cutsOff(cell, original)) {
-          target = CLEAR;
-          heldBack.add(cell);
-        }
         previous.setValue(new Write(target, captured));
-        // An emptied cell that already holds air changes only where a structure gives it back.
-        if (!heldBack.contains(cell) || !isLeftEmpty(claim, captured)) {
+        if (isWritten) {
           restorations.add(new Restoration(cell, captured, target));
         }
       }
