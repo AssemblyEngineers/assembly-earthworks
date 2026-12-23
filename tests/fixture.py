@@ -2220,6 +2220,143 @@ ROOM = "fixture_clearance room { box = { min = [6, -60, 6] max = [9, -58, 8] } }
 SNOW = {"block": "minecraft:snow", "properties": {"layers": "1"}}
 
 
+VINE_SIDES = ("east", "north", "south", "up", "west")
+
+
+def vine(side):
+    """A vine that hangs on the block on this side of it."""
+    properties = {name: str(name == side).lower() for name in VINE_SIDES}
+    return {"block": "minecraft:vine", "properties": properties}
+
+
+# A tree in the room and one beside it, with a vine on the second trunk that touches the last leaf
+# of the first crown. The leaf is the second tree's by the vine, and only the first one holds it up.
+VINED_PAIR = {
+    **{(7, y, 7): OAK_LOG for y in (-60, -59, -58, -57)},
+    **{(x, -57, 7): crown_leaf(x - 7) for x in (8, 9, 10)},
+    (11, -57, 7): vine("east"),
+    **{(12, y, 7): OAK_LOG for y in (-60, -59, -58, -57, -56, -55)},
+    (12, -54, 7): crown_leaf(1),
+    (13, -55, 7): crown_leaf(1),
+}
+# The same, with a third tree whose vine takes a leaf from the second.
+VINED_ROW = {
+    **VINED_PAIR,
+    **{(12, -57, z): crown_leaf(7 - z) for z in (6, 5, 4)},
+    (12, -57, 3): vine("north"),
+    **{(12, y, 2): OAK_LOG for y in (-60, -59, -58, -57, -56)},
+}
+
+
+def verify_clearing_stops_at_a_vine(runtime, target, road_jar):
+    """A dependent stops where felling its tree would leave a neighbor's leaf with no log, as an
+    earthwork over the same box does.
+
+    Widening the room by that leaf would fell the neighbor, and in a row the next tree too.
+    """
+    for plants in (VINED_PAIR, VINED_ROW):
+        with tempfile.TemporaryDirectory() as tmp:
+            ae = runtime / "ae"
+            sides = {name: ["false", "true"] for name in VINE_SIDES}
+            road = RaisedRoad(
+                ae, target, Path(tmp), road_jar, plants=plants,
+                families={"minecraft:vine": tree_block(sides, vine(None)["properties"])},
+            )
+            site = road.site
+            inputs = "--registry", road.registry, "--snapshot", road.pristine
+            grade = (site / "grade.ae").read_text()
+
+            def stop(element, component, solver):
+                result = run(
+                    ae, site, "solve", element, "--component", component, "--solver", solver,
+                    *inputs, expect=1,
+                )[-1]["result"]
+                assert result["outcome"] == "stopped", result
+                (found,) = result["report"]["stops"]
+                assert found["box"] == {"min": [10, -57, 7], "max": [10, -57, 7]}, found
+                return found["reason"]
+
+            (site / "grade.ae").unlink()
+            (site / "room.ae").write_text(ROOM)
+            assert "with no log to hold them up" in stop("room", "roadfixture", "clearance")
+            (site / "room.ae").unlink()
+            (site / "grade.ae").write_text(grade)
+            road.publish(road.pristine, -61)
+            assert "without support" in stop("grade", "earthworks", "earthwork")
+    print("dependent clearing: stops at a leaf that a vine gives a neighbor, as the earthwork does")
+
+
+def verify_planting_into_a_room(runtime, target, road_jar):
+    """What an earthwork plants in a dependent's room stays there, since the dependent's removals
+    lose to the planting. The earthwork has to stay out of the room itself, by replant = none or by
+    a formation over it.
+    """
+    from planting_history import Grove
+
+    ae = runtime / "ae"
+    room = "fixture_clearance room { box = { min = [1, -58, 4] max = [6, -56, 7] } }\n"
+    planting = "replant = match replant_from = { min = [10,-59,9] max = [12,-57,9] }"
+    for way in ("replant = none", "a formation over the room"):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = road_site(ae, target, Path(tmp), road_jar)
+            (site / "data").mkdir()
+            grove = Grove(ae, site, cut=False, water=False)
+            grove.design(plant=True)
+            untouched = grove.capture({})
+            grove.accept(untouched)
+            planted = grove.plan(untouched)
+            done = grove.capture(planted)
+            grove.accept(done)
+            trees = set(grove.plants)
+            assert trees <= set(planted), planted
+
+            def solve_room(capture):
+                (site / "room.ae").write_text(room)
+                result = run(
+                    ae, site, "solve", "room", "--component", "roadfixture",
+                    "--solver", "clearance", *capture,
+                )[-1]["result"]
+                assert result["outcome"] == "done" and not result["report"]["stops"], result
+                accept_fixture(site, result, "room", "solved", "roadfixture")
+                return result["report"]["summary"]
+
+            def planned(capture):
+                event = run(ae, site, "plan", *capture)[-1]
+                assert event["event"] == "finished", event
+                silent = sorted((f["code"], f["name"]) for f in event["findings"])
+                return planned_changes(site / event["path"]), silent
+
+            assert solve_room(done).startswith("Clears 8 blocks."), "the room holds the trees"
+            changes, silent = planned(done)
+            assert changes == {}, changes
+            assert silent == [("AE5007", "grade"), ("AE5007", "room")], silent
+
+            (site / "room.ae").unlink()
+            (site / "data/solved/room.solved").unlink()
+            grade = (site / "grade.ae").read_text()
+            assert planting in grade and "fits = [crest]" in grade, grade
+            if way == "replant = none":
+                (site / "grade.ae").write_text(grade.replace(planting, "replant = none"))
+            else:
+                stations = [[x, -59, z] for x in range(1, 7) for z in range(4, 8)]
+                (site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
+                result = run(
+                    ae, site, "solve", "road", "--component", "roadfixture", "--solver", "stations",
+                    *done,
+                )[-1]["result"]
+                accept_fixture(site, result, "road", "formation", "roadfixture")
+                (site / "grade.ae").write_text(grade.replace("fits = [crest]", "fits = [crest, road]"))
+            grove.accept(done)
+            changes, _ = planned(done)
+            assert {cell: changes.get(cell) for cell in trees} == dict.fromkeys(trees, AIR), changes
+
+            cleared = grove.capture(planted | changes)
+            grove.accept(cleared)
+            assert solve_room(cleared).startswith("Clears 0 blocks.")
+            assert planned(cleared)[0] == {}
+        print("dependent clearing: an earthwork stays out of the room with", way)
+
+
 def verify_clearing_under_snow(runtime, target, road_jar):
     """A dependent takes the snow that lies on a crown that it fells, by asking the Engine what its
     removals would leave without support.
@@ -2342,6 +2479,8 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_dependent_exports(runtime, site, road_jar)
             verify_dependent_clearing(runtime, site, road_jar)
             verify_clearing_under_snow(runtime, site, road_jar)
+            verify_clearing_stops_at_a_vine(runtime, site, road_jar)
+            verify_planting_into_a_room(runtime, site, road_jar)
             verify_dependent_history(runtime, site, road_jar)
             verify_staged_pier(runtime, site, road_jar)
             verify_claimed_cells(runtime, site, road_jar)
