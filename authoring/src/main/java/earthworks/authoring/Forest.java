@@ -253,7 +253,7 @@ final class Forest {
         continue;
       }
       if (untouchable.test(position)) {
-        return wording.untouchable() + position + ".";
+        return wording.untouchable() + position.coordinates() + ".";
       }
       long reach = excessReach(position, tree.root, obstructionColumns);
       if (reach > MAX_CLEAR_REACH) {
@@ -263,7 +263,7 @@ final class Forest {
             + " columns from "
             + origin
             + " at "
-            + position
+            + position.coordinates()
             + "; maximum reach is "
             + MAX_CLEAR_REACH
             + ".";
