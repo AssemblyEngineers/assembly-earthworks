@@ -1,0 +1,504 @@
+package earthworks.authoring;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.Predicate;
+import org.assemblyengine.authoring.api.Solution;
+import org.assemblyengine.authoring.api.StopSubject;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/// The trees and plants that a dependent's structure takes from the cells that it needs.
+///
+/// The ground is the control plain: grass at Y 5 over dirt at Y 4 over stone.
+final class VegetationClearingTest {
+  private static final String LOG = "minecraft:oak_log";
+  private static final String LEAF = "minecraft:oak_leaves";
+
+  private final CapturedWorld world = new CapturedWorld();
+
+  private static Position at(int x, int y, int z) {
+    return new Position(x, y, z);
+  }
+
+  private void place(String block, Position... cells) {
+    for (Position cell : cells) {
+      world.captureBlock(cell, block);
+    }
+  }
+
+  /// A trunk from Y 6.
+  private List<Position> trunk(int x, int toY) {
+    var logs = new ArrayList<Position>();
+    for (int y = 6; y <= toY; y++) {
+      logs.add(at(x, y, 5));
+      world.captureBlock(x, y, 5, LOG);
+    }
+    return logs;
+  }
+
+  private List<Position> leafRow(int fromX, int toX, int y) {
+    var leaves = new ArrayList<Position>();
+    for (int x = fromX; x <= toX; x++) {
+      leaves.add(at(x, y, 5));
+      world.captureBlock(x, y, 5, LEAF);
+    }
+    return leaves;
+  }
+
+  private void widenTo(int maxX) {
+    world.setSiteBounds(new Box(at(0, 0, 0), at(maxX, 40, 31)));
+  }
+
+  private List<VegetationClearing.Clear> plan(Position... cells) {
+    return VegetationClearing.plan(world.problem(), List.of(cells));
+  }
+
+  private static Set<Position> cellsOf(List<VegetationClearing.Clear> clears) {
+    var cells = new HashSet<Position>();
+    clears.forEach(clear -> cells.add(clear.cell()));
+    return cells;
+  }
+
+  private static Set<Position> union(List<Position> first, List<Position> second) {
+    var cells = new HashSet<>(first);
+    cells.addAll(second);
+    return cells;
+  }
+
+  private Refusal refused(Position... cells) {
+    return assertThrows(Refusal.class, () -> plan(cells));
+  }
+
+  private void assertStops(String reason, Position box, Position... cells) {
+    var stop = refused(cells).stopped().stops().getFirst();
+    assertTrue(stop.reason().contains(reason), stop::reason);
+    assertEquals(new Box(box, box), stop.box());
+    assertTrue(stop.subject().isEmpty(), "a dependent names its own member");
+  }
+
+  @Nested
+  class Trees {
+    @Test
+    void crownInACellTakesTheWholeTree() {
+      var logs = trunk(5, 8);
+      var leaves = leafRow(3, 5, 9);
+
+      var clears = plan(at(3, 9, 5));
+
+      assertEquals(union(logs, leaves), cellsOf(clears));
+    }
+
+    @Test
+    void eachClearCarriesTheStateTheSolveCaptured() {
+      var log = at(5, 6, 5);
+      var captured = new BlockState(LOG, Map.of("axis", "x"));
+      world.captureState(log, captured);
+
+      var clears = plan(log);
+
+      assertEquals(List.of(new VegetationClearing.Clear(log, captured)), clears);
+      assertTrue(world.exactStateReads().contains(log), "the removal must make the solve stale");
+    }
+
+    @Test
+    void clearsAreOrderedByXThenZThenY() {
+      trunk(5, 7);
+      leafRow(4, 4, 7);
+      place(LEAF, at(5, 7, 4));
+
+      var cells = plan(at(5, 6, 5)).stream().map(VegetationClearing.Clear::cell).toList();
+
+      assertEquals(List.of(at(4, 7, 5), at(5, 7, 4), at(5, 6, 5), at(5, 7, 5)), cells);
+    }
+
+    @Test
+    void crownThatHangsWhollyAboveTheCellsStays() {
+      trunk(8, 9);
+      leafRow(3, 7, 9);
+
+      assertEquals(List.of(), plan(at(3, 6, 5), at(3, 7, 5), at(3, 8, 5)));
+    }
+
+    @Test
+    void leavesThatAStandingTreeHoldsUpStay() {
+      var felled = trunk(2, 8);
+      var outer = leafRow(0, 1, 8);
+      trunk(8, 8);
+      leafRow(3, 7, 8);
+
+      var clears = plan(at(2, 6, 5));
+
+      assertEquals(union(felled, outer), cellsOf(clears));
+    }
+
+    @Test
+    void leafThatStaysInACellToClearStops() {
+      trunk(2, 8);
+      trunk(8, 8);
+      leafRow(3, 7, 8);
+
+      assertStops("A standing tree holds up the leaves", at(3, 8, 5), at(2, 6, 5), at(3, 8, 5));
+    }
+
+    /// The log that holds up the far leaves stands 30 columns from the cell to clear.
+    @Test
+    void logFarBeyondTheReachStillHoldsUpLeaves() {
+      widenTo(40);
+      var felled = trunk(0, 8);
+      var near = leafRow(1, 15, 8);
+      leafRow(16, 29, 8);
+      trunk(30, 8);
+
+      var clears = plan(at(0, 6, 5));
+
+      assertEquals(union(felled, near), cellsOf(clears));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {LOG, LEAF, "minecraft:vine"})
+    void treeThatContinuesPastSiteBoundsStops(String past) {
+      trunk(10, 7);
+      place(past, at(11, 7, 5));
+
+      assertStops("part of it lies beyond Site bounds", at(10, 6, 5), at(10, 6, 5));
+    }
+
+    @Test
+    void treeBesideABlockThatHoldsDataStops() {
+      trunk(5, 7);
+      place("minecraft:bee_nest", at(6, 6, 5));
+
+      assertStops("could disturb a block that can hold data", at(5, 6, 5), at(5, 7, 5));
+    }
+
+    @Test
+    void treeBesideAModdedBlockThatHoldsDataStops() {
+      trunk(5, 7);
+      place("example:machine", at(6, 6, 5));
+      world.holdData(at(6, 6, 5));
+
+      assertStops("could disturb a block that can hold data", at(5, 6, 5), at(5, 7, 5));
+    }
+
+    /// A trunk of two logs under a slab of leaves, then more leaves to reach the size.
+    private void treeOfCells(int cells) {
+      widenTo(31);
+      place(LOG, at(9, 6, 9), at(9, 7, 9));
+      int leaves = cells - 2;
+      for (int y = 8; leaves > 0; y++) {
+        for (int x = 2; x < 16 && leaves > 0; x++) {
+          for (int z = 2; z < 16 && leaves > 0; z++, leaves--) {
+            world.captureBlock(x, y, z, LEAF);
+          }
+        }
+      }
+    }
+
+    @Test
+    void treeAtTheSizeLimitIsFelled() {
+      treeOfCells(2_500);
+
+      assertEquals(2_500, plan(at(9, 6, 9)).size());
+    }
+
+    @Test
+    void treeOverTheSizeLimitStops() {
+      treeOfCells(2_501);
+
+      assertStops("tree exceeds 2500 cells; captured 2501", at(9, 6, 9), at(9, 6, 9));
+    }
+
+    @Test
+    void crownWithinReachIsFelled() {
+      widenTo(40);
+      trunk(0, 8);
+      leafRow(1, 24, 8);
+
+      assertEquals(27, plan(at(0, 6, 5)).size());
+    }
+
+    @Test
+    void crownPastReachStops() {
+      widenTo(40);
+      trunk(0, 8);
+      leafRow(1, 25, 8);
+
+      assertStops("tree reaches 25 columns", at(0, 6, 5), at(0, 6, 5));
+    }
+
+    @Test
+    void waterloggedLeafStops() {
+      trunk(5, 7);
+      world.captureState(
+          at(4, 7, 5),
+          new BlockState(
+              LEAF, Map.of("distance", "1", "persistent", "false", "waterlogged", "true")));
+
+      assertStops("water, protection or site edge", at(5, 6, 5), at(5, 6, 5));
+    }
+
+    @Test
+    void leafAgainstWaterStops() {
+      trunk(5, 7);
+      leafRow(4, 4, 7);
+      place("minecraft:water", at(3, 7, 5));
+
+      assertStops("water, protection or site edge", at(5, 6, 5), at(5, 6, 5));
+    }
+
+    @Test
+    void logAgainstWaterIsFelled() {
+      var logs = trunk(5, 7);
+      place("minecraft:water", at(4, 6, 5));
+
+      assertEquals(new HashSet<>(logs), cellsOf(plan(at(5, 6, 5))));
+    }
+
+    @Test
+    void treeThatReachesIntoAProtectionStops() {
+      trunk(5, 7);
+      leafRow(4, 4, 7);
+      world.protect(new Box(at(4, 7, 5), at(4, 7, 5)));
+
+      assertStops("water, protection or site edge", at(5, 6, 5), at(5, 6, 5));
+    }
+
+    @Test
+    void structuresOwnLogsAreNotFelled() {
+      trunk(5, 7);
+      var wall = List.of(at(4, 6, 5), at(4, 7, 5));
+      wall.forEach(cell -> world.captureBlock(cell, LOG));
+      var cells = List.of(at(4, 6, 5), at(4, 7, 5));
+      Predicate<Position> own = wall::contains;
+
+      assertEquals(List.of(), VegetationClearing.plan(world.problem(), cells, own));
+      assertEquals(4, VegetationClearing.plan(world.problem(), cells).size());
+    }
+  }
+
+  @Nested
+  class Plants {
+    private void tallGrass(int x) {
+      world.captureState(at(x, 6, 5), half("lower"));
+      world.captureState(at(x, 7, 5), half("upper"));
+    }
+
+    private static BlockState half(String half) {
+      return new BlockState("minecraft:tall_grass", Map.of("half", half));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {6, 7})
+    void eitherHalfTakesBothHalves(int needed) {
+      tallGrass(5);
+
+      var clears = plan(at(5, needed, 5));
+
+      assertEquals(Set.of(at(5, 6, 5), at(5, 7, 5)), cellsOf(clears));
+    }
+
+    @Test
+    void oneCellOfACactusTakesTheColumn() {
+      place("minecraft:cactus", at(5, 6, 5), at(5, 7, 5), at(5, 8, 5));
+
+      var clears = plan(at(5, 7, 5));
+
+      assertEquals(Set.of(at(5, 6, 5), at(5, 7, 5), at(5, 8, 5)), cellsOf(clears));
+    }
+
+    @Test
+    void cellsWithoutVegetationAreLeftToTheCaller() {
+      place("minecraft:stone_bricks", at(5, 6, 5));
+      place("minecraft:water", at(5, 7, 5));
+
+      assertEquals(List.of(), plan(at(5, 4, 5), at(5, 6, 5), at(5, 7, 5), at(5, 8, 5)));
+    }
+
+    @Test
+    void plantThatTheSiteCountsAsGroundIsLeftToTheCaller() {
+      place("minecraft:poppy", at(5, 6, 5));
+      world.addNaturalBlock("minecraft:poppy");
+
+      assertEquals(List.of(), plan(at(5, 6, 5)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {LEAF, "minecraft:vine"})
+    void crownWithoutATrunkStops(String block) {
+      place(block, at(5, 7, 5));
+
+      assertStops("no trunk of theirs was found", at(5, 7, 5), at(5, 7, 5));
+    }
+
+    @Test
+    void waterloggedPlantStops() {
+      world.captureState(
+          at(5, 6, 5), new BlockState("minecraft:small_dripleaf", Map.of("waterlogged", "true")));
+
+      assertStops("holds or touches water", at(5, 6, 5), at(5, 6, 5));
+    }
+
+    @Test
+    void protectedPartOfAPlantStops() {
+      tallGrass(5);
+      world.protect(new Box(at(5, 7, 5), at(5, 7, 5)));
+
+      assertStops("into a protection", at(5, 7, 5), at(5, 6, 5));
+    }
+  }
+
+  @Nested
+  class Reads {
+    @Test
+    void cellOutsideSiteBoundsStops() {
+      assertStops("is outside Site bounds", at(11, 6, 5), at(11, 6, 5));
+    }
+
+    @Test
+    void cellThatTheCaptureMissesStops() {
+      world.omitCapturedColumn(5, 5);
+
+      assertStops("The ground capture is missing a block", at(5, 6, 5), at(5, 6, 5));
+    }
+  }
+
+  /// The same cells as an earthwork takes from the space that a formation at ground level keeps
+  /// clear, on arbitrary small woods. A solve that stops is refused here too.
+  @Nested
+  class SameAsAnEarthwork {
+    private static final int WOODS = 400;
+
+    private record Wood(Map<Position, String> blocks, int fromX, int toX, int height) {
+      static Wood grow(long seed) {
+        var random = new Random(seed);
+        var blocks = new LinkedHashMap<Position, String>();
+        for (int tree = random.nextInt(1, 4); tree > 0; tree--) {
+          String species = random.nextBoolean() ? "minecraft:oak" : "minecraft:spruce";
+          int x = random.nextInt(1, 10);
+          int z = random.nextInt(1, 10);
+          int top = 5 + random.nextInt(1, 5);
+          for (int y = 6; y <= top; y++) {
+            blocks.put(new Position(x, y, z), species + "_log");
+          }
+          for (int branch = random.nextInt(1, 5); branch > 0; branch--) {
+            var cell = new Position(x, top, z);
+            for (int step = random.nextInt(1, 9); step > 0; step--) {
+              cell = neighbour(cell, random.nextInt(6));
+              blocks.putIfAbsent(cell, species + "_leaves");
+            }
+          }
+        }
+        for (int plant = random.nextInt(4); plant > 0; plant--) {
+          var cell = new Position(random.nextInt(11), 6, random.nextInt(11));
+          blocks.putIfAbsent(cell, "minecraft:poppy");
+        }
+        // A vine with no tree stops a solve that has to clear it.
+        if (random.nextInt(3) == 0) {
+          var cell = new Position(random.nextInt(11), random.nextInt(6, 10), random.nextInt(3, 8));
+          blocks.putIfAbsent(cell, "minecraft:vine");
+        }
+        int fromX = random.nextInt(0, 9);
+        return new Wood(blocks, fromX, fromX + random.nextInt(1, 3), random.nextInt(1, 5));
+      }
+
+      /// A step that stays inside the site and above the ground.
+      private static Position neighbour(Position cell, int direction) {
+        long x = cell.x() + (direction == 0 ? -1 : direction == 1 ? 1 : 0);
+        long y = cell.y() + (direction == 2 ? -1 : direction == 3 ? 1 : 0);
+        long z = cell.z() + (direction == 4 ? -1 : direction == 5 ? 1 : 0);
+        return new Position(Math.clamp(x, 0, 10), Math.clamp(y, 6, 11), Math.clamp(z, 0, 10));
+      }
+
+      private CapturedWorld capture() {
+        var captured = new CapturedWorld();
+        blocks.forEach(captured::captureBlock);
+        return captured;
+      }
+
+      private List<Position> cells() {
+        var cells = new ArrayList<Position>();
+        for (int x = fromX; x <= toX; x++) {
+          for (int z = 3; z <= 7; z++) {
+            for (int y = 6; y <= 5 + height; y++) {
+              cells.add(new Position(x, y, z));
+            }
+          }
+        }
+        return cells;
+      }
+
+      /// The removals of an earthwork over the wood, or null where it stops.
+      private Set<Position> earthwork() throws Exception {
+        var captured = capture();
+        var formation = Formation.builder();
+        for (int x = fromX; x <= toX; x++) {
+          for (int z = 3; z <= 7; z++) {
+            formation.column(x, z, 5, height);
+          }
+        }
+        captured.fitFormations(captured.registerFormation("pier", formation));
+        if (!(captured.solve() instanceof Solution solution)) {
+          return null;
+        }
+        var changes = captured.apply(solution);
+        changes.values().forEach(block -> assertEquals(Ground.AIR, block));
+        return changes.keySet();
+      }
+    }
+
+    @Test
+    void takesAndStopsAsTheEarthworkDoes() throws Exception {
+      int felled = 0;
+      int stopped = 0;
+
+      for (long seed = 0; seed < WOODS; seed++) {
+        var wood = Wood.grow(seed);
+        var expected = wood.earthwork();
+        var captured = wood.capture();
+        String label = "wood " + seed;
+        if (expected == null) {
+          assertThrows(
+              Refusal.class,
+              () -> VegetationClearing.plan(captured.problem(), wood.cells()),
+              label);
+          stopped++;
+        } else {
+          var clears = VegetationClearing.plan(captured.problem(), wood.cells());
+          assertEquals(expected, cellsOf(clears), label);
+          felled += expected.size() > 1 ? 1 : 0;
+        }
+      }
+
+      // Both outcomes have to be well represented for the comparison to mean something.
+      assertTrue(felled > WOODS / 8, "felled " + felled);
+      assertTrue(stopped > WOODS / 20, "stopped " + stopped);
+    }
+  }
+
+  @Test
+  void refusalTakesTheDependentsMember() {
+    place(LEAF, at(5, 7, 5));
+    var subject = new StopSubject(new Name("gate"), new Name("box"));
+
+    var stopped = refused(at(5, 7, 5)).at(subject).stopped();
+
+    assertEquals(Optional.of(subject), stopped.stops().getFirst().subject());
+  }
+}
