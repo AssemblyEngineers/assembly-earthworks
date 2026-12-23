@@ -1,0 +1,42 @@
+package earthworks.authoring;
+
+import static earthworks.authoring.Ground.shortId;
+
+import java.util.HashMap;
+import java.util.Set;
+import org.assemblyengine.extension.api.space.BlockState;
+
+/// The blocks that the game puts on finished ground by itself, and the mark that it leaves on the
+/// block under them.
+final class GroundCover {
+  private static final String SNOW = "minecraft:snow";
+  private static final String SNOWY = "snowy";
+
+  // The foliage that hangs from above or clings to a face, rather than standing on a block below.
+  private static final Set<String> NOT_STANDING =
+      Set.of("cave_vines", "cave_vines_plant", "glow_lichen", "hanging_roots", "spore_blossom");
+
+  private GroundCover() {}
+
+  /// Whether the block is a plant or snow that the game breaks without the block below it.
+  static boolean stands(String block) {
+    return block.startsWith("minecraft:")
+        && Forest.foliage(block)
+        && !NOT_STANDING.contains(shortId(block));
+  }
+
+  /// Whether the block is a layer of snow, which marks the grass under it.
+  static boolean snow(String block) {
+    return SNOW.equals(block);
+  }
+
+  /// The state without the mark of snow lying on it, or the state itself where it has none.
+  static BlockState withoutSnowMark(BlockState state) {
+    if (!"true".equals(state.properties().get(SNOWY))) {
+      return state;
+    }
+    var properties = new HashMap<>(state.properties());
+    properties.put(SNOWY, "false");
+    return new BlockState(state.block(), properties);
+  }
+}

@@ -980,6 +980,22 @@ fill, and for the stone or clay of a structure that stood there while its cell w
 A removal at a claimed cell keeps the name the survey gave it, and a removal over water keeps
 the exact source guard described under [Move or retire a channel](#move-or-retire-a-channel).
 
+Snow falls on finished ground and plants grow on it, and neither is part of the ground that
+the earthwork replaced. A plant or snow counts as this cover where it stands on a block that
+the earthwork put there, in a cell where the saved ground recorded nothing, or recorded a
+plant that the earthwork has since removed. It goes when the design changes or removes the
+ground under it, so a removed design brings back the first ground. While the ground stays, so
+does the cover, and the solve is the same as without it. The one difference is at grass under
+snow. The game marks that block `snowy`, and the solved payload writes it that way. Otherwise
+the plan would write the block again, and the Engine blocks a plan that changes the support of
+snow which it does not write.
+
+A plant that stood on natural ground is part of that ground and comes back as any original
+does. Logs and leaves, such as those of a tree grown from a sapling, are not cover, and nor is
+a lily pad on water that the earthwork placed. A plant or snow on the surface of a cut into
+soil or rock was never in open air, and stops the solve like any other change. So does a block
+that someone built on finished ground.
+
 To remove former planting while keeping a valley, keep the cut in the design and
 set `replant = none` before re-solving. Grass, flowers and trees that the earthwork
 planted also go when a later design cuts deeper or opens the ground there. A plant

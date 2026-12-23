@@ -353,12 +353,10 @@ final class CapturedWorld {
   private Object readProblem(String method, Object[] arguments) {
     return switch (method) {
       case "element" -> element;
+      // A dependent reads the site's settings from the problem, after the component's name.
       case "setting" -> {
         assertEquals(new Name("earthworks"), arguments[0]);
-        assertEquals(new Name("extra_natural"), arguments[1]);
-        yield members.containsKey("extra_natural")
-            ? extraNatural()
-            : proxy(Setting.class, (read, _) -> readSiteSetting(read, "extra_natural"));
+        yield readElement(method, new Object[] {arguments[1]});
       }
       case "named" -> {
         var found = named.get(arguments[0]);
