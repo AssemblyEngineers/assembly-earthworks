@@ -329,11 +329,18 @@ public final class VegetationClearing {
     }
   }
 
-  /// The leaves that stay within six steps of a removed block, through leaves that stay. The
-  /// removals can take the log of no others. A cut must see every one of them, so it stops where
-  /// the capture misses one of these cells.
+  /// The leaves that stay within six steps of a removed log or leaf, through leaves that stay. The
+  /// removals can take the log of no others: a path that holds a leaf up runs through leaves to a
+  /// log, so a removed plant or vine was on none. A cut must see every one of these leaves, so it
+  /// stops where the capture misses one of these cells.
   private NavigableSet<ForestCell> leavesNearCleared() {
-    var frontier = new ArrayDeque<>(cleared);
+    var frontier = new ArrayDeque<ForestCell>();
+    for (ForestCell position : cleared) {
+      String block = standing(position);
+      if (Forest.leaf(block) || supportsLeaves(block)) {
+        frontier.add(position);
+      }
+    }
     var leaves = new TreeSet<ForestCell>();
     for (int step = 0; step < Forest.LEAF_SUPPORT_DISTANCE; step++) {
       for (int remaining = frontier.size(); remaining > 0; remaining--) {
@@ -380,7 +387,7 @@ public final class VegetationClearing {
             missed = true;
             continue;
           }
-          if (block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block))) {
+          if (supportsLeaves(block)) {
             return Hold.HELD;
           }
           if (Forest.leaf(block) && seen.add(next)) {
@@ -390,6 +397,11 @@ public final class VegetationClearing {
       }
     }
     return missed ? Hold.UNKNOWN : Hold.UNHELD;
+  }
+
+  /// Whether a block holds leaves up as a log does.
+  private static boolean supportsLeaves(String block) {
+    return block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block));
   }
 
   /// The block that stands at a cell, the structure's own included, or null where the capture
