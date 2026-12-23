@@ -51,6 +51,11 @@ final class SolveHistory {
     /// @throws IllegalStateException if the cell was not captured
     BlockState state(int x, int y, int z);
 
+    /// Returns the captured block ID. Unlike its state, it is no input of the solve.
+    ///
+    /// @throws IllegalStateException if the cell was not captured
+    String block(int x, int y, int z);
+
     /// Identifies captured cells that cannot be restored from a block state alone.
     boolean hasBlockEntity(int x, int y, int z);
   }
@@ -310,14 +315,14 @@ final class SolveHistory {
 
   /// The saved original of a tracked cell comes first. A cell without one may hold a structure's
   /// block already, so its original then comes from the claim on it, and only an unclaimed cell
-  /// takes what it holds now. A plant or snow where history saw nothing before has come since, so
-  /// its cell was empty.
+  /// takes what it holds now. A plant or snow that has since come to stand on a block of this
+  /// element or of a structure is no part of the first ground, so its cell was empty.
   private BlockState originalState(HistoryRules rules, Cell cell, Supplier<BlockState> captured) {
     return acceptedOriginals
         .saved(cell.x(), cell.y(), cell.z())
         .orElseGet(() -> {
           var found = claimedOr(rules, cell, captured);
-          return grewWhereNothingStood(cell, found) ? CLEAR : found;
+          return coveredGround(rules, cell, found.block()).isPresent() ? CLEAR : found;
         });
   }
 
@@ -332,12 +337,26 @@ final class SolveHistory {
   /// The block that cover stands on: its height, and whether a structure holds it.
   record Under(int y, boolean isHeld) {}
 
-  /// What a plant or snow that came to stand where nothing was stands on. Empty unless a structure
-  /// holds that block or this element put it there. A tracked cell that the survey shows cover in
-  /// had it in the first ground, so it has no such block.
+  /// The block under a plant or snow that is no part of the first ground, for a survey to ask about
+  /// any cell. It reads no state where history recorded something else than air, so that the plants
+  /// of a site do not become inputs of the solve.
   Optional<Under> groundUnderCover(HistoryRules rules, Cell cell) {
-    var found = claimedOr(rules, cell, () -> capturedState(cell));
-    if (!grewWhereNothingStood(cell, found)) {
+    if (!recordedBare(cell)) {
+      return Optional.empty();
+    }
+    var found =
+        rules
+            .claim(cell.x(), cell.y(), cell.z())
+            .map(span -> span.original().block())
+            .orElseGet(() -> capturedBlock(cell));
+    return coveredGround(rules, cell, found);
+  }
+
+  /// A column keeps what the capture that created it held at every height. Cover where that capture
+  /// saw nothing has come since. On a block that a structure holds or that this element put there
+  /// it is no part of the first ground. On any other block it is, like a plant that history found.
+  private Optional<Under> coveredGround(HistoryRules rules, Cell cell, String found) {
+    if (!recordedBare(cell) || !GroundCover.stands(found)) {
       return Optional.empty();
     }
     int y = below(rules, cell);
@@ -350,13 +369,9 @@ final class SolveHistory {
         : Optional.empty();
   }
 
-  /// A column keeps what the capture that created it held at every height. Cover there now, where
-  /// that capture saw nothing, has come since. A plant that history found stays part of the ground.
-  private boolean grewWhereNothingStood(Cell cell, BlockState found) {
+  private boolean recordedBare(Cell cell) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    return column != null
-        && Ground.air(column.original(cell.y()).block())
-        && GroundCover.stands(found.block());
+    return column != null && Ground.air(column.original(cell.y()).block());
   }
 
   /// The height of the block that cover at this cell stands on. It may stand through other cover,
@@ -364,7 +379,7 @@ final class SolveHistory {
   private int below(HistoryRules rules, Cell cell) {
     int y = cell.y() - 1;
     while (y >= rules.minY()
-        && GroundCover.stands(capturedState(new Cell(cell.x(), cell.z(), y)).block())) {
+        && GroundCover.stands(capturedBlock(new Cell(cell.x(), cell.z(), y)))) {
       y--;
     }
     return y;
@@ -405,6 +420,19 @@ final class SolveHistory {
   /// The state that this solve captured at a cell.
   BlockState capturedState(Cell cell) {
     return state(cell.x(), cell.y(), cell.z());
+  }
+
+  /// The block at a cell, for a question that its state has no part in.
+  private String capturedBlock(Cell cell) {
+    try {
+      return job.block(cell.x(), cell.y(), cell.z());
+    } catch (IllegalStateException unknown) {
+      throw new Refusal(
+          "The ground capture is missing a block needed to track changes."
+              + " Details: missing captured block: "
+              + unknown.getMessage(),
+          cell(cell.x(), cell.y(), cell.z()));
+    }
   }
 
   /// Uses the final targets and verified capture witnesses after restorations have been selected. A
@@ -1028,7 +1056,7 @@ final class SolveHistory {
   private boolean isNewCover(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     if (previous == null) {
-      return grewWhereNothingStood(cell, captured);
+      return recordedBare(cell) && GroundCover.stands(captured.block());
     }
     boolean wasOpen = Ground.air(original.block()) || Forest.organism(original.block());
     if (!Ground.air(previous.target().block())

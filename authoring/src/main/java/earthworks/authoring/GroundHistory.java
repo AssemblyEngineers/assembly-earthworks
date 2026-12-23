@@ -193,7 +193,8 @@ public final class GroundHistory {
 
   /// The block at a cell before this structure ever wrote there: the saved original at a tracked
   /// cell and the current capture elsewhere. A read of the capture counts as an input of the solve,
-  /// so the solution goes stale when that block changes.
+  /// so the solution goes stale when that block changes. A plant or snow that has since come to
+  /// stand on a block of this structure reads as air.
   ///
   /// @param cell the cell to read
   /// @return the block ID

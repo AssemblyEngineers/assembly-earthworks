@@ -153,6 +153,11 @@ final class LeafWriteStatesTest {
     }
 
     @Override
+    public String block(int x, int y, int z) {
+      return state(x, y, z).block();
+    }
+
+    @Override
     public boolean hasBlockEntity(int x, int y, int z) {
       throw new AssertionError("Leaf support uses block roles");
     }

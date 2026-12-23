@@ -29,6 +29,11 @@ record CapturedStore(Problem problem, StoreName store) implements SolveHistory.S
   }
 
   @Override
+  public String block(int x, int y, int z) {
+    return problem.world().block(x, y, z);
+  }
+
+  @Override
   public boolean hasBlockEntity(int x, int y, int z) {
     return problem.world().hasBlockEntity(x, y, z);
   }
