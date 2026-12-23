@@ -90,6 +90,16 @@ final class NaturalGroundTest {
     assertEquals(ground, new HashSet<>((List<?>) natural.get(null)));
     assertEquals(
         NaturalGround.vegetation(), new HashSet<>((List<?>) vegetation.invoke(null, List.of())));
+
+    var plants = lowerer.getDeclaredField("VEGETATION");
+    plants.setAccessible(true);
+    var planted = lowerer.getDeclaredField("PLANTED_TREE_BLOCKS");
+    planted.setAccessible(true);
+    var trees = new HashSet<>(VanillaTraits.logs());
+    trees.addAll(VanillaTraits.leaves());
+
+    assertEquals(VanillaTraits.foliage(), new HashSet<>((List<?>) plants.get(null)));
+    assertEquals(trees, new HashSet<>((List<?>) planted.get(null)));
   }
 
   @ParameterizedTest
