@@ -129,7 +129,9 @@ final class SolveHistory {
 
   /// Opens an earthwork's history beside its own solved payload.
   static SolveHistory openForSolve(Problem problem, StoreJob job, List<Formation.Claim> claims) {
-    return open(problem, job, name("solved"), SavedSolution.EARTHWORK, claims);
+    var history = open(problem, job, name("solved"), SavedSolution.EARTHWORK, claims);
+    history.releaseChangesOfNature(claims);
+    return history;
   }
 
   /// Admits accepted originals only with their solved payload beside them and at the captured
@@ -300,6 +302,104 @@ final class SolveHistory {
     return previous.target().equals(original) && !isOriginal(rules, original, previous.witnessed());
   }
 
+  /// Takes out of the history each tracked cell that weather or growth alone has changed, so that
+  /// it is read like ground that no design has touched. A cell that a structure claims keeps its
+  /// record. This comes before the survey, which reads the saved original of every tracked cell.
+  private void releaseChangesOfNature(List<Formation.Claim> claims) {
+    var claimed = new HashMap<Long, List<Formation.Claim>>();
+    for (var claim : claims) {
+      claimed.computeIfAbsent(key(claim.x(), claim.z()), _ -> new ArrayList<>()).add(claim);
+    }
+
+    var changed = new HashSet<Cell>();
+    for (var cell : trackedCells()) {
+      long columnKey = key(cell.x(), cell.z());
+      var column = acceptedOriginals.columns.get(columnKey);
+      var inColumn = claimed.getOrDefault(columnKey, List.of());
+      if (!isClaimed(inColumn, cell.y()) && isChangeOfNature(column, inColumn, cell)) {
+        changed.add(cell);
+      }
+    }
+
+    for (var cell : changed) {
+      if (partsPlant(changed, cell)) {
+        continue;
+      }
+      long columnKey = key(cell.x(), cell.z());
+      var column = acceptedOriginals.columns.get(columnKey);
+      column.writes().remove(cell.y());
+      acceptedWrites.remove(cell);
+      if (column.writes().isEmpty()) {
+        acceptedOriginals.columns.remove(columnKey);
+      }
+    }
+  }
+
+  /// Whether releasing the cell alone would part the halves of a plant that the saved ground holds.
+  /// The half that stayed tracked would come back without the other one.
+  private boolean partsPlant(Set<Cell> changed, Cell cell) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return GroundHistory.otherHalf(cell, column.original(cell.y()))
+        .filter(other -> column.writes().containsKey(other.y()) && !changed.contains(other))
+        .isPresent();
+  }
+
+  private static boolean isClaimed(List<Formation.Claim> inColumn, int y) {
+    return inColumn.stream().anyMatch(claim -> claim.fromY() <= y && y <= claim.toY());
+  }
+
+  /// Whether the cell holds a state that history does not have, and that makes it ground to read
+  /// anew. A recorded state is what a plan which has not run would leave, so it keeps the record.
+  /// Otherwise it is the original without its snow mark, since the snow has melted; or air where a
+  /// plant or snow was; or a plant or snow on the first ground. The last two need a record that
+  /// gives the cell back. Air and snow also pass where history has never seen the cell changed, as
+  /// weather does that before a plan runs. A plant does not: the plan may have run since, and a
+  /// design that still clears or fills the cell would remove what was planted there.
+  private boolean isChangeOfNature(
+      IntactGround.Column column, List<Formation.Claim> inColumn, Cell cell) {
+    var original = column.original(cell.y());
+    var found = capturedState(cell);
+    var previous = column.writes().get(cell.y());
+    if (found.equals(original) || matchesAcceptedWrite(cell, found, original, previous)) {
+      return false;
+    }
+    if (found.equals(GroundCover.withoutSnowMark(original))) {
+      return true;
+    }
+    boolean isGivenBack = previous.target().equals(original);
+    boolean isUnseen = previous.witnessed().equals(original);
+    if (Ground.air(found.block())) {
+      return (isGivenBack || isUnseen) && GroundCover.stands(original.block());
+    }
+    boolean isVacant = isGivenBack || isUnseen && GroundCover.snow(found.block());
+    return isVacant && isCoverOnFirstGround(inColumn, cell, original, found);
+  }
+
+  /// Whether a plant or snow stands on the first ground where it can be new: a plant or snow where
+  /// nothing was, or a plant where another one was.
+  private boolean isCoverOnFirstGround(
+      List<Formation.Claim> inColumn, Cell cell, BlockState original, BlockState found) {
+    if (!GroundCover.stands(found.block())) {
+      return false;
+    }
+    boolean replacesPlant =
+        GroundCover.stands(original.block()) && !GroundCover.snow(found.block());
+    if (!Ground.air(original.block()) && !replacesPlant) {
+      return false;
+    }
+    int y = below(cell);
+    return y >= acceptedOriginals.minY
+        && !isClaimed(inColumn, y)
+        && isFirstGround(new Cell(cell.x(), cell.z(), y));
+  }
+
+  /// Whether the cell holds what the column saved at its height, but for the snow mark.
+  private boolean isFirstGround(Cell cell) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return GroundCover.withoutSnowMark(capturedState(cell))
+        .equals(GroundCover.withoutSnowMark(column.original(cell.y())));
+  }
+
   /// Reads accepted originals at prior writes and current ground at unowned elevations. The survey
   /// passes a `current` view that shows claims over the capture, so that it follows the order of
   /// [#originalState].
@@ -359,7 +459,7 @@ final class SolveHistory {
     if (!recordedBare(cell) || !GroundCover.stands(found)) {
       return Optional.empty();
     }
-    int y = below(rules, cell);
+    int y = below(cell);
     if (y < rules.minY()) {
       return Optional.empty();
     }
@@ -376,9 +476,9 @@ final class SolveHistory {
 
   /// The height of the block that cover at this cell stands on. It may stand through other cover,
   /// as the upper half of tall grass does.
-  private int below(HistoryRules rules, Cell cell) {
+  private int below(Cell cell) {
     int y = cell.y() - 1;
-    while (y >= rules.minY()
+    while (y >= acceptedOriginals.minY
         && GroundCover.stands(capturedBlock(new Cell(cell.x(), cell.z(), y)))) {
       y--;
     }
@@ -1032,8 +1132,7 @@ final class SolveHistory {
     throw undecided ? explainLostEvidence(changed) : changed;
   }
 
-  /// Whether the captured state is one that history records, or cover that has since come to stand
-  /// on this element's own ground.
+  /// Whether the captured state is one that history records, or cover that [#isNewCover] accepts.
   private boolean isAccounted(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     return isRecorded(rules, cell, original, captured, previous)
@@ -1050,22 +1149,45 @@ final class SolveHistory {
   }
 
   /// Whether a plant or snow has come to stand in an empty cell. An untracked cell that history saw
-  /// empty takes it on any block. A tracked one takes it only on this element's own ground, in a
-  /// cell that it leaves empty, where the first ground was air or a plant: a cell that was dug out
-  /// of soil or rock keeps refusing what appears in it.
+  /// empty takes it on any block. A tracked one takes it only where the first ground was air or a
+  /// plant, since a cell that was dug out of soil or rock keeps refusing what appears in it. There
+  /// it takes cover on this element's own ground, in a cell that it leaves empty or is giving back.
+  /// Where the first ground was a plant or part of a tree, it also takes snow on the first ground,
+  /// which can fall there before that is put back.
   private boolean isNewCover(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     if (previous == null) {
       return recordedBare(cell) && GroundCover.stands(captured.block());
     }
     boolean wasOpen = Ground.air(original.block()) || Forest.organism(original.block());
-    if (!Ground.air(previous.target().block())
-        || !wasOpen
-        || !GroundCover.stands(captured.block())) {
+    if (!wasOpen || !GroundCover.stands(captured.block())) {
       return false;
     }
-    int y = below(rules, cell);
-    return y >= rules.minY() && holdsOwnBlock(rules, new Cell(cell.x(), cell.z(), y));
+    int y = below(cell);
+    if (y < rules.minY()) {
+      return false;
+    }
+
+    // A cell that holds its original needs no leave, and asking would make the block under it an
+    // input of the solve.
+    var under = new Cell(cell.x(), cell.z(), y);
+    boolean isUnclaimed = rules.claim(cell.x(), cell.y(), cell.z()).isEmpty();
+    boolean mayBeNew = isUnclaimed && !captured.equals(original);
+    boolean isLeftEmpty =
+        Ground.air(previous.target().block()) || mayBeNew && previous.target().equals(original);
+    if (isLeftEmpty && holdsOwnBlock(rules, under)) {
+      return true;
+    }
+    return mayBeNew && isSnowWherePlantWas(rules, original, captured, under);
+  }
+
+  /// Whether snow stands on the first ground in a cell that first held a plant or part of a tree.
+  private boolean isSnowWherePlantWas(
+      HistoryRules rules, BlockState original, BlockState captured, Cell under) {
+    return GroundCover.snow(captured.block())
+        && Forest.organism(original.block())
+        && rules.claim(under.x(), under.y(), under.z()).isEmpty()
+        && isFirstGround(under);
   }
 
   private static boolean isOriginal(HistoryRules rules, BlockState original, BlockState captured) {

@@ -875,6 +875,559 @@ final class FinishedGroundCoverTest {
     }
   }
 
+  private static final Position FLOWER = new Position(5, 6, 5);
+
+  /// Every column under the pad and around it.
+  private void snowOnTheGround() {
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        coverColumn("snow", new Position(x, surface(x, z), z));
+      }
+    }
+  }
+
+  /// Accepts a solve and leaves its plan unrun.
+  private Solution acceptOnly() {
+    var solution = solved(world.solve());
+    world.acceptProposal(solution);
+    return solution;
+  }
+
+  /// A formation at the natural level with room over it, which clears the plants of its columns and
+  /// writes no ground.
+  private void flatPad() throws Exception {
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, CapturedWorld.GRASS_TOP, 1);
+      }
+    }
+    fit(formation);
+  }
+
+  private void assertNotRecorded(Position cell) {
+    var store = store(solved(world.solve()));
+    var history = IntactGround.decodeWithoutDigest(ByteBuffer.wrap(store), 0, 12);
+    var column = history.columns.get(Ground.key((int) cell.x(), (int) cell.z()));
+    assertTrue(column == null || !column.writes().containsKey((int) cell.y()), cell::toString);
+  }
+
+  /// The ground is back under a dropped design, or under one that was lowered to the natural level.
+  /// The snow that falls on it then is first ground, as it is where no design has been.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void snowOnGroundThatWasGivenBackIsFirstGround(boolean isLowered) throws Exception {
+    raise(false, 8);
+    plan();
+    if (isLowered) {
+      raise(false, 5);
+    } else {
+      drop();
+    }
+    plan();
+    first.clear();
+    snowOnTheGround();
+
+    assertNotRecorded(FLOWER);
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+
+    assertEquals("minecraft:snow", at(FLOWER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"poppy", "oak_log"})
+  void snowWhereAFlatPadClearedAPlantGoesAndThePlantComesBack(String kind) throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:" + kind));
+    flatPad();
+    plan();
+    assertEquals(Ground.AIR, at(FLOWER));
+    coverColumn("snow", new Position(5, 5, 5));
+
+    plan();
+
+    assertEquals(Ground.AIR, at(FLOWER));
+    drop();
+    plan();
+    assertEquals("minecraft:" + kind, at(FLOWER));
+  }
+
+  /// The snow cannot show that the flower was put back, so the record stays and puts it there.
+  @Test
+  void snowOverAFlowerThatHasNotComeBackYetKeepsItsRecord() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    flatPad();
+    plan();
+    drop();
+    acceptOnly();
+    coverColumn("snow", new Position(5, 5, 5));
+
+    plan();
+
+    assertEquals("minecraft:poppy", at(FLOWER));
+  }
+
+  /// The design cleared the cell and history saw it empty before the restoration was solved. Air
+  /// there can be the plan that has not run, so the flower stays to be put back.
+  @Test
+  void emptyCellThatAFlowerHasNotComeBackToKeepsItsRecord() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    flatPad();
+    plan();
+    drop();
+    acceptOnly();
+
+    plan();
+
+    assertEquals("minecraft:poppy", at(FLOWER));
+  }
+
+  @Test
+  void flowerPlantedOnGivenBackGroundStays() throws Exception {
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+    set(FLOWER, "minecraft:poppy");
+
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+
+    assertEquals("minecraft:poppy", at(FLOWER));
+  }
+
+  /// What the player planted where a dropped design gave a flower back is the ground from then on.
+  @Test
+  void anotherFlowerOnGivenBackGroundTakesTheFirstOnesPlace() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    flatPad();
+    plan();
+    drop();
+    plan();
+    set(FLOWER, "minecraft:dandelion");
+
+    flatPad();
+    plan();
+    assertEquals(Ground.AIR, at(FLOWER));
+    drop();
+    plan();
+
+    assertEquals("minecraft:dandelion", at(FLOWER));
+  }
+
+  /// The design still clears the cell, so reading it anew would remove what was planted there.
+  @Test
+  void flowerPlantedInACellThatTheDesignKeepsClearStillStops() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    flatPad();
+    plan();
+    set(FLOWER, "minecraft:dandelion");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// A raise that has not run finds snow where it has air to fill, in a snowy place.
+  @Test
+  void snowBeforeAPlanRunsDoesNotStopTheNextSolve() throws Exception {
+    raise(false, 8);
+    acceptOnly();
+    set(FLOWER, "minecraft:snow");
+
+    plan();
+
+    assertEquals("minecraft:stone", at(FLOWER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"poppy", "snow"})
+  void plantThatGoesAfterItWasGivenBackStaysGone(String kind) throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:" + kind));
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+    set(FLOWER, Ground.AIR);
+
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+
+    assertEquals(Ground.AIR, at(FLOWER));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"poppy", "snow"})
+  void plantThatGoesBeforeThePlanRunsStaysGone(String kind) throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:" + kind));
+    raise(false, 8);
+    acceptOnly();
+    set(FLOWER, Ground.AIR);
+
+    plan();
+    drop();
+    plan();
+
+    assertEquals(Ground.AIR, at(FLOWER));
+  }
+
+  @Test
+  void snowThatMeltsBeforeThePlanRunsDoesNotStopTheNextSolve() throws Exception {
+    snowOnTheGround();
+    raise(false, 8);
+    acceptOnly();
+    melt();
+
+    plan();
+    drop();
+    plan();
+
+    assertEquals(Ground.AIR, at(FLOWER));
+    assertEquals(originalState("minecraft:grass_block"), world.state(new Position(5, 5, 5)));
+  }
+
+  /// Tall grass stood where the platform is, and snow lies where its upper half was. The dropped
+  /// design's plan has not run when a design removes that snow.
+  @Test
+  void snowWhereTheUpperHalfOfTallGrassWasCanBeRemovedBeforeItComesBack() throws Exception {
+    plantNatural(6, tall("lower"));
+    plantNatural(7, tall("upper"));
+    raise(false, 6);
+    plan();
+    coverColumn("snow", new Position(5, 6, 5));
+    drop();
+    acceptOnly();
+
+    raise(false, 4);
+    plan();
+
+    assertEquals(Ground.AIR, at(ON_PAD));
+    drop();
+    plan();
+    assertFirstGround();
+  }
+
+  /// A plan runs in stages. The cells over a block that is still there to remove hold cover on the
+  /// earthwork's own block, so their records stay and the plan clears them.
+  @Test
+  void snowOverABlockNotYetRemovedGoesWithIt() throws Exception {
+    raise(false, 8);
+    plan();
+    raise(false, 6);
+    plan();
+    drop();
+    acceptOnly();
+    coverColumn("snow", new Position(5, 6, 5));
+
+    var changes = world.apply(solved(world.solve()));
+
+    assertEquals(Ground.AIR, changes.get(ON_PAD), changes::toString);
+  }
+
+  /// What the earthwork planted is in its history, so it stays the earthwork's own even where the
+  /// ground under it is back to what was there first.
+  @Test
+  void plantingOverGroundThatWasDugBackIsStillTheEarthworks() throws Exception {
+    for (int x = 0; x <= 10; x += 10) {
+      for (int z = 0; z <= 10; z++) {
+        world.captureState(new Position(x, 6, z), originalState("minecraft:dandelion"));
+      }
+    }
+    world.replantNothing();
+    raise(false, 8);
+    plan();
+    world.replantMatching();
+    var planted = plantedCells();
+    plan();
+    for (var cell : planted) {
+      for (int y = 5; y < cell.y(); y++) {
+        var under = new Position(cell.x(), y, cell.z());
+        set(under, first.getOrDefault(under, world.state(under)));
+      }
+    }
+
+    plan();
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  /// The design still fills the cell, and history has seen its fill there. Air or another plant
+  /// there is a change that someone made, and the flower's record stays.
+  @ParameterizedTest
+  @ValueSource(strings = {"air", "dandelion"})
+  void fillThatWasDugOutStillStops(String found) throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    raise(false, 8);
+    plan();
+    plan();
+    set(FLOWER, "minecraft:" + found);
+    // The block under it is back to what was there first.
+    set(new Position(5, 5, 5), "minecraft:grass_block");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// Only snow falls where a tree was felled. Anything planted there would be lost to the log that
+  /// the design gives back.
+  @Test
+  void flowerWhereALogWasFelledStillStops() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:oak_log"));
+    flatPad();
+    plan();
+    set(FLOWER, "minecraft:dandelion");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// The upper half of the plant that the design cleared is still empty, as it was left. Forgetting
+  /// the lower cell alone would later put that half back over the flower.
+  @Test
+  void flowerWhereADesignClearedATallPlantStillStops() throws Exception {
+    var upper = new Position(FLOWER.x(), FLOWER.y() + 1, FLOWER.z());
+    world.captureState(FLOWER, tall("lower"));
+    world.captureState(upper, tall("upper"));
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, CapturedWorld.GRASS_TOP, 2);
+      }
+    }
+    fit(formation);
+    plan();
+    assertEquals(Ground.AIR, at(upper));
+    set(FLOWER, "minecraft:poppy");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// A tall plant came back with the dropped design and then broke.
+  @Test
+  void givenBackTallPlantThatBrokeStaysGone() throws Exception {
+    var upper = new Position(FLOWER.x(), FLOWER.y() + 1, FLOWER.z());
+    breakAGivenBackTallPlant(upper);
+
+    plan();
+
+    assertEquals(Ground.AIR, at(FLOWER));
+    assertEquals(Ground.AIR, at(upper));
+  }
+
+  /// Snow in the lower cell cannot show that the plant was put back, so that cell keeps its record.
+  /// The upper one keeps its record with it, since one half alone would come back.
+  @Test
+  void snowWhereAGivenBackTallPlantBrokeStillStops() throws Exception {
+    var upper = new Position(FLOWER.x(), FLOWER.y() + 1, FLOWER.z());
+    breakAGivenBackTallPlant(upper);
+    set(FLOWER, "minecraft:snow");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  private void breakAGivenBackTallPlant(Position upper) throws Exception {
+    world.captureState(FLOWER, tall("lower"));
+    world.captureState(upper, tall("upper"));
+    raise(false, 8);
+    plan();
+    plan();
+    drop();
+    plan();
+    assertEquals(tall("upper"), world.state(upper));
+    set(upper, Ground.AIR);
+    set(FLOWER, Ground.AIR);
+  }
+
+  @Test
+  void snowWhereAFlowerWasOverAStructuresBlockStillStops() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    flatPad();
+    plan();
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, CapturedWorld.GRASS_TOP, 1);
+      }
+    }
+    fit(formation.hold(5, 5, 5, 5, originalState("minecraft:grass_block")));
+    set(FLOWER, "minecraft:snow");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// A structure holds a cell that the design fills. Snow seen there is not what the earthwork left
+  /// in it.
+  @Test
+  void snowInAHeldCellIsNotRecordedAsSeen() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    raise(false, 8);
+    plan();
+    set(new Position(5, 5, 5), "minecraft:grass_block");
+    fit(Formation.builder().hold(5, 5, 6, 6, originalState(Ground.AIR)));
+    set(FLOWER, "minecraft:snow");
+
+    var solution = solved(world.solve());
+
+    var history = IntactGround.decodeWithoutDigest(ByteBuffer.wrap(store(solution)), 0, 12);
+    var write = history.columns.get(Ground.key(5, 5)).writes().get((int) FLOWER.y());
+    assertEquals("minecraft:poppy", write.witnessed().block());
+  }
+
+  /// The snow that was there first has fallen again where a design cleared it. Nothing has to be
+  /// asked of the block under it, so that block is no input of the solve.
+  @Test
+  void snowThatWasThereFirstMakesNoInputOfTheBlockUnderIt() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:snow"));
+    flatPad();
+    plan();
+    plan();
+    coverColumn("snow", new Position(5, 5, 5));
+    world.forgetStateReads();
+
+    solved(world.solve());
+
+    assertFalse(world.exactStateReads().contains(new Position(5, 5, 5)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"stone_bricks", "torch"})
+  void blockBuiltOnGivenBackGroundStillStops(String built) throws Exception {
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+    set(FLOWER, "minecraft:" + built);
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// The raised pad turned the grass into dirt, which the dropped design gave back.
+  @Test
+  void groundThatWasGivenBackAndDugOutStillStops() throws Exception {
+    raise(false, 8);
+    plan();
+    plan();
+    drop();
+    plan();
+    set(new Position(5, 5, 5), Ground.AIR);
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  @Test
+  void snowOverABlockThatWasChangedStillStops() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    flatPad();
+    plan();
+    set(new Position(5, 5, 5), "minecraft:podzol");
+    coverColumn("snow", new Position(5, 5, 5));
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// A structure holds a cell that a dropped design gave back. What is there does not take away the
+  /// record of the flower, which comes back once the structure has gone.
+  @Test
+  void cellThatAStructureClaimsKeepsItsRecord() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:poppy"));
+    flatPad();
+    plan();
+    drop();
+    plan();
+    fit(Formation.builder().hold(5, 5, 6, 6, originalState(Ground.AIR)));
+    set(FLOWER, "minecraft:dandelion");
+
+    var solution = solved(world.solve());
+
+    var history = IntactGround.decodeWithoutDigest(ByteBuffer.wrap(store(solution)), 0, 12);
+    var column = history.columns.get(Ground.key(5, 5));
+    assertEquals("minecraft:poppy", column.original((int) FLOWER.y()).block());
+    assertTrue(column.writes().containsKey((int) FLOWER.y()));
+  }
+
+  @Test
+  void snowInAGivenBackCellOverAStructuresBlockStillStops() throws Exception {
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+    fit(Formation.builder().hold(5, 5, 5, 5, originalState("minecraft:grass_block")));
+    coverColumn("snow", new Position(5, 5, 5));
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  @Test
+  void snowInADugCellStillStops() throws Exception {
+    world.raisedPadAt(5, 3);
+    plan();
+    coverColumn("snow", new Position(5, 3, 5));
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  private static BlockState leaf(int distance) {
+    return new BlockState(
+        "minecraft:oak_leaves",
+        Map.of(
+            "distance", Integer.toString(distance), "persistent", "false", "waterlogged", "false"));
+  }
+
+  /// A planted tree is no ground that cover can stay on.
+  @Test
+  void snowOnAPlantedTreeGoesAtTheNextSolve() throws Exception {
+    for (int y = 6; y <= 8; y++) {
+      world.captureState(new Position(4, y, 4), originalState("minecraft:oak_log"));
+    }
+    world.captureState(new Position(9, 6, 4), originalState("minecraft:oak_log"));
+    world.captureState(new Position(9, 7, 4), leaf(1));
+    world.setDefaultState(leaf(7));
+    var formation = Formation.builder();
+    for (int z = 4; z <= 6; z++) {
+      formation.column(5, z, 7, 0);
+    }
+    world.allowSlopes(1);
+    fit(formation);
+    world.replantMatching();
+    plan();
+    var planted = new Position(4, 8, 4);
+    assertEquals("minecraft:oak_leaves", at(planted));
+    // The game gives a leaf beside its log the distance that the solve expects there.
+    set(planted, leaf(1));
+    var over = new Position(4, 9, 4);
+    set(over, "minecraft:snow");
+
+    var changes = world.apply(solved(world.solve()));
+
+    assertEquals(Ground.AIR, changes.get(over), changes::toString);
+  }
+
   private static final Name SOLVED = new Name("solved");
   private static final StoreName STORE =
       new StoreName(java.util.Optional.of(new Name("grade")), "ground.aeground");
