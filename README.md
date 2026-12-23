@@ -123,7 +123,7 @@ The individual checks can run on their own.
 | `./gradlew :roadAuthoring:test` | The [exports a dependent's solver uses](#check-radii-stop-and-read-site-settings), called from the road fixture without an installed runtime |
 | `./gradlew publicationTest` | [Stages the packages](#publish-a-release) and compares their jars with the assembled ones byte for byte, without an installed runtime |
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
-| `./gradlew planTest` | Runs the formation and road examples, loads the road fixture at earlier API patches, solves the road fixture's structure for its settings and stops, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
+| `./gradlew planTest` | Runs the formation and road examples, loads the road fixture at earlier API patches, solves the road fixture's structure for its settings and stops, compares its clearance with an earthwork over the same box, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
 | `./gradlew restorationSchemaTest retainedValleyTest` | Exact restoration across registry schemas and guarded removal of former plantings in a retained valley |
 
@@ -508,6 +508,122 @@ solve since. After a later solve, also put back every solved file and store from
 made that plan. With the newer files, old blocks stay for good at cells the history has
 let go and can stay at cells that wait, and a solve can stop at a block the plan had
 changed in a cell the newer solution writes.
+
+### Clear trees and plants for a dependent's structure
+
+A structure that needs room can take the vegetation in it by the rules that an earthwork
+follows in an [opening](#landscape-work).
+[`VegetationClearing.plan`](authoring/src/main/java/earthworks/authoring/VegetationClearing.java)
+takes the problem and the cells that have to be free of vegetation. It returns each block to
+remove with the state that the solve captured there. These exports are new in 0.1.1.
+
+```java
+try {
+  var clears = VegetationClearing.plan(problem, room);
+  var payload = encode(clears);
+  return new Solution(SOLVED, payload, summary, List.of());
+} catch (Refusal refused) {
+  return refused.at(new StopSubject(element.name(), ROOM)).stopped();
+}
+```
+
+Here `encode` stands for your own payload format, and `ROOM` for the member that holds the
+room. In your lowerer, emit each clear as a `Form.Removal` of its cell over its captured
+block ID, so that a block that changed after the solve is left alone.
+
+- A tree is the logs of one kind that touch face to face, with the leaves and vines nearest to
+  them. A tree with a log, leaf or vine in one of your cells is felled whole, so some of its
+  blocks lie outside your cells. A tree whose crown only hangs above or beside them stays.
+- Leaves that a standing tree holds up stay. The solve stops if one of them is in your cells.
+- A plant in your cells goes whole: both halves of a two-block plant, or the whole column of
+  bamboo, cactus, sugar cane, cave vines or a big dripleaf with its stem.
+- Every other block in your cells is left to you. That includes the blocks that the site counts
+  as natural ground, plants that `extra_natural` lists among them.
+- Only the vegetation of Minecraft 1.20.1 is known. A modded tree or plant is left to you like
+  any other block.
+
+The solve stops, with a `Refusal` at the block concerned, when some vegetation in your cells
+cannot be taken:
+
+- its tree reaches past the Site bounds or more than 31 columns from your cells, has more than
+  2500 blocks, or has a block more than 24 columns from the cells of yours that it stands in
+- its tree stands against a block that can hold data
+- it is a leaf or vine whose trunk is not there
+- it or its tree touches water or a protection
+- one of your cells is outside the Site bounds
+
+A structure that has built logs or leaves of its own passes a test for them as a third
+argument, or its next solve reads them as trees. A cell for which the test answers true is
+read as air. With a [ground history](#keep-the-ground-under-a-dependents-structure), a cell is
+yours where the captured block differs from the original:
+
+```java
+Predicate<Position> own =
+    at -> !history.originalBlock(at).equals(capturedBlock(problem, at));
+var clears = VegetationClearing.plan(problem, room, own);
+```
+
+Here `capturedBlock` stands for a call to `problem.world().block` at the cell. A log that you
+placed where a log stood reads as the tree's.
+
+The export does not check support. Snow on a felled crown, or a plant that hangs under it,
+would be left on nothing, and the Engine then refuses the plan. Ask
+`Problem.stranded` about your whole edit, add the plants it names to your cells and plan the
+clearing again. The road fixture's
+[clearance](tests/road/authoring/src/main/java/fixture/road/authoring/Clearance.java) does this
+for its removals.
+
+A structure that also places blocks leaves out the clears at the cells it writes, since its
+write replaces what stands there. `GroundHistory` knows nothing of the clears:
+
+- Moving your structure does not bring a felled tree back. Where you wrote a block over a log
+  or leaf, the history puts that one block back.
+- A write over one half of a two-block plant stops at `finish`, although the clearing takes the
+  other half. To allow it, pass the plant's ID to `open` and write air at the other half.
+
+#### When an earthwork wants the same tree
+
+An earthwork of the same site and your structure can both take one tree. Neither solver knows
+what the other removes.
+
+- Solved while the tree stands, the two plan together, and the removals of one block count once.
+- After that plan is applied, both solutions are stale, and the Engine refuses to solve either
+  one alone. Run `ae solve --stale`. Your clearing returns nothing for a tree that is gone.
+- The earthwork keeps what it cleared in its saved ground, and puts it back once it no longer
+  needs the space, into your cells too. Your solution is not stale for that if it cleared
+  nothing there, so solve your structure again after such a plan. The same holds for a tree
+  that grows later: only the blocks that the clearing returns are inputs of your solve.
+- A tree that only your structure removed, before the earthwork was ever solved, is in no
+  saved ground. The earthwork cannot put it back.
+
+The plan can block where the two fell different trees whose leaves hold each other up. Each
+solve keeps the leaves that the other's tree supports, and together they leave those leaves
+with no log, which the Engine reports as `AE4161` and `AE4090`. Solve and apply the earthwork
+first, then solve your structure.
+
+### Ask what counts as natural ground
+
+[`NaturalGround`](authoring/src/main/java/earthworks/authoring/NaturalGround.java) is the
+definition of natural ground that Earthworks uses, so that a footing or bore rule needs no
+table of its own. `NaturalGround.read(problem).kindOf(state)` gives one of four kinds.
+
+| Kind | Blocks |
+| --- | --- |
+| `ROCK` | The built-in rock and ore, and any other block that the site's `extra_natural` lists |
+| `SOIL` | Grass block, the dirts, podzol, mycelium, gravel, the sands, clay and mud |
+| `VEGETATION` | Vanilla logs, leaves, vines and plants |
+| `NONE` | Everything else, such as air, water and built blocks |
+
+Add your own rules on top. A footing that soil and paving cannot bear asks for `ROCK` and
+checks its own list. To tell the site's additions from built-in rock, look in
+`NaturalGround.rock()` or in `SiteDefaults.read(problem).extraNatural()`.
+
+`NaturalGround.rock()`, `soil()` and `vegetation()` give the built-in tables, and
+[`VanillaTraits`](authoring/src/main/java/earthworks/authoring/VanillaTraits.java) gives the
+logs, leaves, plants, waterloggable blocks, block entities and the default properties of
+terrain. They hold full IDs, such as `minecraft:stone`, in alphabetical order, and need no
+solve, so a dependent's tests can read them. The tables are those of Minecraft 1.20.1,
+`VanillaTraits.GAME_VERSION`.
 
 ### Compatibility
 
