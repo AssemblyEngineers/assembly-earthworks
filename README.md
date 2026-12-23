@@ -532,8 +532,11 @@ room. In your lowerer, emit each clear as a `Form.Removal` of its cell over its 
 block ID, so that a block that changed after the solve is left alone.
 
 - A tree is the logs of one kind that touch face to face, with the leaves and vines nearest to
-  them. A tree with a log, leaf or vine in one of your cells is felled whole, so some of its
-  blocks lie outside your cells. A tree whose crown only hangs above or beside them stays.
+  them. A tree with a log, leaf or vine in one of your cells is felled, so some of its blocks
+  lie outside your cells. A tree whose crown only hangs above or beside them stays.
+- A trunk that steps diagonally, as an acacia's does, is more than one tree by this rule. Only
+  the pieces with a part in your cells are felled. The rest stays in the air with no finding,
+  as it does after an opening.
 - Leaves that a standing tree holds up stay. The solve stops if one of them is in your cells.
 - A plant in your cells goes whole: both halves of a two-block plant, or the whole column of
   bamboo, cactus, sugar cane, cave vines or a big dripleaf with its stem.
@@ -545,37 +548,49 @@ block ID, so that a block that changed after the solve is left alone.
 The solve stops, with a `Refusal` at the block concerned, when some vegetation in your cells
 cannot be taken:
 
-- its tree reaches past the Site bounds or more than 31 columns from your cells, has more than
+- its tree reaches past the Site bounds or more than 36 columns from your cells, has more than
   2500 blocks, or has a block more than 24 columns from the cells of yours that it stands in
 - its tree stands against a block that can hold data
 - it is a leaf or vine whose trunk is not there
-- it or its tree touches water or a protection
+- felling would leave leaves with no log: a vine joins them to a tree that stays, and only a
+  felled log held them up. The stop is at such a leaf, where an earthwork stops too
+- it or its tree has a block in a protection
+- a block to take holds water, or can be waterlogged and has water, lava, ice, kelp or
+  seagrass against it
 - one of your cells is outside the Site bounds
 
-A structure that has built logs or leaves of its own passes a test for them as a third
-argument, or its next solve reads them as trees. A cell for which the test answers true is
-read as air. With a [ground history](#keep-the-ground-under-a-dependents-structure), a log or
-leaf is yours where the captured block differs from the original:
+Water stops nothing else. A log, or a plant that cannot hold water, is taken where water
+touches it, and the water can then flow into its cell. If that matters to your structure, look
+for water and lava beside and above each removal in `problem.world()`. Reading the block there
+with `blockState` makes it an input of your solve.
+
+Built logs and leaves are read as trees, a cabin or a hedge included. A log wall in your
+cells is felled like a trunk, and a hedge that touches a tree is felled with it. A site shields
+what others built with a `protection`, and the solve then stops there instead. A structure that
+has built logs, leaves or vines of its own passes a test for them as a third argument. A cell
+for which the test answers true is read as air. With a
+[ground history](#keep-the-ground-under-a-dependents-structure), a block of vegetation is yours
+where the captured block differs from the original:
 
 ```java
 Predicate<Position> own =
     at -> {
       String now = capturedBlock(problem, at);
-      boolean tree =
-          VanillaTraits.logs().contains(now) || VanillaTraits.leaves().contains(now);
-      return tree && !history.originalBlock(at).equals(now);
+      return NaturalGround.vegetation().contains(now) && !history.originalBlock(at).equals(now);
     };
 var clears = VegetationClearing.plan(problem, room, own);
 ```
 
 Here `capturedBlock` stands for a call to `problem.world().block` at the cell. `originalBlock`
-makes each cell that it reads an input of the solve, so ask it about logs and leaves alone. A
-log that you placed where a log stood reads as the tree's.
+makes each cell that it reads an input of the solve, so ask it about vegetation alone. A log
+that you placed where a log stood reads as the tree's.
 
 The export does not check support. Snow on a felled crown, or a plant that hangs under it,
-would be left on nothing, and the Engine then refuses the plan. Ask
-`Problem.stranded` about your whole edit, add the plants it names to your cells and plan the
-clearing again. The road fixture's
+would be left on nothing, and the Engine then refuses the plan. Ask `Problem.stranded` about
+your whole edit. Add the plants that it names, those in `VanillaTraits.foliage()`, to your
+cells and plan the clearing again. Stop on anything else: a log, leaf or vine added to your
+cells fells the tree that it belongs to, and then what that tree held up is stranded in turn.
+The road fixture's
 [clearance](tests/road/authoring/src/main/java/fixture/road/authoring/Clearance.java) does this
 for its removals.
 
@@ -584,6 +599,9 @@ write replaces what stands there. `GroundHistory` knows nothing of the clears:
 
 - Moving your structure does not bring a felled tree back. Where you wrote a block over a log
   or leaf, the history puts that one block back.
+- The block that the history puts back can land in a cell that has to stay clear. Where a cell
+  of your room holds your own block and `originalBlock` there is vegetation, write air at it
+  through the history, for as long as it has to stay clear.
 - A write over one half of a two-block plant stops at `finish`, although the clearing takes the
   other half. To allow it, pass the plant's ID to `open` and write air at the other half.
 
@@ -597,16 +615,30 @@ what the other removes.
   one alone. Run `ae solve --stale`. Your clearing returns nothing for a tree that is gone.
 - The earthwork keeps what it cleared in its saved ground, and puts it back once it no longer
   needs the space, into your cells too. Your solution is not stale for that if it cleared
-  nothing there, so solve your structure again after such a plan. The same holds for a tree
-  that grows later, since `plan` records only the blocks that it returns as inputs of your
-  solve.
+  nothing there, so solve your structure again after such a plan.
 - A tree that only your structure removed, before the earthwork was ever solved, is in no
   saved ground. The earthwork cannot put it back.
+- An earthwork with `replant = match` can plant into your room, and your removals do not take
+  that out. The Engine ranks them below the earthwork's firm earth and drops them without a
+  finding, apart from `AE5007` where your element then writes nothing at all. Keep that
+  earthwork out of the room with `replant = none`, or with a formation in its `fits` whose
+  columns and clearance cover the room. Such a formation also fits the ground to its columns'
+  heights.
 
 The plan can block where the two fell different trees whose leaves hold each other up. Each
 solve keeps the leaves that the other's tree supports, and together they leave those leaves
 with no log, which the Engine reports as `AE4161` and `AE4090`. Solve and apply the earthwork
-first, then solve your structure.
+first, then solve your structure. Where that earthwork replants, keep it out of the room as
+above.
+
+#### What makes your solve stale
+
+`plan` records as inputs of your solve the blocks that it returns, the cells that bound a column
+plant that it takes and, for every block other than air that touches a tree that it reads,
+whether that block holds data. A chest that takes the place of such a block makes your solve
+stale, and one placed into the air beside a tree does not. Most other cells that it reads are
+not recorded. A tree that grows into your room later, or water that arrives beside a leaf,
+leaves your solution as it was until you solve it again.
 
 ### Ask what counts as natural ground
 
@@ -630,7 +662,9 @@ that the site added.
 logs, leaves, plants, waterloggable blocks, block entities and the default properties of
 terrain. The trees that an earthwork plants are made of `logs()` and `leaves()`. The tables hold
 full IDs, such as `minecraft:stone`, in alphabetical order, and need no solve, so a dependent's
-tests can read them. They are those of Minecraft 1.20.1, `VanillaTraits.GAME_VERSION`.
+tests can read them. They are those of Minecraft 1.20.1, which `VanillaTraits.gameVersion()`
+returns. The plants also list `minecraft:short_grass`, the name that later versions give
+`minecraft:grass`.
 
 ### Compatibility
 
