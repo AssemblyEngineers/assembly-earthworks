@@ -7,7 +7,9 @@
 /// A dependent's solver can check a line's corner radii with [CornerRadii], end a solve on a
 /// located [Refusal] and read the site's Earthworks settings with
 /// [SiteDefaults#read(org.assemblyengine.authoring.api.Problem)]. A structure that builds blocks
-/// keeps the ground it covers in its own store with [GroundHistory].
+/// keeps the ground it covers in its own store with [GroundHistory]. [NaturalGround] tells it which
+/// blocks the site counts as rock, soil or vegetation, and [VanillaTraits] holds the block tables
+/// of the game version that Earthworks knows.
 ///
 /// The saved ground binds to the accepted terrain payload by digest. Only tracked elevations
 /// substitute their original states during a new survey. Other elevations use the current capture.

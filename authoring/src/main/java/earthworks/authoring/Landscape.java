@@ -31,8 +31,14 @@ import org.assemblyengine.extension.api.space.BlockState;
 
 /// Plans vegetation clearance and planting against the checked terrain intervention.
 final class Landscape {
-  private static final int MAX_TREE_CELLS = 2_500;
-  private static final int MAX_CLEAR_REACH = 24;
+  private static final Forest.Wording WORDING =
+      new Forest.Wording(
+          "This tree cannot be cleared because part of it lies beyond the ground capture or a"
+              + " boundary set by Areas."
+              + " Details: tree crosses capture or areas edge.",
+          "Clearing this tree would reach outside Areas or touch Keep areas, fitted ground,"
+              + " existing water or a protection."
+              + " Details: tree reaches keep, fitted ground, water, protection or areas edge at ");
   private static final Member CLEAR =
       Member.optional(Member.choice(name("clear"), "changed", "all"));
 
@@ -191,7 +197,7 @@ final class Landscape {
 
   /// The other cells of the plant at a cell: the other half of a two-block plant, or the rest of
   /// its column.
-  private static List<ForestCell> restOfPlant(
+  static List<ForestCell> restOfPlant(
       ForestCell position, Function<ForestCell, BlockState> states) {
     BlockState state = states.apply(position);
     String plant = VanillaTraits.COLUMN_PLANTS.get(shortId(state.block()));
@@ -299,7 +305,8 @@ final class Landscape {
           continue;
         }
         Set<Long> obstructionColumns = obstructionColumnsByTree.get(tree);
-        String reason = unsafeTree(tree, supported, obstructionColumns);
+        String reason =
+            Forest.refusalToFell(tree, supported, obstructionColumns, this::untouchable, WORDING);
         if (reason == null) {
           continue;
         }
@@ -320,6 +327,10 @@ final class Landscape {
       }
     } while (retry);
     return supported;
+  }
+
+  private boolean untouchable(ForestCell position) {
+    return exempt(position) || surveyedGround.waterAt(position.x(), position.y(), position.z());
   }
 
   /// Locates the work area requiring the clearance, rather than the area at the tree root.
@@ -401,82 +412,6 @@ final class Landscape {
         }
       }
     }
-  }
-
-  /// Checks only cells that would be removed for exemptions and reach, not the supported crown.
-  private String unsafeTree(Tree tree, Set<ForestCell> supported, Set<Long> obstructionColumns) {
-    if (tree.incomplete) {
-      return "This tree cannot be cleared because part of it lies beyond the ground capture or a"
-          + " boundary set by Areas."
-          + " Details: tree crosses capture or areas edge.";
-    }
-    if (tree.containsData) {
-      return "Clearing this tree could disturb a block that can hold data."
-          + " Details: tree contains data-capable block.";
-    }
-    int treeCells = tree.cells().size();
-    if (treeCells > MAX_TREE_CELLS) {
-      return "This tree is too large to clear safely. Details: tree exceeds "
-          + MAX_TREE_CELLS
-          + " cells; captured "
-          + treeCells
-          + ".";
-    }
-
-    for (ForestCell position : tree.cells()) {
-      if (supported.contains(position)) {
-        continue;
-      }
-      if (exempt(position) || surveyedGround.waterAt(position.x(), position.y(), position.z())) {
-        return "Clearing this tree would reach outside Areas or touch Keep areas, fitted ground,"
-            + " existing water or a protection."
-            + " Details: tree reaches keep, fitted ground, water, protection or areas edge at "
-            + position
-            + ".";
-      }
-      long reach = excessReach(position, tree.root, obstructionColumns);
-      if (reach > MAX_CLEAR_REACH) {
-        String origin = obstructionColumns == null ? "its root" : "the nearest obstructed column";
-        return "This tree reaches too far to clear safely. Details: tree reaches "
-            + reach
-            + " columns from "
-            + origin
-            + " at "
-            + position
-            + "; maximum reach is "
-            + MAX_CLEAR_REACH
-            + ".";
-      }
-    }
-    return null;
-  }
-
-  /// Returns the nearest reach on failure, or an in-range value as soon as one is found.
-  ///
-  /// A mandatory felling is justified only near the work it obstructs. Optional clearing has no
-  /// obstruction to anchor that limit, so it must stay within reach of the root.
-  private static long excessReach(
-      ForestCell position, ForestCell root, Set<Long> obstructionColumns) {
-    if (obstructionColumns == null) {
-      return columnDistance(position, root.x(), root.z());
-    }
-    long nearest = Long.MAX_VALUE;
-    for (long key : obstructionColumns) {
-      int x = (int) (key >> 32);
-      int z = (int) key ^ Integer.MIN_VALUE;
-      long distance = columnDistance(position, x, z);
-      if (distance <= MAX_CLEAR_REACH) {
-        return distance;
-      }
-      nearest = Math.min(nearest, distance);
-    }
-    return nearest;
-  }
-
-  private static long columnDistance(ForestCell position, int x, int z) {
-    long distanceX = Math.abs((long) position.x() - x);
-    long distanceZ = Math.abs((long) position.z() - z);
-    return Math.max(distanceX, distanceZ);
   }
 
   /// Converts the proposed block IDs in `planted` or expected old IDs in `exactClears` to wire

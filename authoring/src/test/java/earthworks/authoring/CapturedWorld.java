@@ -350,6 +350,13 @@ final class CapturedWorld {
   private Object readProblem(String method, Object[] arguments) {
     return switch (method) {
       case "element" -> element;
+      case "setting" -> {
+        assertEquals(new Name("earthworks"), arguments[0]);
+        assertEquals(new Name("extra_natural"), arguments[1]);
+        yield members.containsKey("extra_natural")
+            ? extraNatural()
+            : proxy(Setting.class, (read, _) -> readSiteSetting(read, "extra_natural"));
+      }
       case "named" -> {
         var found = named.get(arguments[0]);
         assertNotNull(found, () -> "Unknown named element " + arguments[0]);
