@@ -222,6 +222,16 @@ final class VegetationCutTest {
       assertEquals(Set.of(at(6, 9, 5)), cellsOf(clears));
     }
 
+    /// The capture ends at the Site edge at X 10, and the grass stands there.
+    @Test
+    void removedPlantBesideTheEndOfTheCaptureStopsNothing() {
+      place("minecraft:grass", at(10, 6, 5));
+      world.omitCapturedColumn(11, 5);
+
+      assertEquals(Set.of(at(10, 6, 5)), cellsOf(cut(at(10, 6, 5))));
+      assertEquals(keep(at(10, 6, 5)), cut(at(10, 6, 5)));
+    }
+
     /// The reach of what the solve reads covers a leaf that a felled log holds past the clear reach
     /// and another log holds from six further.
     @Test
