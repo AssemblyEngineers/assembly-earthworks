@@ -98,8 +98,8 @@ public final class VegetationClearing {
 
   /// Plans the removals that leave the cells free of vegetation, reading the structure's own blocks
   /// as air. A structure of logs or leaves passes the cells that it has built, so that it is not
-  /// felled as a tree. Its blocks still hold up the leaves that they touch, so felling another log
-  /// beside them stops nothing.
+  /// felled as a tree. The check for a last log still counts those blocks, since felling leaves
+  /// them where they stand.
   ///
   /// The reason of a refusal names no member. Add one with [Refusal#at] before you return
   /// [Refusal#stopped()].
@@ -224,8 +224,9 @@ public final class VegetationClearing {
   }
 
   /// Stops where felling would take the last log that holds leaves up, as an earthwork stops there.
-  /// Such leaves belong to a tree that stays, so they are not cleared: a vine joins them to it, or
-  /// they were held up through leaves that go. Leaves that no log held up before stop nothing.
+  /// Those leaves are not cleared, because they are not the felled tree's: a vine joins them to a
+  /// tree that stays, or they were held up through leaves that go. Leaves that no log held up
+  /// before stop nothing.
   private void requireCrownsHeld(Set<ForestCell> held) {
     for (ForestCell leaf : leavesNearFelled()) {
       // The structure answers for its own leaves, which `block` reads as air.
@@ -241,8 +242,8 @@ public final class VegetationClearing {
                 + leaf.y()
                 + ", Z "
                 + leaf.z()
-                + " with no log to hold them up. They belong to a tree that stays, and what holds"
-                + " them up is felled here. Details: crown loses its last log.",
+                + " with no log to hold them up. They stay, and what holds them up is felled here."
+                + " Details: crown loses its last log.",
             leaf);
       }
     }

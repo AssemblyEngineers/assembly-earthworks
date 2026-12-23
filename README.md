@@ -535,8 +535,11 @@ block ID, so that a block that changed after the solve is left alone.
   them. A tree with a log, leaf or vine in one of your cells is felled, so some of its blocks
   lie outside your cells. A tree whose crown only hangs above or beside them stays.
 - A trunk that steps diagonally, as an acacia's does, is more than one tree by this rule. Only
-  the pieces with a part in your cells are felled. The rest stays in the air with no finding,
-  as it does after an opening.
+  the pieces with a part in your cells are felled, and a higher piece that has none is left in
+  the air. Where its crown touches no felled block, it hung from nothing before too, and no
+  finding names it, as after an opening. Where a leaf of its crown does touch a felled piece,
+  that was its hold on the ground: `Problem.stranded` names the leaves as without support, and
+  an earthwork over the same cells stops for them.
 - Leaves that a standing tree holds up stay. The solve stops if one of them is in your cells.
 - A plant in your cells goes whole: both halves of a two-block plant, or the whole column of
   bamboo, cactus, sugar cane, cave vines or a big dripleaf with its stem.
@@ -552,8 +555,9 @@ cannot be taken:
   2500 blocks, or has a block more than 24 columns from the cells of yours that it stands in
 - its tree stands against a block that can hold data
 - it is a leaf or vine whose trunk is not there
-- felling would leave leaves with no log: a vine joins them to a tree that stays, and only a
-  felled log held them up. The stop is at such a leaf, where an earthwork stops too
+- felling would leave leaves that stay with no log: a vine joins them to a tree that stays, or
+  what held them up did so through leaves that are felled. The stop is at such a leaf. A leaf
+  marked persistent stops nothing
 - it or its tree has a block in a protection
 - a block to take holds water, or can be waterlogged and has water, lava, ice, kelp or
   seagrass against it
@@ -568,7 +572,9 @@ Built logs and leaves are read as trees, a cabin or a hedge included. A log wall
 cells is felled like a trunk, and a hedge that touches a tree is felled with it. A site shields
 what others built with a `protection`, and the solve then stops there instead. A structure that
 has built logs, leaves or vines of its own passes a test for them as a third argument. A cell
-for which the test answers true is read as air. With a
+for which the test answers true is read as air. The check for a last log still counts your
+blocks, so a leaf that one of them holds stops nothing. Where you take that block away too,
+`Problem.stranded` names the leaf. With a
 [ground history](#keep-the-ground-under-a-dependents-structure), a block of vegetation is yours
 where the captured block differs from the original:
 
@@ -599,9 +605,10 @@ write replaces what stands there. `GroundHistory` knows nothing of the clears:
 
 - Moving your structure does not bring a felled tree back. Where you wrote a block over a log
   or leaf, the history puts that one block back.
-- The block that the history puts back can land in a cell that has to stay clear. Where a cell
-  of your room holds your own block and `originalBlock` there is vegetation, write air at it
-  through the history, for as long as it has to stay clear.
+- The block that the history puts back can land in a cell that has to stay clear. On every
+  solve, where `originalBlock` at such a cell is vegetation and differs from the captured block,
+  write air there through the history. That holds while your block stands in the cell, and
+  after the air has been applied.
 - A write over one half of a two-block plant stops at `finish`, although the clearing takes the
   other half. To allow it, pass the plant's ID to `open` and write air at the other half.
 
@@ -636,8 +643,9 @@ above.
 `plan` records as inputs of your solve the blocks that it returns, the cells that bound a column
 plant that it takes and, for every block other than air that touches a tree that it reads,
 whether that block holds data. A chest that takes the place of such a block makes your solve
-stale, and one placed into the air beside a tree does not. Most other cells that it reads are
-not recorded. A tree that grows into your room later, or water that arrives beside a leaf,
+stale, and one placed into the air beside a tree does not. A persistent leaf that the clearing
+leaves with no log is an input too, its stored distance included. Most other cells that it reads
+are not recorded. A tree that grows into your room later, or water that arrives beside a leaf,
 leaves your solution as it was until you solve it again.
 
 ### Ask what counts as natural ground
