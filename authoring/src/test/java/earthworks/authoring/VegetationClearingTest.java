@@ -244,6 +244,23 @@ final class VegetationClearingTest {
     }
 
     @Test
+    void stopsOfAFelledTreeGiveTheCoordinatesOfTheCell() {
+      trunk(5, 7);
+      leafRow(4, 4, 7);
+      world.protect(new Box(at(4, 7, 5), at(4, 7, 5)));
+
+      var protectedCrown = refused(at(5, 6, 5)).getMessage();
+      world.clearProtections();
+      widenTo(40);
+      trunk(10, 8);
+      leafRow(11, 35, 8);
+      var farCrown = refused(at(10, 6, 5)).getMessage();
+
+      assertTrue(protectedCrown.endsWith(" at X 4, Y 7, Z 5."), protectedCrown);
+      assertTrue(farCrown.contains(" at X 35, Y 8, Z 5; maximum reach is 24."), farCrown);
+    }
+
+    @Test
     void waterloggedLeafStops() {
       trunk(5, 7);
       world.captureState(
