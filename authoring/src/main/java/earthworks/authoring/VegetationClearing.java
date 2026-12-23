@@ -36,7 +36,7 @@ import org.assemblyengine.extension.api.space.Position;
 /// whole: both halves of a two-block plant, or the whole column of bamboo, cactus, sugar cane, cave
 /// vines or a big dripleaf.
 ///
-/// Only the vegetation of Minecraft [VanillaTraits#GAME_VERSION] is known. Every other block in a
+/// Only the vegetation of Minecraft [VanillaTraits#gameVersion()] is known. Every other block in a
 /// cell to clear is left to the caller, as is one that the site counts as natural ground, a plant
 /// that `extra_natural` lists included.
 public final class VegetationClearing {
