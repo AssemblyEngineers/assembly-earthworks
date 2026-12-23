@@ -280,6 +280,117 @@ final class VegetationClearingTest {
       assertStops("water, protection or site edge", at(5, 6, 5), at(5, 6, 5));
     }
 
+    /// A trunk at X 2 whose crown reaches X 5, and a vine on the trunk at X 7 that touches the last
+    /// leaf: the leaf belongs to the second tree, and only the first one holds it up.
+    private void crownThatAVineShares() {
+      trunk(2, 9);
+      leafRow(3, 5, 9);
+      place("minecraft:vine", at(6, 9, 5));
+      trunk(7, 9);
+    }
+
+    @Test
+    void leavesThatFellingWouldTakeTheLastLogFromStopTheSolve() {
+      crownThatAVineShares();
+
+      assertStops("with no log to hold them up", at(5, 9, 5), at(2, 6, 5));
+    }
+
+    @Test
+    void persistentLeavesThatLoseTheirLogStopNothing() {
+      crownThatAVineShares();
+      world.captureState(at(5, 9, 5), new BlockState(LEAF, Map.of("persistent", "true")));
+
+      assertTrue(!cellsOf(plan(at(2, 6, 5))).contains(at(5, 9, 5)));
+    }
+
+    @Test
+    void woodThatHoldsTheLeavesLetsTheTreeBeFelled() {
+      crownThatAVineShares();
+      place("minecraft:stripped_oak_wood", at(5, 8, 5));
+
+      assertEquals(6, plan(at(2, 6, 5)).size());
+    }
+
+    @Test
+    void leavesThatNoLogHeldBeforeStopNothing() {
+      crownThatAVineShares();
+      place("minecraft:air", at(3, 9, 5), at(4, 9, 5));
+
+      assertEquals(4, plan(at(2, 6, 5)).size());
+    }
+
+    /// The reach is measured from the cells to clear, so a long limb is felled from its far end.
+    @Test
+    void reachIsMeasuredFromTheCellsToClearAndNotFromTheRoot() {
+      widenTo(40);
+      var limb = new ArrayList<Position>();
+      for (int x = 0; x <= 20; x++) {
+        limb.add(at(x, 6, 5));
+        place(LOG, at(x, 6, 5));
+      }
+      var leaves = leafRow(21, 26, 6);
+
+      assertEquals(union(limb, leaves), cellsOf(plan(at(20, 6, 5))));
+    }
+
+    /// A felled log at 24 columns holds a leaf at 30, and a log 36 columns out holds that leaf too.
+    @Test
+    void logAtTheEndOfTheReadReachHoldsUpWhatAFelledLogHeld() {
+      widenTo(40);
+      for (int x = 0; x <= 24; x++) {
+        place(LOG, at(x, 6, 5));
+      }
+      leafRow(25, 35, 6);
+      place("minecraft:spruce_log", at(36, 6, 5));
+      for (int x = 25; x <= 29; x++) {
+        place("minecraft:birch_log", at(x, 12, 5));
+        for (int y = 7; y <= 11; y++) {
+          place(LEAF, at(x, y, 5));
+        }
+      }
+
+      assertEquals(25, plan(at(0, 6, 5)).size());
+    }
+
+    /// The capture's answer for a chest of the structure's own says that it holds data.
+    @Test
+    void structuresOwnBlockThatHoldsDataDoesNotKeepATreeStanding() {
+      var logs = trunk(5, 7);
+      var chest = at(4, 6, 5);
+      place("minecraft:chest", chest);
+
+      assertStops("block that can hold data", at(5, 6, 5), at(5, 6, 5));
+      assertEquals(
+          new HashSet<>(logs),
+          cellsOf(VegetationClearing.plan(world.problem(), List.of(at(5, 6, 5)), chest::equals)));
+    }
+
+    /// A built trunk reads as a tree, so a site shields one with a protection.
+    @Test
+    void protectionStopsTheFellingOfBuiltLogs() {
+      place(LOG, at(4, 6, 5), at(5, 6, 5), at(6, 6, 5));
+      assertEquals(3, plan(at(5, 6, 5)).size());
+
+      world.protect(new Box(at(4, 6, 5), at(6, 6, 5)));
+
+      assertStops("water, protection or site edge", at(4, 6, 5), at(5, 6, 5));
+    }
+
+    /// Placed leaves against a tree are part of its crown.
+    @Test
+    void protectionStopsTheFellingOfAHedgeThatTouchesATree() {
+      var logs = trunk(5, 7);
+      var hedge = List.of(at(3, 6, 5), at(4, 6, 5));
+      var placed = new BlockState(LEAF, Map.of("persistent", "true"));
+      hedge.forEach(cell -> world.captureState(cell, placed));
+      assertEquals(union(logs, hedge), cellsOf(plan(at(5, 6, 5))));
+
+      world.protect(new Box(at(3, 6, 5), at(4, 6, 5)));
+
+      assertStops("water, protection or site edge", at(5, 6, 5), at(5, 6, 5));
+    }
+
     @Test
     void structuresOwnLogsAreNotFelled() {
       trunk(5, 7);
@@ -353,6 +464,13 @@ final class VegetationClearingTest {
           at(5, 6, 5), new BlockState("minecraft:small_dripleaf", Map.of("waterlogged", "true")));
 
       assertStops("holds or touches water", at(5, 6, 5), at(5, 6, 5));
+    }
+
+    @Test
+    void partOfAPlantAboveTheSiteBoundsStops() {
+      place("minecraft:cactus", at(5, 11, 5), at(5, 12, 5), at(5, 13, 5));
+
+      assertStops("outside Site bounds or into a protection", at(5, 13, 5), at(5, 12, 5));
     }
 
     @Test
