@@ -101,7 +101,7 @@ final class Pier implements Solver {
     return ByteBuffer.wrap(bytes.toByteArray());
   }
 
-  private static void change(DataOutput data, Position at, BlockState state, BlockState over)
+  static void change(DataOutput data, Position at, BlockState state, BlockState over)
       throws IOException {
     data.writeInt(Math.toIntExact(at.x()));
     data.writeInt(Math.toIntExact(at.y()));

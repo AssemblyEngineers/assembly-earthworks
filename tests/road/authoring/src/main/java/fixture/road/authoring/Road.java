@@ -31,6 +31,9 @@ public final class Road implements Authoring {
             new Name("structure"), List.of(new Name("fixture_structure")), new Structure()));
     registry.solver(
         new SolverDeclaration(new Name("pier"), List.of(new Name("fixture_pier")), Pier.pier()));
+    registry.solver(
+        new SolverDeclaration(
+            new Name("clearance"), List.of(new Name("fixture_clearance")), new Clearance()));
     // An abutment saves its blocks and publishes its formation in two proposals, one member each.
     var abutment = List.of(new Name("fixture_abutment"));
     registry.solver(new SolverDeclaration(new Name("abutment"), abutment, Pier.abutment()));

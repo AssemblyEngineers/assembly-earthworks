@@ -14,8 +14,8 @@ import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.lowering.Lowerer;
 
 /// Registers a fixture road and structure that act through solved data rather than emitted forms, a
-/// pier that builds the blocks its solver chose, and an abutment that builds them as a structure an
-/// earthwork fits.
+/// pier that builds the blocks its solver chose, an abutment that builds them as a structure an
+/// earthwork fits, and a clearance that removes the plants its solver chose.
 public final class Engine implements Component, Lowerer {
   @Override
   public void register(Registry registry) {
@@ -49,6 +49,15 @@ public final class Engine implements Component, Lowerer {
             new Name("fixture_pier"),
             List.of(
                 new Member(new Name("cells"), Member.Type.POSITIONS),
+                Member.solvedDataFile(new Name("solved"))),
+            List.of(),
+            List.of(),
+            new PierLowerer(pierGround)));
+    registry.elementKind(
+        new ElementKind(
+            new Name("fixture_clearance"),
+            List.of(
+                new Member(new Name("box"), Member.Type.BOX),
                 Member.solvedDataFile(new Name("solved"))),
             List.of(),
             List.of(),

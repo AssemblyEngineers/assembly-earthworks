@@ -160,7 +160,9 @@ def accept_fixture(site, result, element, member, component):
     with acceptance_lock(site / ".ae"):
         solution = solution_update(site, stage, solved, element, member)
         updates = [solution]
-        if component == "earthworks" or (component, member) == ("roadfixture", "solved"):
+        if (component, element) == ("roadfixture", "room"):
+            require(not stores, "A clearance keeps no saved ground")
+        elif component == "earthworks" or (component, member) == ("roadfixture", "solved"):
             (store,) = stores
             updates.append(ground_update(site, stage, solved, store, element, component))
         else:
