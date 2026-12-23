@@ -1166,19 +1166,22 @@ def answer(payload):
 class AbutmentSite:
     """A road fixture site whose earthwork fits an abutment that another component builds."""
 
-    def __init__(self, ae, target, directory, road_jar):
+    def __init__(self, ae, target, directory, road_jar, families=None):
         self.ae = ae
         self.site = road_site(ae, target, directory, road_jar)
         self.registry, self.pristine = world(
             self.site,
             "stone",
             solids=(BRICKS["block"], PLANKS["block"], SAND["block"]),
-            extra={GRASS_PLANT["block"]: PLANT_FAMILY},
+            extra={GRASS_PLANT["block"]: PLANT_FAMILY, **(families or {})},
         )
+        self.grade()
+
+    def grade(self, fits="[abutment]"):
         (self.site / "grade.ae").write_text(
             "earthwork grade {\n"
             "  areas = [{ box = { min = [2,-64,2] max = [13,-52,10] } }]\n"
-            "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [abutment]\n}\n"
+            f"  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = {fits}\n}}\n"
         )
 
     def design(self, cells, opening=None, stations=ABUTMENT_STATIONS):
@@ -1234,6 +1237,8 @@ def verify_claimed_cells(runtime, target, road_jar):
     verify_built_and_moved_abutment(runtime, target, road_jar)
     verify_removed_abutment(runtime, target, road_jar)
     verify_support_left_to_the_plan(runtime, target, road_jar)
+    verify_leaf_of_a_felled_tree(runtime, target, road_jar)
+    verify_leaf_of_a_lone_structure(runtime, target, road_jar)
 
 
 def verify_support_left_to_the_plan(runtime, target, road_jar):
@@ -2384,6 +2389,139 @@ def verify_clearing_stops_at_a_vine(runtime, target, road_jar):
             road.publish(road.pristine, -61)
             assert "without support" in stop("grade", "earthworks", "earthwork")
     print("dependent clearing: stops at a leaf that a vine gives a neighbor, as the earthwork does")
+
+
+def oak_beside(x, z):
+    """An oak with a four block trunk, a leaf on each side of its top and one above it."""
+    cells = {(x, y, z): OAK_LOG for y in (-60, -59, -58, -57)}
+    for leaf in ((x - 1, -57, z), (x + 1, -57, z), (x, -57, z - 1), (x, -57, z + 1), (x, -56, z)):
+        cells[leaf] = crown_leaf(1)
+    return cells
+
+
+def tree_families():
+    """The blocks of an oak and of a vine, for a registry."""
+    leaf = {
+        "distance": [str(steps) for steps in range(1, 8)],
+        "persistent": ["false", "true"],
+        "waterlogged": ["false", "true"],
+    }
+    sides = {name: ["false", "true"] for name in VINE_SIDES}
+    return {
+        OAK_LOG["block"]: tree_block({"axis": ["x", "y", "z"]}, {"axis": "y"}),
+        OAK_LEAF["block"]: tree_block(leaf, LEAF_DEFAULT),
+        "minecraft:vine": tree_block(sides, vine(None)["properties"]),
+    }
+
+
+# A vine that hangs on the leaf west of the oak at X 11, Z 6, and on nothing else.
+STRAY_VINE = (10, -57, 7)
+# Trees about the platform, each with a leaf where the abutment first stands: the two cells of the
+# abutment, the leaf among them, what the plan that moves the abutment off it leaves there, and what
+# is found by a plan that solves over that and by the plan that then drops the abutment.
+COVERED_LEAVES = (
+    (
+        "in the slope",
+        {**oak_beside(11, 6), STRAY_VINE: vine("north")},
+        [(10, -58, 6), (10, -57, 6)],
+        (10, -57, 6),
+        AIR,
+        STANDING[:2],
+        STANDING[1:2],
+    ),
+    (
+        "under the platform",
+        oak_beside(8, 6),
+        [(7, -58, 6), (7, -57, 6)],
+        (7, -57, 6),
+        AIR,
+        STANDING[:2],
+        STANDING[1:2],
+    ),
+    (
+        "that the platform fills over",
+        {
+            **{(8, y, 6): OAK_LOG for y in (-60, -59)},
+            (7, -59, 6): crown_leaf(1),
+            (8, -58, 6): crown_leaf(1),
+        },
+        [(7, -59, 6), (7, -58, 6)],
+        (7, -59, 6),
+        DIRT,
+        STANDING,
+        (),
+    ),
+)
+
+
+def verify_leaf_of_a_felled_tree(runtime, target, road_jar):
+    """An abutment covers a leaf, the earthwork fells its tree, and the abutment moves off.
+
+    No log would hold the leaf, so the abutment gives back air. Dropping both designs still brings
+    the tree back with the leaf, and the vine on it, from the earthwork's saved ground.
+    """
+    for label, tree, cells, leaf, left, settled, dropped in COVERED_LEAVES:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar, tree_families())
+            first = changed_capture(fixture.site, fixture.pristine, tree)
+            fixture.design(cells)
+            fixture.solve_both(first)
+            _, built = fixture.plan(first)
+
+            fixture.design([(x - 1, y, z) for x, y, z in cells])
+            fixture.solve_both(built)
+            changes, moved = fixture.plan(built)
+            assert changes[leaf] == left, changes
+            solve_again_without_changes(fixture, moved, findings=settled)
+
+            fixture.design([])
+            fixture.solve_both(moved)
+            _, removed = fixture.plan(moved, findings=dropped)
+            fixture.publish(removed)
+            fixture.grade("[]")
+            result = fixture.solve("grade", "earthwork", "earthworks", removed)
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(fixture.site, result, "grade", "solved", "earthworks")
+            changes, restored = fixture.plan(removed, findings=[("AE5007", "abutment")])
+            assert restored == first, changes
+            print(f"claimed cells: a leaf {label} goes with its tree and comes back with it")
+
+
+def verify_leaf_of_a_lone_structure(runtime, target, road_jar):
+    """A structure with no earthwork under it covers a leaf and moves off.
+
+    The leaf comes back while its tree stands, and is air where somebody else has felled the tree. A
+    vine that the same person left on that leaf alone then has no support, and blocks the plan.
+    """
+    leaf = (10, -57, 6)
+    plain = oak_beside(11, 6)
+    vined = {**plain, STRAY_VINE: vine("north")}
+    felled = {cell: AIR for cell in plain if cell != leaf}
+    columns = [[(x, y, 6) for y in (-60, -59, -58, -57)] for x in (10, 9)]
+    cases = (
+        ("comes back while its tree stands", vined, {}, crown_leaf(1), ()),
+        ("is air once its tree is felled", plain, felled, AIR, ()),
+        ("leaves a vine on nothing", vined, felled, AIR, (("AE4090", "abutment"),)),
+    )
+    for label, tree, felling, left, findings in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar, tree_families())
+            (fixture.site / "grade.ae").unlink()
+
+            def build(cells, capture):
+                fixture.design(cells)
+                result = fixture.solve("abutment", "abutment", "roadfixture", capture)
+                assert result["outcome"] == "done" and not result["report"]["stops"], result
+                accept_fixture(fixture.site, result, "abutment", "solved", "roadfixture")
+
+            first = changed_capture(fixture.site, fixture.pristine, tree)
+            build(columns[0], first)
+            _, built = fixture.plan(first)
+            later = changed_capture(fixture.site, built, felling)
+            build(columns[1], later)
+            changes, _ = fixture.plan(later, findings=findings)
+            assert changes[leaf] == left, changes
+            print(f"claimed cells: a leaf that a lone abutment moves off {label}")
 
 
 def verify_planting_into_a_room(runtime, target, road_jar):
