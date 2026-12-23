@@ -1,6 +1,8 @@
 package earthworks.authoring;
 
+import java.util.Collections;
 import java.util.Set;
+import java.util.TreeSet;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.extension.api.space.BlockState;
 
@@ -25,6 +27,10 @@ public final class NaturalGround {
     NONE
   }
 
+  private static final Set<String> ROCK_IDS = VanillaTraits.qualified(Ground.ROCK);
+  private static final Set<String> SOIL_IDS = VanillaTraits.qualified(Ground.SOIL);
+  private static final Set<String> VEGETATION_IDS = vanillaVegetation();
+
   private final Set<String> natural;
 
   private NaturalGround(Set<String> natural) {
@@ -39,6 +45,36 @@ public final class NaturalGround {
     return new NaturalGround(Ground.naturalGround(SiteDefaults.extraNatural(problem)));
   }
 
+  /// The built-in rock and ore, without what a site adds.
+  ///
+  /// @return their full IDs, in alphabetical order
+  public static Set<String> rock() {
+    return ROCK_IDS;
+  }
+
+  /// The built-in soil.
+  ///
+  /// @return their full IDs, in alphabetical order
+  public static Set<String> soil() {
+    return SOIL_IDS;
+  }
+
+  /// The vanilla logs, leaves, vine and plants: [VanillaTraits#logs()], [VanillaTraits#leaves()],
+  /// [VanillaTraits#foliage()] and `minecraft:vine`.
+  ///
+  /// @return their full IDs, in alphabetical order
+  public static Set<String> vegetation() {
+    return VEGETATION_IDS;
+  }
+
+  private static Set<String> vanillaVegetation() {
+    var ids = new TreeSet<>(VanillaTraits.logs());
+    ids.addAll(VanillaTraits.leaves());
+    ids.addAll(VanillaTraits.foliage());
+    ids.add("minecraft:vine");
+    return Collections.unmodifiableSet(ids);
+  }
+
   /// Classifies one block by its ID. Its properties change nothing.
   ///
   /// A block that the site lists counts as ground even where it is a plant or a log.
@@ -50,7 +86,6 @@ public final class NaturalGround {
     if (natural.contains(block)) {
       return Ground.SOIL.contains(Ground.shortId(block)) ? Kind.SOIL : Kind.ROCK;
     }
-    boolean vanilla = block.startsWith("minecraft:");
-    return vanilla && Forest.organism(block) ? Kind.VEGETATION : Kind.NONE;
+    return VEGETATION_IDS.contains(block) ? Kind.VEGETATION : Kind.NONE;
   }
 }

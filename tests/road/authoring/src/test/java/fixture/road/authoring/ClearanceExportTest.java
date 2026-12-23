@@ -92,7 +92,7 @@ final class ClearanceExportTest {
 
   private void place(String block, int x, int y, int z) {
     Map<String, String> properties =
-        VanillaTraits.isLeaves(block)
+        VanillaTraits.leaves().contains(block)
             ? Map.of("distance", "1", "persistent", "false", "waterlogged", "false")
             : Map.of();
     world.put(new Position(x, y, z), new BlockState(block, properties));

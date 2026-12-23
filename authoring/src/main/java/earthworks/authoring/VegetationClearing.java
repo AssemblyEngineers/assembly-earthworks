@@ -359,7 +359,7 @@ public final class VegetationClearing {
       @Override
       public boolean holdsData(int x, int y, int z, String id) {
         return !Ground.air(id)
-            && (VanillaTraits.hasBlockEntity(id) || world.hasBlockEntity(x, y, z));
+            && (VanillaTraits.BLOCK_ENTITY.contains(shortId(id)) || world.hasBlockEntity(x, y, z));
       }
     };
   }

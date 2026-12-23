@@ -1,13 +1,16 @@
 package earthworks.authoring;
 
+import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 
 /// Recognizes vanilla blocks of Minecraft [#GAME_VERSION]: logs, leaves, plants and the other kinds
 /// that clearing and grading treat apart. The tables hold for that version alone. A block that a
 /// later version adds is in none of them, and neither is a block of another namespace.
 ///
-/// Each method takes a block ID such as `minecraft:oak_log`.
+/// Every ID is a full one, such as `minecraft:oak_log`, and every set is in alphabetical order.
 ///
 /// The reference input is the Engine's vanilla pack `registry-1.20.1.json`, captured with
 /// `assembly_sync` 0.1.0 and Fabric Loader 0.16.10. Its SHA-256 is
@@ -21,48 +24,43 @@ public final class VanillaTraits {
 
   private VanillaTraits() {}
 
-  /// A trunk block that felling follows. Wood and stripped logs are built blocks, not these.
+  /// The trunk blocks that felling follows. Wood and stripped logs are built blocks, not these.
   ///
-  /// @param block a block ID
-  /// @return whether it is an unstripped log
-  public static boolean isLog(String block) {
-    return LOG.contains(Ground.shortId(block));
+  /// @return their IDs
+  public static Set<String> logs() {
+    return LOG_IDS;
   }
 
-  /// A block that makes a crown and that a log can hold up.
+  /// The blocks that make a crown and that a log can hold up.
   ///
-  /// @param block a block ID
-  /// @return whether it is a leaf block
-  public static boolean isLeaves(String block) {
-    return LEAVES.contains(Ground.shortId(block));
+  /// @return their IDs
+  public static Set<String> leaves() {
+    return LEAVES_IDS;
   }
 
-  /// A plant that clearing takes: a sapling, flower, grass, mushroom, cactus, snow layer or the
-  /// like. Logs, leaves and `minecraft:vine` are not in this list, though they are vegetation too
-  /// ([NaturalGround.Kind#VEGETATION]).
+  /// The plants that clearing takes: saplings, flowers, grass, mushrooms, cactus, snow layers and
+  /// the like. Logs, leaves and `minecraft:vine` are not among them, though they are vegetation too
+  /// ([NaturalGround#vegetation()]).
   ///
-  /// @param block a block ID
-  /// @return whether it is such a plant
-  public static boolean isFoliage(String block) {
-    return FOLIAGE.contains(Ground.shortId(block));
+  /// @return their IDs
+  public static Set<String> foliage() {
+    return FOLIAGE_IDS;
   }
 
-  /// A block that water can stand in.
+  /// The blocks that have a `waterlogged` property.
   ///
-  /// @param block a block ID
-  /// @return whether the block has a `waterlogged` property
-  public static boolean isWaterloggable(String block) {
-    return WATERLOGGABLE.contains(Ground.shortId(block));
+  /// @return their IDs
+  public static Set<String> waterloggable() {
+    return WATERLOGGABLE_IDS;
   }
 
-  /// Such a block holds data that a block state cannot give back, so no plan may overwrite it. A
-  /// solver also has the capture's own answer, `SnapshotWorld.hasBlockEntity`, which covers other
-  /// namespaces.
+  /// The blocks with a block entity, which hold data that a block state cannot give back, so no
+  /// plan may overwrite one. A solver also has the capture's own answer,
+  /// `SnapshotWorld.hasBlockEntity`, which covers other namespaces.
   ///
-  /// @param block a block ID
-  /// @return whether the block has a block entity
-  public static boolean hasBlockEntity(String block) {
-    return BLOCK_ENTITY.contains(Ground.shortId(block));
+  /// @return their IDs
+  public static Set<String> blockEntities() {
+    return BLOCK_ENTITY_IDS;
   }
 
   /// The default properties of the rock and soil that have any, such as `snowy` of a grass block.
@@ -284,6 +282,21 @@ public final class VanillaTraits {
           grass fern dandelion poppy blue_orchid allium azure_bluet red_tulip orange_tulip
           white_tulip pink_tulip oxeye_daisy cornflower lily_of_the_valley dead_bush
           """);
+
+  private static final Set<String> LOG_IDS = qualified(LOG);
+  private static final Set<String> LEAVES_IDS = qualified(LEAVES);
+  private static final Set<String> FOLIAGE_IDS = qualified(FOLIAGE);
+  private static final Set<String> WATERLOGGABLE_IDS = qualified(WATERLOGGABLE);
+  private static final Set<String> BLOCK_ENTITY_IDS = qualified(BLOCK_ENTITY);
+
+  /// A table's IDs with the vanilla namespace, as an unmodifiable set in alphabetical order.
+  static SortedSet<String> qualified(Set<String> table) {
+    var ids = new TreeSet<String>();
+    for (String id : table) {
+      ids.add("minecraft:" + id);
+    }
+    return Collections.unmodifiableSortedSet(ids);
+  }
 
   private static Set<String> ids(String table) {
     return Set.of(table.trim().split("\\s+"));
