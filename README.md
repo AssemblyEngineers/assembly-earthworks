@@ -621,9 +621,9 @@ checks its own list. To tell the site's additions from built-in rock, look in
 `NaturalGround.rock()`, `soil()` and `vegetation()` give the built-in tables, and
 [`VanillaTraits`](authoring/src/main/java/earthworks/authoring/VanillaTraits.java) gives the
 logs, leaves, plants, waterloggable blocks, block entities and the default properties of
-terrain. They hold full IDs, such as `minecraft:stone`, in alphabetical order, and need no
-solve, so a dependent's tests can read them. The tables are those of Minecraft 1.20.1,
-`VanillaTraits.GAME_VERSION`.
+terrain. The trees that an earthwork plants are made of `logs()` and `leaves()`. The tables hold
+full IDs, such as `minecraft:stone`, in alphabetical order, and need no solve, so a dependent's
+tests can read them. They are those of Minecraft 1.20.1, `VanillaTraits.GAME_VERSION`.
 
 ### Compatibility
 
