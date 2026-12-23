@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// An embankment is built over plants and trees, and an opening then goes through it, as when a
@@ -1186,5 +1187,92 @@ final class OpeningHistoryTest {
     world.fitFormations(givingBack(7, found));
     plan();
     assertFirstGroundAgain();
+  }
+
+  /// What takes the earthwork's permission to write a cell, how it is lifted again, and how the
+  /// stop names it.
+  private enum Limit {
+    AREA("No Area covers"),
+    KEEP("Keep area 1"),
+    PROTECTION("Site protection");
+
+    private final String reason;
+
+    Limit(String reason) {
+      this.reason = reason;
+    }
+  }
+
+  /// Puts the cells of `covered` out of the earthwork's reach. The Area that replaces the site's
+  /// stops short of their column.
+  private void limit(Limit limit, Box covered) {
+    switch (limit) {
+      case AREA ->
+          world.limitAreaTo(
+              new Box(new Position(0, 0, 0), new Position(covered.min().x() - 1, 12, 10)));
+      case KEEP -> world.keep(covered);
+      case PROTECTION -> world.protect(covered);
+    }
+  }
+
+  private void liftLimits() {
+    world.limitAreaTo(new Box(new Position(0, 0, 0), new Position(10, 12, 10)));
+    world.keep(List.of());
+    world.clearProtections();
+  }
+
+  /// Fills over a plant, builds a brick in the lower cell and drops the road, which empties the
+  /// upper cell. Returns what the structure found.
+  private BlockState emptyTheUpperCell(String plant) throws Exception {
+    var blocks =
+        plant.equals("sugar_cane")
+            ? List.of(originalState("minecraft:sugar_cane"), originalState("minecraft:sugar_cane"))
+            : List.of(half(plant, "lower"), half(plant, "upper"));
+    stack(6, blocks);
+    fit(embankment());
+    plan();
+    var found = build(embankment(), 6);
+    world.fitFormations(holding(6, found));
+    plan();
+    return found;
+  }
+
+  /// The waiting cell is air already, so a later solve writes nothing there and may leave it be.
+  @ParameterizedTest
+  @CsvSource({
+    "AREA, sugar_cane",
+    "KEEP, sugar_cane",
+    "PROTECTION, sugar_cane",
+    "AREA, tall_grass",
+    "KEEP, tall_grass",
+    "PROTECTION, tall_grass"
+  })
+  void emptiedCellNeedsNoPermissionToWait(Limit limit, String plant) throws Exception {
+    var found = emptyTheUpperCell(plant);
+    limit(limit, new Box(new Position(5, 6, 5), new Position(5, 7, 5)));
+
+    assertNothingNew();
+
+    assertEquals(Ground.AIR, at(new Position(5, 7, 5)));
+    liftLimits();
+    world.fitFormations(givingBack(6, found));
+    plan();
+    assertFirstGroundAgain();
+  }
+
+  /// The emptying of the upper cell is rolled back, so the fill stands there to be removed.
+  @ParameterizedTest
+  @EnumSource(Limit.class)
+  void waitingCellThatStillHoldsFillNeedsPermission(Limit limit) throws Exception {
+    emptyTheUpperCell("sugar_cane");
+    var waiting = new Position(5, 7, 5);
+    world.captureState(waiting, plans.getLast().get(waiting));
+    limit(limit, new Box(waiting, waiting));
+
+    var stop = stop();
+
+    assertTrue(stop.reason().contains(limit.reason), stop::reason);
+    assertTrue(stop.reason().contains("history write"), stop::reason);
+    assertEquals(new Box(waiting, waiting), stop.box());
   }
 }

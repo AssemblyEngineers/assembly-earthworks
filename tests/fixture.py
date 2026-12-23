@@ -1758,9 +1758,9 @@ def verify_plant_a_structure_splits(runtime, target, road_jar):
 
     A road is raised over tall grass, or opens a cave under itself where tall grass and sugar cane
     stand. A structure is built where part of a plant was, and the road is dropped. The part that
-    cannot stand without the held one stays out. Once the structure goes too, the plant comes back
-    whole and the ground is as it first was. The pinned Engine refuses a plan that leaves half of a
-    two-block plant.
+    cannot stand without the held one stays out, and may wait outside every Area. Once the structure
+    goes too, the plant comes back whole and the ground is as it first was. The pinned Engine
+    refuses a plan that leaves half of a two-block plant.
     """
     # Each case names the structure's cells and the cell that has to stay empty. A post beside the
     # tall grass under the fill holds up the brick in the upper half's cell once the fill has gone.
@@ -1780,12 +1780,15 @@ def verify_plant_a_structure_splits(runtime, target, road_jar):
         with tempfile.TemporaryDirectory() as tmp:
             road = RaisedRoad(runtime / "ae", target, Path(tmp), road_jar, plants, ground_y)
             road.publish(road.pristine, -57, openings, -60 if openings else None)
-            _plan_split_plant(road, cells, emptied)
+            _plan_split_plant(road, cells, emptied, narrowed="sugar cane" in label)
             print("split plant:", label, "comes back whole once the structure goes")
 
 
-def _plan_split_plant(road, cells, emptied):
-    """Builds a structure in `cells` over a road's earthwork, drops the road and then removes it."""
+def _plan_split_plant(road, cells, emptied, narrowed):
+    """Builds a structure in `cells` over a road's earthwork, drops the road and then removes it.
+
+    Where `narrowed` is set, the Area also leaves the plant for a while before the structure goes.
+    """
     grade = road.site / "grade.ae"
     structure = [list(cell) for cell in cells]
 
@@ -1823,6 +1826,14 @@ def _plan_split_plant(road, cells, emptied):
     dropped = changed_capture(road.site, built, changes)
     build(dropped, structure)
     assert plan(dropped) == {}
+
+    if narrowed:
+        # The waiting cell holds air, so the solve writes nothing there and may leave it outside.
+        whole = grade.read_text()
+        west = "areas = [{ box = { min = [0,-64,0] max = [5,-44,15] } }]"
+        grade.write_text(re.sub(r"areas = \[.*\]", west, whole))
+        assert plan(dropped) == {}
+        grade.write_text(whole)
 
     build(dropped, [])
     changes = plan(dropped)
