@@ -1,0 +1,366 @@
+package earthworks.authoring;
+
+import static earthworks.authoring.Forest.crown;
+import static earthworks.authoring.Forest.log;
+import static earthworks.authoring.Ground.cell;
+import static earthworks.authoring.Ground.key;
+import static earthworks.authoring.Ground.shortId;
+
+import earthworks.authoring.Forest.ForestCell;
+import earthworks.authoring.Forest.Tree;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableSet;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Predicate;
+import org.assemblyengine.authoring.api.Problem;
+import org.assemblyengine.authoring.api.SnapshotWorld;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+
+/// Clears the trees and plants that stand where a dependent's structure needs room, by the rules
+/// that an earthwork follows in an [opening][Formation.Opening]. It reads the capture of the solve
+/// and changes nothing: it returns the blocks for the dependent's own lowerer to remove.
+///
+/// A tree is the logs of one kind that touch face to face, with the leaves and vines that are
+/// nearest to them. A tree with a log, leaf or vine in a cell to clear is felled whole, so a crown
+/// that only reaches into those cells takes its trunk too, and one that hangs wholly above or
+/// beside them stays. Leaves that a standing tree holds up stay. A plant in a cell to clear goes
+/// whole: both halves of a two-block plant, or the whole column of bamboo, cactus, sugar cane, cave
+/// vines or a big dripleaf.
+///
+/// Only the vegetation of Minecraft [VanillaTraits#GAME_VERSION] is known. Every other block in a
+/// cell to clear is left to the caller, as is one that the site counts as natural ground, a plant
+/// that `extra_natural` lists included.
+public final class VegetationClearing {
+  /// One block to remove.
+  ///
+  /// @param cell the block's cell
+  /// @param predecessor the state that the solve captured there, which the removal should guard
+  public record Clear(Position cell, BlockState predecessor) {}
+
+  /// Far enough to read every block of a tree that can be felled, and every log that can hold up
+  /// one of its leaves.
+  private static final int READ_REACH = Forest.MAX_CLEAR_REACH + Forest.LEAF_SUPPORT_DISTANCE + 1;
+
+  private static final BlockState AIR = new BlockState(Ground.AIR, Map.of());
+
+  private static final Forest.Wording WORDING =
+      new Forest.Wording(
+          "This tree cannot be cleared whole, because part of it lies beyond Site bounds or more"
+              + " than "
+              + READ_REACH
+              + " columns from the cells to clear. Details: tree crosses capture edge.",
+          "Clearing this tree would reach outside Site bounds, into a protection or into existing"
+              + " water. Details: tree reaches water, protection or site edge at ");
+
+  private final SnapshotWorld world;
+  private final Box bounds;
+  private final List<Box> protections;
+  private final Predicate<Position> own;
+  private final NaturalGround ground;
+  private final Forest forest;
+  private final NavigableSet<ForestCell> needed = new TreeSet<>();
+  private final NavigableSet<ForestCell> cleared = new TreeSet<>();
+  private final NavigableSet<Long> neededColumns = new TreeSet<>();
+  private final Map<Long, Boolean> columnsRead = new HashMap<>();
+
+  private VegetationClearing(Problem problem, Predicate<Position> own) {
+    world = problem.world();
+    bounds = problem.bounds();
+    protections = problem.protections();
+    this.own = own;
+    ground = NaturalGround.read(problem);
+    forest = new Forest(forestBlocks());
+  }
+
+  /// Plans the removals that leave the cells free of vegetation, for a structure that has no blocks
+  /// standing yet.
+  ///
+  /// @param problem the dependent's solve
+  /// @param cells the cells that the structure needs free of vegetation, in any order
+  /// @return the blocks to remove, ordered by X, then Z, then Y, which can lie outside `cells`
+  /// @throws Refusal as [#plan(Problem, Collection, Predicate)] does
+  public static List<Clear> plan(Problem problem, Collection<Position> cells) {
+    return plan(problem, cells, _ -> false);
+  }
+
+  /// Plans the removals that leave the cells free of vegetation, reading the structure's own blocks
+  /// as air. A structure of logs or leaves passes the cells that it has built, so that it is not
+  /// felled as a tree.
+  ///
+  /// The reason of a refusal names no member. Add one with [Refusal#at] before you return
+  /// [Refusal#stopped()].
+  ///
+  /// @param problem the dependent's solve
+  /// @param cells the cells that the structure needs free of vegetation, in any order
+  /// @param own whether a cell holds a block of this structure. It may be asked about any cell
+  ///   within 32 columns of `cells`, inside the Site bounds or just past them
+  /// @return the blocks to remove, ordered by X, then Z, then Y, which can lie outside `cells`
+  /// @throws Refusal if a cell lies outside the Site bounds, the capture misses a block that is
+  ///   needed, or some vegetation in a cell cannot be taken: a tree that is incomplete, too large,
+  ///   reaches too far or stands against a block that can hold data, leaves that a standing tree
+  ///   holds up or whose trunk was not found, or a plant or tree that touches water or a protection
+  public static List<Clear> plan(
+      Problem problem, Collection<Position> cells, Predicate<Position> own) {
+    var clearing = new VegetationClearing(problem, own);
+    clearing.need(cells);
+    clearing.read();
+    clearing.fellTrees();
+    clearing.takePlants();
+    clearing.requireAllTaken();
+    return clearing.clears();
+  }
+
+  private void need(Collection<Position> cells) {
+    for (Position at : cells) {
+      if (!Ground.contains(bounds, at.x(), at.y(), at.z())) {
+        throw new Refusal(
+            "The cell to clear at X "
+                + at.x()
+                + ", Y "
+                + at.y()
+                + ", Z "
+                + at.z()
+                + " is outside Site bounds.",
+            new Box(at, at));
+      }
+      var position =
+          new ForestCell(Math.toIntExact(at.x()), Math.toIntExact(at.y()), Math.toIntExact(at.z()));
+      needed.add(position);
+      neededColumns.add(key(position.x(), position.z()));
+    }
+  }
+
+  /// Captures the plants in the cells to clear and every log, leaf and vine that joins them. A tree
+  /// is grouped with its neighbors only through blocks that touch face to face, so this reads the
+  /// same trees as a survey of the whole neighborhood.
+  private void read() {
+    var frontier = new ArrayDeque<ForestCell>();
+    var seen = new HashSet<ForestCell>();
+    for (ForestCell position : needed) {
+      String block = block(position.x(), position.y(), position.z());
+      forest.capture(position.x(), position.y(), position.z(), block);
+      if (partOfTree(block) && seen.add(position)) {
+        frontier.add(position);
+      }
+    }
+
+    while (!frontier.isEmpty()) {
+      ForestCell from = frontier.remove();
+      for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
+        ForestCell next = from.step(direction);
+        if (!inReach(next) || seen.contains(next)) {
+          continue;
+        }
+        String block = block(next.x(), next.y(), next.z());
+        if (partOfTree(block)) {
+          seen.add(next);
+          forest.capture(next.x(), next.y(), next.z(), block);
+          frontier.add(next);
+        }
+      }
+    }
+    forest.partition();
+  }
+
+  private static boolean partOfTree(String block) {
+    return log(block) || crown(block);
+  }
+
+  /// Whether a block in a cell has to go: it is vegetation that the site does not count as ground.
+  private boolean obstructs(ForestCell position) {
+    String block = forest.capturedVegetation.get(position);
+    return needed.contains(position)
+        && block != null
+        && ground.kindOf(new BlockState(block, Map.of())) == NaturalGround.Kind.VEGETATION;
+  }
+
+  /// Fells every tree that has a part in a cell to clear, leaving the leaves that others hold up.
+  private void fellTrees() {
+    var obstructed = new HashMap<Tree, Set<Long>>();
+    for (Tree tree : forest.trees) {
+      for (ForestCell position : tree.cells()) {
+        if (obstructs(position)) {
+          obstructed
+              .computeIfAbsent(tree, _ -> new HashSet<>())
+              .add(key(position.x(), position.z()));
+        }
+      }
+    }
+
+    var supported = forest.protectedLeaves(obstructed.keySet());
+    for (Tree tree : forest.trees) {
+      Set<Long> columns = obstructed.get(tree);
+      if (columns == null) {
+        continue;
+      }
+      String reason = Forest.refusalToFell(tree, supported, columns, this::untouchable, WORDING);
+      if (reason != null) {
+        ForestCell root = tree.root;
+        throw new Refusal(reason, cell(root.x(), root.y(), root.z()));
+      }
+      for (ForestCell position : tree.cells()) {
+        if (!supported.contains(position)) {
+          cleared.add(position);
+        }
+      }
+    }
+  }
+
+  private boolean untouchable(ForestCell position) {
+    return !writable(position) || wet(position);
+  }
+
+  /// Takes each plant that is in a cell to clear and belongs to no tree, whole.
+  private void takePlants() {
+    for (var entry : forest.capturedVegetation.entrySet()) {
+      ForestCell position = entry.getKey();
+      if (forest.treeByCell.containsKey(position) || !obstructs(position)) {
+        continue;
+      }
+      if (crown(entry.getValue())) {
+        throw refuse(
+            "These leaves or vines cannot be cleared, because no trunk of theirs was found."
+                + " Details: cannot remove crown without captured trunk.",
+            position);
+      }
+      var plant = new ArrayList<ForestCell>();
+      plant.add(position);
+      plant.addAll(Landscape.restOfPlant(position, this::state));
+      for (ForestCell part : plant) {
+        if (!writable(part)) {
+          throw refuse(
+              "Clearing this plant would reach outside Site bounds or into a protection.", part);
+        }
+        if (wet(part)) {
+          throw refuse("This plant holds or touches water, so it cannot be cleared.", part);
+        }
+        cleared.add(part);
+      }
+    }
+  }
+
+  private void requireAllTaken() {
+    for (ForestCell position : needed) {
+      if (obstructs(position) && !cleared.contains(position)) {
+        throw refuse(
+            "A standing tree holds up the leaves here, so they stay. Details: supported leaves in a"
+                + " cell to clear.",
+            position);
+      }
+    }
+  }
+
+  private List<Clear> clears() {
+    var clears = new ArrayList<Clear>(cleared.size());
+    for (ForestCell position : cleared) {
+      var at = new Position(position.x(), position.y(), position.z());
+      clears.add(new Clear(at, state(position)));
+    }
+    return List.copyOf(clears);
+  }
+
+  private boolean writable(ForestCell position) {
+    if (!Ground.contains(bounds, position.x(), position.y(), position.z())) {
+      return false;
+    }
+    for (Box box : protections) {
+      if (Ground.contains(box, position.x(), position.y(), position.z())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Water at a block, in it or, for a block that can be waterlogged, against one of its faces.
+  private boolean wet(ForestCell position) {
+    BlockState state = state(position);
+    if (Ground.fluid(state.block()) || "true".equals(state.properties().get("waterlogged"))) {
+      return true;
+    }
+    if (!VanillaTraits.WATERLOGGABLE.contains(shortId(state.block()))) {
+      return false;
+    }
+    for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
+      ForestCell next = position.step(direction);
+      if (Ground.fluid(block(next.x(), next.y(), next.z()))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean inReach(ForestCell position) {
+    return Ground.contains(bounds, position.x(), position.y(), position.z())
+        && columnsRead.computeIfAbsent(
+            key(position.x(), position.z()), _ -> nearNeeded(position.x(), position.z()));
+  }
+
+  /// Column keys sort by X, then Z, so each X in reach is one range of them.
+  private boolean nearNeeded(int x, int z) {
+    for (int nearX = x - READ_REACH; nearX <= x + READ_REACH; nearX++) {
+      Long column = neededColumns.ceiling(key(nearX, z - READ_REACH));
+      if (column != null && column <= key(nearX, z + READ_REACH)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private String block(int x, int y, int z) {
+    if (own.test(new Position(x, y, z))) {
+      return Ground.AIR;
+    }
+    try {
+      return world.block(x, y, z);
+    } catch (IllegalStateException unknown) {
+      throw missing(unknown, x, y, z);
+    }
+  }
+
+  /// The exact captured state, which the solve records as one of its inputs.
+  private BlockState state(ForestCell position) {
+    if (own.test(new Position(position.x(), position.y(), position.z()))) {
+      return AIR;
+    }
+    try {
+      return world.blockState(position.x(), position.y(), position.z());
+    } catch (IllegalStateException unknown) {
+      throw missing(unknown, position.x(), position.y(), position.z());
+    }
+  }
+
+  private static Refusal missing(IllegalStateException unknown, int x, int y, int z) {
+    return new Refusal(
+        "The ground capture is missing a block needed to clear vegetation. Details: "
+            + unknown.getMessage(),
+        cell(x, y, z));
+  }
+
+  private static Refusal refuse(String reason, ForestCell position) {
+    return new Refusal(reason, cell(position.x(), position.y(), position.z()));
+  }
+
+  private Forest.Blocks forestBlocks() {
+    return new Forest.Blocks() {
+      @Override
+      public String read(int x, int y, int z) {
+        return block(x, y, z);
+      }
+
+      @Override
+      public boolean holdsData(int x, int y, int z, String id) {
+        return !Ground.air(id)
+            && (VanillaTraits.hasBlockEntity(id) || world.hasBlockEntity(x, y, z));
+      }
+    };
+  }
+}

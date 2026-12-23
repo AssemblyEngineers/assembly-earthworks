@@ -71,6 +71,7 @@ final class CapturedWorld {
   private final List<ElementAreaPath> peerAreas = new ArrayList<>();
   private final Map<String, Object> members = new HashMap<>();
   private Position uncapturedColumn;
+  private final Set<Position> dataCells = new HashSet<>();
   // The plain's grass top is at 5; a pad at 7 requires two layers of fill.
   static final int GRASS_TOP = 5;
   private static final int PAD_TOP = GRASS_TOP + 2;
@@ -290,7 +291,9 @@ final class CapturedWorld {
         var position = new Position((int) at[0], (int) at[1], (int) at[2]);
         yield capturedStates.getOrDefault(position, originalState(id));
       }
-      case "hasBlockEntity" -> VanillaTraits.BLOCK_ENTITY.contains(Ground.shortId(id));
+      case "hasBlockEntity" ->
+          VanillaTraits.BLOCK_ENTITY.contains(Ground.shortId(id))
+              || dataCells.contains(new Position((int) at[0], (int) at[1], (int) at[2]));
       case "biome" -> throw new IllegalStateException("missing biome");
       default -> throw new AssertionError(method);
     };
@@ -515,6 +518,11 @@ final class CapturedWorld {
 
   void captureBlock(Position cell, String block) {
     blocks.put(cell, block);
+  }
+
+  /// Makes a block of any namespace hold data.
+  void holdData(Position cell) {
+    dataCells.add(cell);
   }
 
   void captureTreeWithNest() {
