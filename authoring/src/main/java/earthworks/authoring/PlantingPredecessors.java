@@ -27,10 +27,7 @@ final class PlantingPredecessors {
       var cell = placement.getKey();
       var column = accepted.columns.get(Ground.key(cell.x(), cell.z()));
       var write = column == null ? null : column.writes().get(cell.y());
-      // Only a log or leaf takes a state from its neighbors.
-      if (write != null
-          && Forest.vanillaTreeBlock(placement.getValue())
-          && write.target().block().equals(placement.getValue())) {
+      if (write != null && write.target().block().equals(placement.getValue())) {
         var target = write.target();
         var state =
             target.properties().isEmpty()

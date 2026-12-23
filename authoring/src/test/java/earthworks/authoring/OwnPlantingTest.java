@@ -261,6 +261,21 @@ final class OwnPlantingTest {
     assertRollsBack(plans);
   }
 
+  /// The planted block in another state is not what the solve placed.
+  @Test
+  void plantedLogTurnedOnItsSideStopsTheCut() throws Exception {
+    plantedOnATallPlant("oak_log");
+    var planted = new Position(4, 7, 4);
+    world.captureState(planted, new BlockState("minecraft:oak_log", Map.of("axis", "x")));
+
+    platform(3);
+    world.replantNothing();
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    assertEquals(Ground.cell(4, 7, 4), stop.box());
+  }
+
   /// Leaves stand where the trunk of the first tree did.
   @Test
   void loweringThePlatformRemovesLeavesPlantedWhereALogStood() throws Exception {

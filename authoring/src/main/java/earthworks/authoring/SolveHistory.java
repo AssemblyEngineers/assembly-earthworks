@@ -378,7 +378,6 @@ final class SolveHistory {
     var original = column.original(cell.y());
     var standing = asRecorded(rules, cell, original, capturedState(cell), placed);
     return !Ground.air(standing.block())
-        && !Ground.fluid(standing.block())
         && !isOriginal(rules, original, standing)
         && isRecorded(rules, cell, original, standing, placed);
   }
