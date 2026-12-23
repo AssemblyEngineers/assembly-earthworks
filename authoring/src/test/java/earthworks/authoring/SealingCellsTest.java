@@ -465,6 +465,42 @@ final class SealingCellsTest {
       assertEquals(WATER, changed.get(new Position(4, BED_Y + 1, 5)));
     }
 
+    /// A culvert's base slab fills a cave under the channel's bed, with ground above it. The road's
+    /// fill stands higher still.
+    @Test
+    void aSlabInACaveUnderTheOpeningCarriesTheWater() throws Exception {
+      for (int y = 2; y <= BED_Y; y++) {
+        world.captureBlock(4, y, 5, Ground.AIR);
+      }
+      var road = road();
+      road.hold(4, 5, 2, BED_Y, AIR).seal(4, 5, 2, BED_Y);
+      fit(road);
+
+      var changed = applied();
+
+      assertEquals(SAND, changed.get(new Position(4, BED_Y, 5)));
+      assertFalse(changed.containsKey(new Position(4, 2, 5)));
+      assertEquals(WATER, changed.get(new Position(4, BED_Y + 1, 5)));
+    }
+
+    /// The ground stands a block higher all over, so the road's fill copies soil deep enough to
+    /// reach the notch under the top source block.
+    @Test
+    void aHeadwallClosesANotchUnderHigherGround() throws Exception {
+      for (int x = 0; x <= 10; x++) {
+        for (int z = 0; z <= 10; z++) {
+          world.captureBlock(x, LEVEL + 1, z, "minecraft:dirt");
+        }
+      }
+      world.captureBlock(3, LEVEL, 5, Ground.AIR);
+      world.captureBlock(3, LEVEL, 6, Ground.AIR);
+      fit(headwall(road(), LEVEL, LEVEL));
+
+      var changed = applied();
+
+      assertEquals(WATER, changed.get(new Position(4, LEVEL, 5)));
+    }
+
     @Test
     void aSealingCellInAnOpeningStops() throws Exception {
       var road = road();
@@ -528,6 +564,29 @@ final class SealingCellsTest {
       var changed = applied();
 
       assertEquals("minecraft:dirt", changed.get(new Position(5, 6, 5)));
+    }
+
+    /// Takes the dirt under the grass of one column, which the platform's fill then covers.
+    private void hollow() {
+      world.captureBlock(5, 4, 5, Ground.AIR);
+    }
+
+    @Test
+    void aFillOverASealedCaveNeedsNoWaterBody() throws Exception {
+      hollow();
+      fit(platform(6, 4));
+
+      var changed = applied();
+
+      assertEquals("minecraft:stone", changed.get(new Position(5, 4, 5)));
+    }
+
+    @Test
+    void aFillOverAHeldCaveStillStops() throws Exception {
+      hollow();
+      fit(ClaimedCellsTest.platform(6).hold(5, 5, 4, 4, AIR));
+
+      assertStops("would fill part of an existing cave", 5, 4, 5);
     }
 
     @Test
