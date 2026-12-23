@@ -746,6 +746,12 @@ final class Ground implements HistoryRules, Forest.Blocks {
         && !includesCell(protectedBoxes, worldX[column], y, worldZ[column]);
   }
 
+  /// Whether a structure's sealing cell stands here for this earthwork, which takes one only inside
+  /// an Area.
+  boolean sealed(int column, int y) {
+    return areaNumberAt(column, y) > 0 && claims.seals(worldX[column], y, worldZ[column]);
+  }
+
   boolean withinAreas(int x, int y, int z) {
     int column = at(x, z);
     return column >= 0 && areaNumberAt(column, y) > 0;

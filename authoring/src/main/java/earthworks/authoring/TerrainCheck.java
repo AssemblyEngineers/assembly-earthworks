@@ -575,7 +575,8 @@ final class TerrainCheck {
     }
     if (y != surveyedGround.intactTopY[column]
         && (y <= surveyedGround.minY
-            || !surveyedGround.natural.contains(blocks[y - 1 - surveyedGround.minY]))) {
+            || !surveyedGround.natural.contains(blocks[y - 1 - surveyedGround.minY])
+                && !surveyedGround.sealed(column, y - 1))) {
       throw surveyedGround.stop("The changed surface has no solid ground beneath it.", column, y);
     }
   }

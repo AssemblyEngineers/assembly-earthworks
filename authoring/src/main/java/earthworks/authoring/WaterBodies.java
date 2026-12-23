@@ -252,11 +252,11 @@ final class WaterBodies {
         requireHoldingOpening(shape, body, i, rules, footprint);
       }
 
-      boolean unsupportedBed = !isKnownSealingBlock(surveyedGround.block(i, bedTopY));
-      if (unsupportedBed || !isKnownSealingBlock(surveyedGround.block(i, bedTopY - 1))) {
-        throw gapUnderBed(body, i, unsupportedBed ? bedTopY : bedTopY - 1);
-      }
+      requireBed(body, i);
       for (int y = bedTopY; y <= Math.max(sourceTopY, surveyedGround.intactTopY[i]); y++) {
+        if (y > bedTopY && y <= sourceTopY && surveyedGround.sealed(i, y)) {
+          throw floodedSeal(body, i, y);
+        }
         if (surveyedGround.waterAt(surveyedGround.worldX[i], y, surveyedGround.worldZ[i])) {
           throw surveyedGround.stop(
               "Digging the bed for "
@@ -271,6 +271,37 @@ final class WaterBodies {
       bodyByBedColumn[i] = body;
       surveyBanks(footprint, body, i);
     }
+  }
+
+  /// Requires ground or a structure's footing in the two cells under the water. A footing that
+  /// stands higher than the ground must reach down to it, since Earthworks fills no void under one.
+  private void requireBed(Body body, int column) {
+    int bedTopY = body.bedTopY;
+    for (int y = bedTopY; y >= bedTopY - 1; y--) {
+      if (!surveyedGround.sealed(column, y)
+          && !isKnownSealingBlock(surveyedGround.block(column, y))) {
+        throw gapUnderBed(body, column, y);
+      }
+    }
+    for (int y = bedTopY - 2; y > surveyedGround.intactTopY[column]; y--) {
+      if (!surveyedGround.sealed(column, y)) {
+        throw gapUnderBed(body, column, y);
+      }
+    }
+  }
+
+  /// A sealing cell is a bank or a bed, never a place for water.
+  private Refusal floodedSeal(Body body, int column, int y) {
+    return surveyedGround
+        .stop(
+            "Water body points for "
+                + body.name.text()
+                + " would put water at Y "
+                + y
+                + " in a cell that a structure fills to seal water.",
+            column,
+            y)
+        .at(body.subject("points"));
   }
 
   /// Lets a channel cross a fitted column only through an opening that holds it, and stops the job
@@ -502,17 +533,22 @@ final class WaterBodies {
   ///
   /// Gaps and cells already lined end a run. Gaps are left open for containment to reject: lining
   /// may replace an existing face but may not build a missing bank.
+  ///
+  /// A bed on a structure's footing is the exception. The shore goes into its sealing cells, from
+  /// the ground up to the bed, as into any cell that a structure holds, and its blocks win there.
   List<Run> lining(int column, int target) {
     Body bed = bodyByBedColumn[column];
     boolean isBed = bed != null;
     Body body = isBed ? bed : bodyByBankColumn[column];
-    int low = isBed ? target : body.bedTopY + 1;
+    int low = isBed ? Math.min(target, surveyedGround.intactTopY[column] + 1) : body.bedTopY + 1;
     int high = isBed ? target : Math.min(target, body.sourceTopY + 1);
     var runs = new ArrayList<Run>();
     int start = low;
     for (int y = low; y <= high; y++) {
       String block = surveyedGround.block(column, y);
-      if (isKnownSealingBlock(block) && !block.equals(body.shore.block())) {
+      boolean natural = isKnownSealingBlock(block);
+      boolean footing = isBed && !natural && surveyedGround.sealed(column, y);
+      if (footing || natural && !block.equals(body.shore.block())) {
         continue;
       }
       if (y > start) {
@@ -542,9 +578,14 @@ final class WaterBodies {
     return cells;
   }
 
-  /// A falling face seals only when its uninterrupted stack reaches non-falling ground.
+  /// A falling face seals only when its uninterrupted stack reaches non-falling ground, or a
+  /// sealing cell. Containment does not ask what stands in a sealing cell: the structure's promise
+  /// is for the block it builds there, so a planned one and a built one answer alike.
   private boolean stableSeal(String[][] reconstructedCells, int column, int y) {
     for (int i = y - surveyedGround.minY; i >= 0; i--) {
+      if (surveyedGround.sealed(column, surveyedGround.minY + i)) {
+        return true;
+      }
       String id = observedSealBlock(reconstructedCells, column, surveyedGround.minY + i);
       if (!isKnownSealingBlock(id)) {
         return false;
@@ -649,7 +690,9 @@ final class WaterBodies {
     String[] bedColumn = reconstructedCells[column];
     int bedYOffset = body.bedTopY - surveyedGround.minY;
     if (!stableSeal(reconstructedCells, column, body.bedTopY)
-        || !isKnownSealingBlock(observedSealBlock(reconstructedCells, column, body.bedTopY - 1))) {
+        || !surveyedGround.sealed(column, body.bedTopY - 1)
+            && !isKnownSealingBlock(
+                observedSealBlock(reconstructedCells, column, body.bedTopY - 1))) {
       throw gapUnderBed(body, column, body.bedTopY);
     }
     if (!body.shore.block().equals(bedColumn[bedYOffset])) {

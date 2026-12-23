@@ -59,6 +59,7 @@ final class EarthworkSolver implements Solver {
 
       var rules = new Grade(ground, element);
       var fitted = applyFittedFormations(fits, ground, rules);
+      requireSealsOutsideClearSpace(fits, ground, rules);
       int[] candidate = prepareSurface(problem, element, ground, rules, fitted.geometry());
       var check = new TerrainCheck(ground, rules);
       job.progress(RULES_COMPLETE, TOTAL_PHASES);
@@ -160,6 +161,27 @@ final class EarthworkSolver implements Solver {
       outsideReports.add(outside.get().report(fit.row(), name));
     }
     return new Fitted(geometry, outsideReports);
+  }
+
+  /// Stops at a sealing cell that a formation also keeps clear, in an opening or in the clearance
+  /// above a column, whether or not this earthwork has water. Every formation is installed by now,
+  /// so one may contradict another.
+  private static void requireSealsOutsideClearSpace(
+      List<FitReader.Saved> fits, Ground ground, Grade rules) {
+    for (var saved : fits) {
+      for (var claim : saved.claims()) {
+        int column = ground.at(claim.x(), claim.z());
+        if (column < 0 || !claim.sealing()) {
+          continue;
+        }
+        int toY = Math.min(claim.toY(), ground.maxY);
+        for (int y = Math.max(claim.fromY(), ground.minY); y <= toY; y++) {
+          if (ground.sealed(column, y)) {
+            rules.requireSolidSeal(column, y, saved.fit().subject(ground));
+          }
+        }
+      }
+    }
   }
 
   /// Repairs and smooths intact ground, shapes the land, then pins basin beds to that candidate.
