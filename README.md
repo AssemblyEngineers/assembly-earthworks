@@ -540,7 +540,9 @@ block ID, so that a block that changed after the solve is left alone.
   finding names it, as after an opening. Where a leaf of its crown does touch a felled piece,
   that was its hold on the ground: `Problem.stranded` names the leaves as without support, and
   an earthwork over the same cells stops for them.
-- Leaves that a standing tree holds up stay. The solve stops if one of them is in your cells.
+- Leaves that a standing tree holds up stay. The solve stops if one of them is in your cells,
+  and names it and the trunk that holds it, unless you
+  [ask for the crown to be cut](#cut-the-crowns-of-standing-trees).
 - A plant in your cells goes whole: both halves of a two-block plant, or the whole column of
   bamboo, cactus, sugar cane, cave vines or a big dripleaf with its stem.
 - Every other block in your cells is left to you. That includes the blocks that the site counts
@@ -596,6 +598,8 @@ would be left on nothing, and the Engine then refuses the plan. Ask `Problem.str
 your whole edit. Add the plants that it names, those in `VanillaTraits.foliage()`, to your
 cells and plan the clearing again. Stop on anything else: a log, leaf or vine added to your
 cells fells the tree that it belongs to, and then what that tree held up is stranded in turn.
+A vine is the exception [where you cut crowns](#cut-the-crowns-of-standing-trees), since adding
+one then fells nothing.
 The road fixture's
 [clearance](tests/road/authoring/src/main/java/fixture/road/authoring/Clearance.java) does this
 for its removals.
@@ -611,6 +615,53 @@ write replaces what stands there. `GroundHistory` knows nothing of the clears:
   after the air has been applied.
 - A write over one half of a two-block plant stops at `finish`, although the clearing takes the
   other half. To allow it, pass the plant's ID to `open` and write air at the other half.
+
+#### Cut the crowns of standing trees
+
+Where crowns touch, most rooms have a leaf in them that a tree outside holds up. To cut such
+leaves out and leave their trees standing, pass `VegetationClearing.Crowns.CUT` as a fourth
+argument. The third is your test for your own blocks, which is `_ -> false` for a structure
+without any. `Crowns.KEEP` is what the other two methods do.
+
+```java
+var clears =
+    VegetationClearing.plan(problem, room, _ -> false, VegetationClearing.Crowns.CUT);
+```
+
+With `CUT`, these rules change:
+
+- Only a tree with a log in your cells is felled, whole as before. A tree with only leaves or
+  vines there stays, and those leaves and vines are removed. The checks on a tree, such as its
+  size and reach, are for the felled ones alone.
+- A leaf that the removals leave with no log within six steps would decay in the game, so it
+  goes too, outside your cells as well, with its captured state like any other. That includes
+  the leaves that felling would leave with no log, where `KEEP` stops. Outside your cells, a
+  leaf that no log held before stays, and so does a persistent one, which never decays.
+- Vines go where felling takes them, with their tree, and from your cells. A vine of a tree
+  that stays is left outside your cells even where the leaf that it hangs on is cut, so ask
+  `Problem.stranded` about your whole edit, and add a vine that it names to your cells.
+
+Such a cut has these limits:
+
+- Each leaf that it strands is at most six steps from another removed block, and removing it
+  strands no further leaf. A cut therefore ends at most six columns past the 24 of felling.
+- The solve still stops at a leaf or vine that may not be removed: one in a protection,
+  outside the Site bounds, holding or touching water, with no trunk found, or persistent in
+  your cells. A persistent leaf of a felled tree goes with it, as before, unless a standing
+  tree holds it.
+- It stops where the ground capture misses a block that could be such a leaf, or the log that
+  holds one.
+- Where a standing tree holds the leaves of a stop, the reason names their position and that
+  of its trunk, at the lowest log. Of several trunks it names the one the fewest leaf steps
+  away, and then the first by X, then Z, then Y.
+- A cut does not look for blocks that can hold data beside the leaves, as felling does. A
+  block that would be left on nothing is for `Problem.stranded` to name.
+
+The tree that stays keeps a hole. The game does not grow the leaves back, and `GroundHistory`
+knows nothing of the cut, so moving or removing your structure, or solving again without
+`CUT`, leaves the hole there. To close it, run `ae rollback` on the plan that removed the
+leaves, which takes back the rest of that plan too. After a later solve, first put back the
+solved files and stores from when you made that plan.
 
 #### When an earthwork wants the same tree
 
@@ -644,7 +695,8 @@ above.
 plant that it takes and, for every block other than air that touches a tree that it reads,
 whether that block holds data. A chest that takes the place of such a block makes your solve
 stale, and one placed into the air beside a tree does not. A persistent leaf that the clearing
-leaves with no log is an input too, its stored distance included. Most other cells that it reads
+leaves with no log is an input too, its stored distance included, and with `Crowns.CUT` so is
+every other leaf near the removals that no log holds afterwards. Most other cells that it reads
 are not recorded. A tree that grows into your room later, or water that arrives beside a leaf,
 leaves your solution as it was until you solve it again.
 
@@ -922,10 +974,12 @@ ground and is not taken whole.
 Leaves and vines whose trunk the survey did not capture are never removed by themselves, and
 one in the space that has to be cleared stops the solve. Leaves that a standing trunk still
 supports stay too, and stop the solve where the fill or an opening would take one. So does a
-tree that has to go and cannot be taken whole. In an opening, a Keep area or protection over a
-plant stops the solve, and so does a waterlogged plant. Nothing is replanted on a formation.
-Logs, leaves and plants that someone placed there without a claim are treated in these same
-ways. A structure keeps its own through [claims](#claim-the-cells-a-structure-holds).
+tree that has to go and cannot be taken whole. The stop at leaves that a standing trunk
+supports ends with their position and that of the trunk, at its lowest log. In an opening, a
+Keep area or protection over a plant stops the solve, and so does a waterlogged plant. Nothing
+is replanted on a formation. Logs, leaves and plants that someone placed there without a claim
+are treated in these same ways. A structure keeps its own through
+[claims](#claim-the-cells-a-structure-holds).
 
 ### Re-solve from saved ground
 
