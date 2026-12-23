@@ -276,6 +276,22 @@ final class OwnPlantingTest {
     assertEquals(Ground.cell(4, 7, 4), stop.box());
   }
 
+  /// A solve whose plan never ran would have turned the log. The log still stands as it was
+  /// planted, which history accepts, but that is no longer what the accepted solve places.
+  @Test
+  void plantedLogInAnEarlierStateThanTheAcceptedOneStopsTheCut() throws Exception {
+    plantedOnATallPlant("oak_log");
+    world.setDefaultState(new BlockState("minecraft:oak_log", Map.of("axis", "x")));
+    world.acceptProposal(solved(world.solve()));
+
+    platform(3);
+    world.replantNothing();
+    var stop = stop();
+
+    assertTrue(stop.reason().contains("cannot replace minecraft:oak_log {axis=y}"), stop::reason);
+    assertEquals(Ground.cell(4, 7, 4), stop.box());
+  }
+
   /// Leaves stand where the trunk of the first tree did.
   @Test
   void loweringThePlatformRemovesLeavesPlantedWhereALogStood() throws Exception {

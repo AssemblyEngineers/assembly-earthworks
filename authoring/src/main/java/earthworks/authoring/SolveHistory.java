@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -311,14 +310,14 @@ final class SolveHistory {
 
   /// The saved original of a tracked cell comes first. A cell without one may hold a structure's
   /// block already, so its original then comes from the claim on it, and only an unclaimed cell
-  /// takes what it holds now. A plant or snow that came to stand on this element's own ground is no
-  /// part of the first ground, so its cell was empty.
+  /// takes what it holds now. A plant or snow where history saw nothing before has come since, so
+  /// its cell was empty.
   private BlockState originalState(HistoryRules rules, Cell cell, Supplier<BlockState> captured) {
     return acceptedOriginals
         .saved(cell.x(), cell.y(), cell.z())
         .orElseGet(() -> {
           var found = claimedOr(rules, cell, captured);
-          return grewWhereNothingStood(rules, cell, found) ? CLEAR : found;
+          return grewWhereNothingStood(cell, found) ? CLEAR : found;
         });
   }
 
@@ -330,41 +329,45 @@ final class SolveHistory {
         .orElseGet(captured);
   }
 
-  /// The height of this element's own block under a plant or snow that came to stand on it, at a
-  /// cell that history does not track.
-  OptionalInt groundUnderCover(HistoryRules rules, Cell cell) {
-    if (tracks(cell)) {
-      return OptionalInt.empty();
-    }
+  /// The block that cover stands on: its height, and whether a structure holds it.
+  record Under(int y, boolean isHeld) {}
+
+  /// What a plant or snow that came to stand where nothing was stands on. Empty unless a structure
+  /// holds that block or this element put it there. A tracked cell that the survey shows cover in
+  /// had it in the first ground, so it has no such block.
+  Optional<Under> groundUnderCover(HistoryRules rules, Cell cell) {
     var found = claimedOr(rules, cell, () -> capturedState(cell));
-    return grewWhereNothingStood(rules, cell, found)
-        ? grownOn(rules, cell, found)
-        : OptionalInt.empty();
+    if (!grewWhereNothingStood(cell, found)) {
+      return Optional.empty();
+    }
+    int y = below(rules, cell);
+    if (y < rules.minY()) {
+      return Optional.empty();
+    }
+    boolean isHeld = held(rules, cell.x(), y, cell.z());
+    return isHeld || holdsOwnBlock(rules, new Cell(cell.x(), cell.z(), y))
+        ? Optional.of(new Under(y, isHeld))
+        : Optional.empty();
   }
 
   /// A column keeps what the capture that created it held at every height. Cover there now, where
   /// that capture saw nothing, has come since. A plant that history found stays part of the ground.
-  private boolean grewWhereNothingStood(HistoryRules rules, Cell cell, BlockState found) {
+  private boolean grewWhereNothingStood(Cell cell, BlockState found) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
     return column != null
         && Ground.air(column.original(cell.y()).block())
-        && grownOn(rules, cell, found).isPresent();
+        && GroundCover.stands(found.block());
   }
 
-  /// The height of this element's own block that a plant or snow at this cell stands on. It may
-  /// stand through others, as the upper half of tall grass does.
-  private OptionalInt grownOn(HistoryRules rules, Cell cell, BlockState cover) {
-    if (!GroundCover.stands(cover.block())) {
-      return OptionalInt.empty();
-    }
+  /// The height of the block that cover at this cell stands on. It may stand through other cover,
+  /// as the upper half of tall grass does.
+  private int below(HistoryRules rules, Cell cell) {
     int y = cell.y() - 1;
     while (y >= rules.minY()
         && GroundCover.stands(capturedState(new Cell(cell.x(), cell.z(), y)).block())) {
       y--;
     }
-    return y >= rules.minY() && holdsOwnBlock(rules, new Cell(cell.x(), cell.z(), y))
-        ? OptionalInt.of(y)
-        : OptionalInt.empty();
+    return y;
   }
 
   /// Whether the cell holds a block that this element put there: what an accepted write of it left,
@@ -1018,15 +1021,23 @@ final class SolveHistory {
         || matchesSettledWrite(rules, captured, previous);
   }
 
-  /// Whether a plant or snow has come to stand, on this element's own ground, in a cell that it
-  /// leaves empty. The first ground there was air or a plant: a cell that was dug out of soil or
-  /// rock keeps refusing what appears in it.
+  /// Whether a plant or snow has come to stand in an empty cell. An untracked cell that history saw
+  /// empty takes it on any block. A tracked one takes it only on this element's own ground, in a
+  /// cell that it leaves empty, where the first ground was air or a plant: a cell that was dug out
+  /// of soil or rock keeps refusing what appears in it.
   private boolean isNewCover(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
-    boolean isEmpty =
-        previous == null ? Ground.air(original.block()) : Ground.air(previous.target().block());
+    if (previous == null) {
+      return grewWhereNothingStood(cell, captured);
+    }
     boolean wasOpen = Ground.air(original.block()) || Forest.organism(original.block());
-    return isEmpty && wasOpen && grownOn(rules, cell, captured).isPresent();
+    if (!Ground.air(previous.target().block())
+        || !wasOpen
+        || !GroundCover.stands(captured.block())) {
+      return false;
+    }
+    int y = below(rules, cell);
+    return y >= rules.minY() && holdsOwnBlock(rules, new Cell(cell.x(), cell.z(), y));
   }
 
   private static boolean isOriginal(HistoryRules rules, BlockState original, BlockState captured) {

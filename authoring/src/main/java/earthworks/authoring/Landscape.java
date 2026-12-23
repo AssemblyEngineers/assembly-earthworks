@@ -10,6 +10,7 @@ import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.Forest.Tree;
 import earthworks.authoring.SiteDefaults.ClearPolicy;
 import earthworks.authoring.SiteDefaults.ReplantPolicy;
+import earthworks.authoring.SolveHistory.Under;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;
@@ -17,10 +18,11 @@ import earthworks.authoring.SolvedWriter.Run;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
-import java.util.OptionalInt;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -138,12 +140,12 @@ final class Landscape {
 
   /// Plans whole-tree clearance and planting while preserving supported leaves. `original` gives
   /// the state that the ground held at a cell before this earthwork wrote there, and `coveredAt`
-  /// the height of its own block under a plant or snow that has since come to stand on it.
+  /// the block under a plant or snow that has since come to stand where nothing was.
   void plan(
       Element element,
       List<Layered> terrain,
       Function<Cell, BlockState> original,
-      Function<Cell, OptionalInt> coveredAt) {
+      Function<Cell, Optional<Under>> coveredAt) {
     var replant = name("replant");
     clearAll = ClearPolicy.fromSchemaChoice(element.choiceOrSetting(CLEAR)) == ClearPolicy.ALL;
     // Clear-all suppresses only the site setting, not an explicit request to match vegetation.
@@ -169,38 +171,63 @@ final class Landscape {
     coalesceRemovals(terrain);
   }
 
-  /// What grew or fell on this earthwork's own ground is no part of the site. While the design
-  /// keeps that ground the cover stays, and the survey reads its cell as empty, so that the solve
-  /// is the same as without it. Otherwise it goes with the ground.
-  private void settleCover(List<Layered> terrain, Function<Cell, OptionalInt> coveredAt) {
+  /// What grew or fell on finished ground is no part of the site. The cover stays while the block
+  /// under it does: this earthwork's own ground that the design keeps, or a block that a structure
+  /// holds. The survey then reads its cell as empty, so that the solve is the same as without it.
+  /// Otherwise it goes with the ground.
+  private void settleCover(List<Layered> terrain, Function<Cell, Optional<Under>> coveredAt) {
     var rows =
         terrain.stream()
             .collect(Collectors.toMap(row -> key(row.x(), row.z()), Function.identity()));
-    var kept = new ArrayList<ForestCell>();
+    var kept = new LinkedHashSet<ForestCell>();
     for (int i = 0; i < surveyedGround.columnCount; i++) {
       for (int y = surveyedGround.minY; y <= surveyedGround.maxY; y++) {
         if (!GroundCover.stands(surveyedGround.block(i, y))) {
           continue;
         }
         var position = new ForestCell(surveyedGround.worldX[i], y, surveyedGround.worldZ[i]);
-        var support = coveredAt.apply(new Cell(position.x(), position.z(), y));
-        if (support.isEmpty()) {
+        var under = coveredAt.apply(new Cell(position.x(), position.z(), y));
+        if (under.isEmpty()) {
           continue;
         }
-        var row = rows.get(key(position.x(), position.z()));
+        int support = under.get().y();
+        boolean isHeld = under.get().isHeld();
+        // A cell over cover that goes, or over a cell that history takes back, has nothing left.
         boolean stays =
-            keepsBlock(row, position, support.getAsInt())
+            (y - 1 == support || kept.contains(new ForestCell(position.x(), y - 1, position.z())))
+                && (isHeld
+                    || keepsBlock(rows.get(key(position.x(), position.z())), position, support))
                 && !obstructs(position)
                 && (!clearAll || grade.isFittedFormation[i]);
         (stays ? kept : lostCover).add(position);
-        if (stays) {
-          keepSnowMark(position, support.getAsInt());
+        if (stays && !isHeld) {
+          keepSnowMark(position, support);
         }
       }
     }
+    dropSplitPlants(kept);
     for (var position : kept) {
       surveyedGround.cells[column(position)][position.y() - surveyedGround.minY] = Ground.AIR;
     }
+  }
+
+  /// A two-block plant goes whole: a lower half that would stay without its upper half goes too.
+  private void dropSplitPlants(Set<ForestCell> kept) {
+    var split = new ArrayList<ForestCell>();
+    for (var position : kept) {
+      var above = new ForestCell(position.x(), position.y() + 1, position.z());
+      var lower = surveyedGround.standing(position.x(), position.y(), position.z());
+      if ("lower".equals(lower.properties().get("half"))
+          && !kept.contains(above)
+          && surveyedGround
+              .standing(above.x(), above.y(), above.z())
+              .block()
+              .equals(lower.block())) {
+        split.add(position);
+      }
+    }
+    split.forEach(kept::remove);
+    lostCover.addAll(split);
   }
 
   private void keepSnowMark(ForestCell cover, int y) {
@@ -220,7 +247,9 @@ final class Landscape {
 
   private Layered keepingSnowMark(Layered row) {
     var marked = snowedOn.get(key(row.x(), row.z()));
-    if (marked == null) {
+    // A planting takes the snow's place, and the block under it keeps no mark.
+    if (marked == null
+        || planted.containsKey(new ForestCell(row.x(), marked.cell().y() + 1, row.z()))) {
       return row;
     }
     int y = marked.cell().y();

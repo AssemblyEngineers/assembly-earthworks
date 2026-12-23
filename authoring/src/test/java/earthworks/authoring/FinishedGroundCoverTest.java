@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -301,19 +302,7 @@ final class FinishedGroundCoverTest {
     raise(false, 8);
     plan();
     world.replantMatching();
-    var accepted = world.accepted();
-    var wanted = new ArrayList<Position>();
-    world
-        .apply(solved(world.solve()))
-        .forEach((cell, block) -> {
-          if (block.equals("minecraft:dandelion")) {
-            wanted.add(cell);
-          }
-        });
-    // Looking at the proposal dropped what was accepted.
-    world.acceptProposal(accepted);
-    assertFalse(wanted.isEmpty());
-    for (var cell : wanted) {
+    for (var cell : plantedCells()) {
       coverColumn(kind, new Position(cell.x(), cell.y() - 1, cell.z()));
     }
 
@@ -322,6 +311,48 @@ final class FinishedGroundCoverTest {
     plan();
 
     assertFirstGround();
+  }
+
+  /// A planting takes the snow's place, so the block under it is written without the snow's mark.
+  @Test
+  void blockUnderAPlantingThatReplacesSnowKeepsNoMark() throws Exception {
+    for (int x = 0; x <= 10; x += 10) {
+      for (int z = 0; z <= 10; z++) {
+        world.captureState(new Position(x, 6, z), originalState("minecraft:dandelion"));
+      }
+    }
+    world.replantNothing();
+    raise(false, 8);
+    plan();
+    world.replantMatching();
+    var wanted = plantedCells();
+    for (var cell : wanted) {
+      coverColumn("snow", new Position(cell.x(), cell.y() - 1, cell.z()));
+    }
+
+    var states = written(solved(world.solve()));
+
+    for (var cell : wanted) {
+      assertEquals("minecraft:dandelion", states.get(cell).block(), cell::toString);
+      var below = new Position(cell.x(), cell.y() - 1, cell.z());
+      assertEquals(originalState("minecraft:grass_block"), states.get(below), below::toString);
+    }
+  }
+
+  /// Where the solve would plant. Looking at a proposal drops what was accepted, which goes back.
+  private List<Position> plantedCells() throws Exception {
+    var accepted = world.accepted();
+    var planted = new ArrayList<Position>();
+    world
+        .apply(solved(world.solve()))
+        .forEach((cell, block) -> {
+          if (block.equals("minecraft:dandelion")) {
+            planted.add(cell);
+          }
+        });
+    world.acceptProposal(accepted);
+    assertFalse(planted.isEmpty());
+    return planted;
   }
 
   private static byte[] bytes(Solution solution) {
@@ -527,6 +558,162 @@ final class FinishedGroundCoverTest {
     assertFalse(GroundCover.stands("example:grass"));
   }
 
+  /// A structure's paving lies flush with the top of the pad and snow falls on both. The snow on
+  /// the paving is left where it is, and the paving and the pad go later without it.
+  @Test
+  void snowOnAStructuresBlockIsLeftAndIsNoPartOfTheFirstGround() throws Exception {
+    var grass = originalState("minecraft:grass_block");
+    raise(false, 6);
+    plan();
+    fit(Formation.builder().hold(5, 5, 6, 6, grass));
+    set(new Position(5, 6, 5), "minecraft:stone_bricks");
+    plan();
+    cover("snow");
+    assertEquals("minecraft:snow", at(ON_PAD));
+
+    plan();
+    assertEquals("minecraft:snow", at(ON_PAD));
+    melt();
+    plan();
+    fit(Formation.builder().giveBack(5, 5, 6, 6, grass));
+    plan();
+    world.fitNothing();
+    plan();
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  /// A structure is built into the snowed-on top, and so finds the snow in the cell it takes.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void structureBuiltIntoSnowLeavesNoSnowInTheFirstGround(boolean takesTheTopBlock)
+      throws Exception {
+    var grass = originalState("minecraft:grass_block");
+    var snow = originalState("minecraft:snow");
+    raise(false, 6);
+    plan();
+    cover("snow");
+    var held = Formation.builder().hold(5, 5, 7, 7, snow);
+    var given = Formation.builder().giveBack(5, 5, 7, 7, snow);
+    if (takesTheTopBlock) {
+      held.hold(5, 5, 6, 6, grass);
+      given.giveBack(5, 5, 6, 6, grass);
+      set(new Position(5, 6, 5), "minecraft:stone_bricks");
+    }
+    set(ON_PAD, "minecraft:stone_bricks");
+    unmark(new Position(5, 6, 5));
+    fit(held);
+    plan();
+    melt();
+    raise(false, 8);
+    plan();
+    fit(given);
+    plan();
+    world.fitNothing();
+    plan();
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  /// The plants' lower halves stand where the upper half of natural tall grass was cleared, or
+  /// where a lowered pad emptied a cell. History takes those back, so the upper halves go too.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void twoBlockPlantWithItsFootInATrackedCellGoesWhole(boolean isLowered) throws Exception {
+    if (isLowered) {
+      raise(false, 7);
+      plan();
+    } else {
+      plantNatural(6, tall("lower"));
+      plantNatural(7, tall("upper"));
+    }
+    raise(false, 6);
+    plan();
+    coverColumn("tall_grass", new Position(5, 6, 5));
+
+    plan();
+    assertEquals(Ground.AIR, at(ON_PAD));
+    assertEquals(Ground.AIR, at(new Position(5, 8, 5)));
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  /// The upper half stands where history emptied a cell, and the lower half does not.
+  @Test
+  void twoBlockPlantWithItsTopInATrackedCellGoesWhole() throws Exception {
+    plantNatural(8, originalState("minecraft:grass"));
+    raise(false, 6);
+    plan();
+    coverColumn("tall_grass", new Position(5, 6, 5));
+
+    plan();
+
+    assertEquals(Ground.AIR, at(ON_PAD));
+    assertEquals(Ground.AIR, at(new Position(5, 8, 5)));
+  }
+
+  /// The pad was lowered, and the cell over it is still one that history tracks. The snow there
+  /// goes with the next solve, and the block under it is written bare.
+  @Test
+  void snowInACellThatHistoryStillTracksIsRemoved() throws Exception {
+    raise(false, 8);
+    plan();
+    raise(false, 6);
+    plan();
+    cover("snow");
+    var solution = solved(world.solve());
+
+    var states = written(solution);
+    var changes = world.apply(solution);
+
+    assertEquals(Ground.AIR, changes.get(ON_PAD), changes::toString);
+    var top = new Position(5, 6, 5);
+    assertEquals(originalState("minecraft:grass_block"), states.get(top), top::toString);
+  }
+
+  /// History took back the upper half of the tall grass here, and a structure then held the pad's
+  /// own block under it. The block is the structure's now, so the earthwork does not take the snow
+  /// off it.
+  @Test
+  void snowInATrackedCellOverAStructuresBlockIsNotTaken() throws Exception {
+    plantNatural(6, tall("lower"));
+    plantNatural(7, tall("upper"));
+    raise(false, 6);
+    plan();
+    fit(Formation.builder().hold(5, 5, 6, 6, originalState("minecraft:grass_block")));
+    plan();
+    coverColumn("snow", new Position(5, 6, 5));
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    assertEquals(Ground.cell(5, 7, 5), stop.box());
+  }
+
+  /// A structure's paving is a grass block, which snow marks. The earthwork writes nothing in the
+  /// held cell, so its solve is the same as without the snow.
+  @Test
+  void snowOnAStructuresGrassLeavesTheSolveAsItWas() throws Exception {
+    var grass = originalState("minecraft:grass_block");
+    raise(false, 6);
+    plan();
+    fit(Formation.builder().hold(5, 5, 6, 6, grass));
+    plan();
+    var bare = solved(world.solve());
+    coverColumn("snow", new Position(5, 6, 5));
+
+    var covered = solved(world.solve());
+
+    assertArrayEquals(bytes(bare), bytes(covered));
+    assertArrayEquals(store(bare), store(covered));
+  }
+
   private static final Name SOLVED = new Name("solved");
   private static final StoreName STORE =
       new StoreName(java.util.Optional.of(new Name("grade")), "ground.aeground");
@@ -567,32 +754,58 @@ final class FinishedGroundCoverTest {
     assertEquals(Map.of(floor, Ground.AIR, ON_PAD, Ground.AIR), originals);
   }
 
-  /// A dependent asks for the first ground as an earthwork does. Cover is only what came to stand
-  /// on a block that it placed and that still stands, where the saved ground recorded nothing.
+  /// A dependent asks for the first ground as an earthwork does. Where nothing stood, cover has
+  /// come since, whatever is under it. A plant that history found stays, and a torch is no cover.
   @ParameterizedTest
   @CsvSource({
-    // Floor height, block written, block standing now, first block above, first ground above.
-    "6, dirt, dirt, air, air",
-    "5, dirt, dirt, air, air",
-    "5, dirt, dirt, poppy, poppy",
-    "5, grass_block, grass_block, air, snow",
-    "5, dirt, stone_bricks, air, snow",
-    "5, air, air, air, snow",
+    // Block now under the cell, what history first found in it, what it holds now, first ground.
+    "dirt, air, snow, air",
+    "stone_bricks, air, snow, air",
+    "air, air, snow, air",
+    "dirt, poppy, poppy, poppy",
+    "dirt, air, torch, torch",
   })
-  void dependentTakesOnlyCoverOnItsOwnBlockToBeNew(
-      int y, String written, String standing, String found, String expected) throws Exception {
-    var floor = new Position(5, y, 5);
-    var above = new Position(5, y + 1, 5);
-    set(above, "minecraft:" + found);
+  void dependentTakesCoverWhereNothingStoodToBeNew(
+      String under, String found, String now, String expected) throws Exception {
+    var floor = new Position(5, 6, 5);
+    set(ON_PAD, "minecraft:" + found);
     var built = history();
-    built.write(floor, originalState("minecraft:" + written));
+    built.write(floor, originalState("minecraft:dirt"));
     built.finish();
     accept(built);
-    set(floor, "minecraft:" + standing);
-    if (found.equals("air")) {
-      set(above, "minecraft:snow");
-    }
+    set(floor, "minecraft:" + under);
+    set(ON_PAD, "minecraft:" + now);
 
-    assertEquals("minecraft:" + expected, history().originalBlock(above));
+    assertEquals("minecraft:" + expected, history().originalBlock(ON_PAD));
+  }
+
+  /// In a cell that history tracks, cover is new only over a block that the dependent put there and
+  /// that still stands.
+  @ParameterizedTest
+  @CsvSource({
+    // What the dependent wrote on the grass block, what the cell holds now, whether snow is new.
+    "dirt, dirt, true",
+    "dirt, grass_block, false",
+    "dirt, stone_bricks, false",
+    "air, air, false",
+  })
+  void dependentTakesSnowInATrackedCellOnlyOnItsOwnBlock(String written, String now, boolean isNew)
+      throws Exception {
+    var floor = new Position(5, 5, 5);
+    var over = new Position(5, 6, 5);
+    var built = history();
+    built.write(floor, originalState("minecraft:" + written));
+    built.write(over, originalState(Ground.AIR));
+    built.finish();
+    accept(built);
+    set(floor, "minecraft:" + now);
+    set(over, "minecraft:snow");
+    var next = history();
+
+    if (isNew) {
+      next.verifyPredecessor(over);
+    } else {
+      assertThrows(Refusal.class, () -> next.verifyPredecessor(over));
+    }
   }
 }
