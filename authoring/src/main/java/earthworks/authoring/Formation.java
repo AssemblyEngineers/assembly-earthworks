@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.TreeMap;
 import org.assemblyengine.extension.api.space.BlockState;
 
@@ -21,12 +22,13 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// cover, so a long structure can publish all of itself to the earthworks at its two ends.
 ///
 /// A file without a claim is version 1, or version 2 when it has an opening. A file with a claim is
-/// version 3.
+/// version 3, or version 4 when a claim seals.
 public final class Formation {
   private static final int MAGIC = 0x4145464d;
   private static final int ROWS_ONLY_VERSION = 1;
   private static final int OPENINGS_VERSION = 2;
   private static final int CLAIMS_VERSION = 3;
+  private static final int SEALING_VERSION = 4;
   private static final int HEADER_BYTES = 9;
   private static final int ROW_BYTES = 20;
   private static final int COUNT_BYTES = 4;
@@ -78,8 +80,22 @@ public final class Formation {
   /// builds over.
   ///
   /// The earthwork that fits the formation surveys each of these cells as `original`, whatever
-  /// stands there.
-  public record Claim(int x, int z, int fromY, int toY, BlockState original, Holding holding) {}
+  /// stands there. A `sealing` run is a held one that the structure fills with solid, stable
+  /// blocks, which a water body takes as bank and bed ([Builder#seal]).
+  public record Claim(
+      int x, int z, int fromY, int toY, BlockState original, Holding holding, boolean sealing) {
+    /// Keeps the flag to the cells that a structure writes, since a block being given back goes.
+    public Claim {
+      if (sealing && holding != Holding.HELD) {
+        throw new IllegalArgumentException("only a held claim can seal; got " + holding);
+      }
+    }
+
+    /// A claim that seals nothing.
+    public Claim(int x, int z, int fromY, int toY, BlockState original, Holding holding) {
+      this(x, z, fromY, toY, original, holding, false);
+    }
+  }
 
   /// The rows, openings and claims of one decoded formation file.
   public record Decoded(List<Row> rows, List<Opening> openings, List<Claim> claims) {
@@ -89,7 +105,7 @@ public final class Formation {
     }
   }
 
-  /// The clear band requested for one column, before the column's top is known to be final.
+  /// A run of cells in one column, before the rest of the column is known to be final.
   private record Band(int fromY, int toY) {}
 
   /// Sorts columns by signed x and then signed z for canonical encoding.
@@ -129,6 +145,7 @@ public final class Formation {
     private final NavigableMap<Key, PendingColumn> columns = new TreeMap<>();
     private final NavigableMap<Key, Band> openings = new TreeMap<>();
     private final NavigableMap<Key, ClaimColumn> claims = new TreeMap<>();
+    private final NavigableMap<Key, List<Band>> seals = new TreeMap<>();
 
     private Builder() {}
 
@@ -165,6 +182,33 @@ public final class Formation {
       return claim(new Key(x, z), fromY, toY, original, Holding.GIVING_BACK);
     }
 
+    /// Says that the structure fills the cells `fromY` through `toY`, both inclusive, of a column
+    /// with blocks that are solid and stable, so that a water body takes them as bank or bed,
+    /// whether they are built yet or not. Each cell also needs a `hold`, before or after this call,
+    /// which `GroundHistory.addClaimsTo` declares for the cells that a structure writes.
+    ///
+    /// Earthworks cannot see the blocks and does not check them. Seal only cells that get a block
+    /// which fills its cell, lets no water through or in, does not fall and stays in water.
+    ///
+    /// The earthwork stops where a sealed cell is in an opening or in the clear space above a
+    /// column, or where it would put water there.
+    ///
+    /// @throws IllegalArgumentException if `fromY` is above `toY`
+    public Builder seal(int x, int z, int fromY, int toY) {
+      var key = new Key(x, z);
+      if (fromY > toY) {
+        throw new IllegalArgumentException(
+            "formation seal at "
+                + key
+                + " must not have fromY above toY; got "
+                + fromY
+                + ", "
+                + toY);
+      }
+      seals.computeIfAbsent(key, _ -> new ArrayList<>()).add(new Band(fromY, toY));
+      return this;
+    }
+
     private Builder claim(Key key, int fromY, int toY, BlockState original, Holding holding) {
       Objects.requireNonNull(original, "a claim needs an original block state");
       if (fromY > toY) {
@@ -177,8 +221,8 @@ public final class Formation {
                 + toY);
       }
       requireEncodable(original);
-      var conflict =
-          claims.computeIfAbsent(key, _ -> new ClaimColumn()).add(fromY, toY, original, holding);
+      var column = claims.computeIfAbsent(key, _ -> new ClaimColumn());
+      var conflict = column.add(fromY, toY, original, holding, false);
       if (conflict.isPresent()) {
         throw new IllegalArgumentException(
             "formation claims disagree at "
@@ -276,6 +320,25 @@ public final class Formation {
       }
     }
 
+    /// Marks every sealed cell in its claim. Marking again changes nothing.
+    private void applySeals() {
+      for (var entry : seals.entrySet()) {
+        var column = claims.get(entry.getKey());
+        for (var band : entry.getValue()) {
+          var unheld =
+              column == null ? OptionalInt.of(band.fromY) : column.seal(band.fromY, band.toY);
+          if (unheld.isPresent()) {
+            throw new IllegalArgumentException(
+                "formation seal at "
+                    + entry.getKey()
+                    + ", Y "
+                    + unheld.getAsInt()
+                    + " has no hold; hold each sealed cell");
+          }
+        }
+      }
+    }
+
     /// Pins a surface and sets its requested clearance without changing any adjoining faces.
     ///
     /// @throws IllegalArgumentException if clearance is negative or the column already has a
@@ -330,26 +393,32 @@ public final class Formation {
 
     /// Writes the canonical formation to a file, replacing any existing contents.
     ///
-    /// @throws IllegalArgumentException if an opening has no column or does not end below its top
+    /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
+    ///   or if a sealed cell has no hold
     /// @throws IOException if opening or writing the formation file fails
     public void writeTo(Path file) throws IOException {
       validateOpenings();
+      applySeals();
       try (var stream = Files.newOutputStream(file)) {
         writeTo(stream);
       }
     }
 
     /// Writes sorted big-endian rows without closing the caller's stream. A formation with a claim
-    /// is written in version 3. One without is written in version 1, or in version 2 when it has an
-    /// opening.
+    /// is written in version 3, or in version 4 when a claim seals. One without is written in
+    /// version 1, or in version 2 when it has an opening.
     ///
-    /// @throws IllegalArgumentException if an opening has no column or does not end below its top
+    /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
+    ///   or if a sealed cell has no hold
     /// @throws IOException if the stream fails to accept the formation bytes
     public void writeTo(OutputStream stream) throws IOException {
       validateOpenings();
+      applySeals();
+      var runs = new ArrayList<Claim>();
+      claims.forEach((key, column) -> runs.addAll(column.claims(key.x, key.z)));
       var output = new DataOutputStream(stream);
       output.writeInt(MAGIC);
-      int version = version();
+      int version = version(runs);
       output.writeByte(version);
       output.writeInt(columns.size());
 
@@ -366,17 +435,15 @@ public final class Formation {
       if (version >= OPENINGS_VERSION) {
         writeOpenings(output);
       }
-      if (version == CLAIMS_VERSION) {
-        var runs = new ArrayList<Claim>();
-        claims.forEach((key, column) -> runs.addAll(column.claims(key.x, key.z)));
+      if (version >= CLAIMS_VERSION) {
         ClaimSection.write(output, runs);
       }
     }
 
     /// The oldest version that holds everything declared, so that older readers still read it.
-    private int version() {
-      if (!claims.isEmpty()) {
-        return CLAIMS_VERSION;
+    private int version(List<Claim> runs) {
+      if (!runs.isEmpty()) {
+        return runs.stream().anyMatch(Claim::sealing) ? SEALING_VERSION : CLAIMS_VERSION;
       }
       return openings.isEmpty() ? ROWS_ONLY_VERSION : OPENINGS_VERSION;
     }
@@ -412,8 +479,9 @@ public final class Formation {
     return decoded.rows();
   }
 
-  /// Reads canonical formation rows, openings and claims, in version 1, 2 or 3, without moving the
-  /// caller's buffer position. A version 1 file has no openings, and only version 3 has claims.
+  /// Reads canonical formation rows, openings and claims, in versions 1 to 4, without moving the
+  /// caller's buffer position. A version 1 file has no openings, only versions 3 and 4 have claims,
+  /// and only version 4 has a claim that seals.
   ///
   /// @throws IllegalArgumentException if the header, length, column order, clearance, face mask,
   ///   any opening or any claim is invalid
@@ -423,7 +491,7 @@ public final class Formation {
       throw new IllegalArgumentException("invalid formation header");
     }
     int version = input.get();
-    if (version < ROWS_ONLY_VERSION || version > CLAIMS_VERSION) {
+    if (version < ROWS_ONLY_VERSION || version > SEALING_VERSION) {
       throw new IllegalArgumentException("invalid formation header");
     }
     int count = input.getInt();
@@ -435,7 +503,10 @@ public final class Formation {
     var rows = readRows(input, count);
     var openings =
         version == ROWS_ONLY_VERSION ? List.<Opening>of() : readOpenings(input, rows, version);
-    var claims = version == CLAIMS_VERSION ? ClaimSection.read(input) : List.<Claim>of();
+    var claims =
+        version >= CLAIMS_VERSION
+            ? ClaimSection.read(input, version == SEALING_VERSION)
+            : List.<Claim>of();
     if (input.hasRemaining()) {
       throw new IllegalArgumentException("invalid formation length");
     }
@@ -471,7 +542,7 @@ public final class Formation {
   }
 
   /// Reads the opening section and checks each opening against its row. It ends a version 2 file,
-  /// and the claims follow it in version 3.
+  /// and the claims follow it from version 3.
   private static List<Opening> readOpenings(ByteBuffer input, List<Row> rows, int version) {
     int count = input.getInt();
     long bytes = (long) count * OPENING_BYTES;
