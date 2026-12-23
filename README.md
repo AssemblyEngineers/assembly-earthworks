@@ -554,17 +554,23 @@ cannot be taken:
 
 A structure that has built logs or leaves of its own passes a test for them as a third
 argument, or its next solve reads them as trees. A cell for which the test answers true is
-read as air. With a [ground history](#keep-the-ground-under-a-dependents-structure), a cell is
-yours where the captured block differs from the original:
+read as air. With a [ground history](#keep-the-ground-under-a-dependents-structure), a log or
+leaf is yours where the captured block differs from the original:
 
 ```java
 Predicate<Position> own =
-    at -> !history.originalBlock(at).equals(capturedBlock(problem, at));
+    at -> {
+      String now = capturedBlock(problem, at);
+      boolean tree =
+          VanillaTraits.logs().contains(now) || VanillaTraits.leaves().contains(now);
+      return tree && !history.originalBlock(at).equals(now);
+    };
 var clears = VegetationClearing.plan(problem, room, own);
 ```
 
-Here `capturedBlock` stands for a call to `problem.world().block` at the cell. A log that you
-placed where a log stood reads as the tree's.
+Here `capturedBlock` stands for a call to `problem.world().block` at the cell. `originalBlock`
+makes each cell that it reads an input of the solve, so ask it about logs and leaves alone. A
+log that you placed where a log stood reads as the tree's.
 
 The export does not check support. Snow on a felled crown, or a plant that hangs under it,
 would be left on nothing, and the Engine then refuses the plan. Ask
@@ -592,7 +598,8 @@ what the other removes.
 - The earthwork keeps what it cleared in its saved ground, and puts it back once it no longer
   needs the space, into your cells too. Your solution is not stale for that if it cleared
   nothing there, so solve your structure again after such a plan. The same holds for a tree
-  that grows later: only the blocks that the clearing returns are inputs of your solve.
+  that grows later, since `plan` records only the blocks that it returns as inputs of your
+  solve.
 - A tree that only your structure removed, before the earthwork was ever solved, is in no
   saved ground. The earthwork cannot put it back.
 
@@ -615,8 +622,8 @@ table of its own. `NaturalGround.read(problem).kindOf(state)` gives one of four 
 | `NONE` | Everything else, such as air, water and built blocks |
 
 Add your own rules on top. A footing that soil and paving cannot bear asks for `ROCK` and
-checks its own list. To tell the site's additions from built-in rock, look in
-`NaturalGround.rock()` or in `SiteDefaults.read(problem).extraNatural()`.
+checks its own list. A block of kind `ROCK` that `NaturalGround.rock()` does not hold is one
+that the site added.
 
 `NaturalGround.rock()`, `soil()` and `vegetation()` give the built-in tables, and
 [`VanillaTraits`](authoring/src/main/java/earthworks/authoring/VanillaTraits.java) gives the
