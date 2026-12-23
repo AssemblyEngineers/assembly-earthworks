@@ -794,6 +794,45 @@ def road_site(ae, target, directory, road_jar):
     return site
 
 
+def declared_at(component, target, api, authoring_api):
+    """Copy a component jar, changing only the API levels that its descriptor declares."""
+    with ZipFile(component) as source, ZipFile(target, "w") as copy:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == "component.json":
+                descriptor = json.loads(data)
+                descriptor["api"] = api
+                descriptor["authoring"]["api"] = authoring_api
+                data = canonical(descriptor)
+            copy.writestr(entry, data)
+    return target
+
+
+def verify_older_levels(runtime, target, road_jar):
+    """The pinned Engine loads a component that declares earlier patches of both APIs.
+
+    The road fixture's engine part lowers in the plan and its authoring part solves, so both
+    declarations are accepted.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        older = declared_at(road_jar, Path(tmp) / "older.jar", "0.5.11", "0.2.0")
+        site = road_site(ae, target, Path(tmp), older)
+        inputs = selectors(site, "stone")
+        (site / "road.ae").write_text("fixture_road road { stations = [[7, -60, 7]] }\n")
+        result = run(
+            ae, site, "solve", "road", "--component", "roadfixture", "--solver", "stations", *inputs
+        )[-1]["result"]
+        assert result["outcome"] == "done", result
+        accept_fixture(site, result, "road", "formation", "roadfixture")
+
+        # The fixture road lowers no forms, so its only finding is that it wrote nothing.
+        event = run(ae, site, "plan", *inputs)[-1]
+        assert event["event"] == "finished", event
+        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+        print("older API levels: solved and planned at extension 0.5.11 and authoring 0.2.0")
+
+
 def verify_dependent_exports(runtime, target, road_jar):
     """Another component's solver reads Earthworks' settings and stops as Earthworks does.
 
@@ -2059,6 +2098,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
         verify_curved_channel(runtime, site)
         verify_platform_moved_down(runtime, site)
         if road_jar is not None:
+            verify_older_levels(runtime, site, road_jar)
             verify_opening_crossing(runtime, site, road_jar)
             verify_dependent_exports(runtime, site, road_jar)
             verify_dependent_history(runtime, site, road_jar)
