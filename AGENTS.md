@@ -13,8 +13,6 @@ Use the [published APIs to assemble](README.md#assemble-earthworks) with Java 25
 For `fixtureSite`, `planTest` and `check`, follow the
 [offline integration setup](README.md#offline-integration-checks) to select or provision the
 pinned Engine. A standalone fixture run needs both the installed runtime and the Maven APIs.
-When using `-PapiRepository`, [add the 0.5.22 compatibility API](README.md#add-the-compatibility-api-to-a-local-repository)
-before running `planTest` or `check`.
 
 ## Java
 

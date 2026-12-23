@@ -1,8 +1,8 @@
 {
   "id": "grade_markers",
-  "api": "0.5.22",
+  "api": "0.5.24",
   "entry": "markers.MarkerKind",
   "requires": ["earthworks"],
   "exports": [],
-  "authoring": {"api": "0.2.3", "entry": "markers.authoring.MarkerAuthor", "exports": []}
+  "authoring": {"api": "0.2.4", "entry": "markers.authoring.MarkerAuthor", "exports": []}
 }

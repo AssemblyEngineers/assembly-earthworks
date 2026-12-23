@@ -21,7 +21,7 @@ The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.23`, `authoring-api:0.2.3` |
+| Assembly Engine | `extension-api:0.5.24`, `authoring-api:0.2.4` |
 | Assembly Studio | `studio-api:1.8.0`, `studio-testkit:1.8.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
@@ -100,9 +100,7 @@ jar or launcher digests. It verifies the Vanilla 1.20.1 physics pack against
 `packs/vanilla-1.20.1/vanilla-1.20.1.jar`. An explicit `AE_ENGINE_CLONE` can also
 supply the pack from the pinned commit for an older runtime.
 
-Run the fixture and its plan checks from the Earthworks root. With a local Maven
-repository, [add the compatibility API](#add-the-compatibility-api-to-a-local-repository)
-before running `planTest`.
+Run the fixture and its plan checks from the Earthworks root.
 
 ```sh
 ./gradlew fixtureSite planTest
@@ -125,7 +123,7 @@ The individual checks can run on their own.
 | `./gradlew :roadAuthoring:test` | The [exports a dependent's solver uses](#check-radii-stop-and-read-site-settings), called from the road fixture without an installed runtime |
 | `./gradlew publicationTest` | [Stages the packages](#publish-a-release) and compares their jars with the assembled ones byte for byte, without an installed runtime |
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
-| `./gradlew planTest` | Runs the formation and legacy road examples, solves the road fixture's structure for its settings and stops, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
+| `./gradlew planTest` | Runs the formation and road examples, loads the road fixture at earlier API patches, solves the road fixture's structure for its settings and stops, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
 | `./gradlew restorationSchemaTest retainedValleyTest` | Exact restoration across registry schemas and guarded removal of former plantings in a retained valley |
 
@@ -149,42 +147,6 @@ uses the pond and canal records and archived sites from [the water gate](tests/w
 The offline mode of [the history gate](tests/history_gate.py) needs the archived
 `build/history-results/original-road/record.json` and the matching registry, initial
 snapshot and after-apply snapshot.
-
-### Add the compatibility API to a local repository
-
-`planTest` compiles the [formation example](#publish-a-formation-from-another-component)
-against `org.assemblyengine:extension-api:0.5.22` and `authoring-api:0.2.3`. A local Maven
-repository populated from the current Engine and Studio staging builds has the four
-versions in the table. Add `0.5.22` before running `planTest`, `check` or `build`.
-
-From the Engine's GitHub Packages Maven repository, mirror just
-`org/assemblyengine/extension-api/0.5.22/` into the same path under your local Maven
-repository. Include the jar, POM and any Gradle module metadata. You can also stage
-that version from the
-[Engine revision that declares it](https://github.com/AssemblyEngineers/assembly-engine/commit/c0773ec0c3bab4cf9815570cbfd5b663aa8a794a).
-From the Earthworks root, set `api_repository` to your local Maven repository and run
-the following. Copying just the version directory keeps the other API versions available.
-
-```sh
-api_repository=/absolute/path/to/maven
-legacy_engine="$PWD/build/engine-api-0.5.22"
-version_dir=org/assemblyengine/extension-api/0.5.22
-git clone --no-checkout https://github.com/AssemblyEngineers/assembly-engine.git "$legacy_engine" &&
-git -C "$legacy_engine" checkout --detach c0773ec0c3bab4cf9815570cbfd5b663aa8a794a &&
-(
-  cd "$legacy_engine/engine" &&
-  ./gradlew :extension-api:publishAllPublicationsToStagingRepository
-) && mkdir -p "$api_repository/$(dirname "$version_dir")" &&
-  cp -R "$legacy_engine/engine/build/api-repository/$version_dir" \
-    "$api_repository/$(dirname "$version_dir")/"
-```
-
-With the pinned runtime selected and Gradle's other dependencies cached, run the same
-checks using the local Maven repository.
-
-```sh
-./gradlew --offline -PapiRepository=/absolute/path/to/maven fixtureSite planTest
-```
 
 ## Packages
 
@@ -257,8 +219,8 @@ configurations {
 
 dependencies {
     compileOnly('org.assemblyengine:earthworks-authoring:0.1.0') { transitive = false }
-    compileOnly('org.assemblyengine:extension-api:0.5.23') { transitive = false }
-    compileOnly('org.assemblyengine:authoring-api:0.2.3') { transitive = false }
+    compileOnly('org.assemblyengine:extension-api:0.5.24') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.4') { transitive = false }
     earthworksComponent 'org.assemblyengine:earthworks:0.1.0'
 }
 ```
@@ -609,8 +571,8 @@ through a solved data-file member named `formation`.
 - [MarkerAuthor.java](fixtures/grade-markers/authoring/src/main/java/markers/authoring/MarkerAuthor.java)
   proposes the formation with zero clearance above each station.
 
-Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.22`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.3` and
+Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.24`. Compile
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.4` and
 `org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` takes the last from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring
 jar inside the installed component. In Gradle, use nontransitive `compileOnly`
@@ -651,8 +613,9 @@ earthwork grade {
 
 An unaccepted or unreadable formation stops the earthwork solve at the corresponding
 `fits` row. The [fixture check](tests/fixture.py) exercises both cases and loads the
-[road fixture](tests/road/) declared against extension API 0.5.11 and authoring API 0.2.0.
-That fixture also holds the structure that
+[road fixture](tests/road/). It also installs a copy of that fixture declared at extension API
+0.5.11 and authoring API 0.2.0, because the pinned Engine loads a component that declares an
+earlier patch of either API. The road fixture also holds the structure that
 [checks radii, stops and reads site settings](#check-radii-stop-and-read-site-settings).
 
 ### Fit a structure longer than its earthworks
