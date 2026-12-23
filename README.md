@@ -1128,19 +1128,16 @@ back is first ground, and a later removal leaves it there. A plant put over firs
 where a design still clears or fills the cell stops the solve, since the design would remove
 it.
 
-Nothing records that a plan ran. So an empty cell where a plant was keeps its record while the
-design gives the cell back or the earthwork has never seen it changed. An empty cell where a
-plant, log or leaf was keeps it too if the saved ground last saw snow there. The solve goes on,
-and what was there first comes back when the design lets go. That also brings back a flower
-that a player picked, which can be picked again. Snow over first ground where a plant or part
-of a tree was is accepted and keeps the record in the same way, and the design removes the snow
-or puts the plant there. A plant that comes to such a cell takes the old one's place, as above,
-even if the plan that puts the old one back has not run yet.
-
-On the earthwork's own block, the next solve removes cover from a cell that the design leaves
-empty or gives back, and writes that block again. A cell that was dug out of soil or rock keeps
-stopping the solve on what appears in it, as does cover on a structure's block in a tracked
-cell.
+Nothing records that a plan ran. So an empty cell where a plant was keeps its record if the
+design gives the cell back or the earthwork has never seen it changed, as does an empty cell of
+a plant, log or leaf that the saved ground last saw under snow. What was there first comes back
+when the design lets go, also a flower that a player picked. Snow on first ground where a plant
+or part of a tree was keeps the record too, and the design removes the snow or puts the plant
+there. A plant that comes to a cell given back takes the old one's place, even before the plan
+that puts the old one back has run. On the earthwork's own block, the next solve removes cover
+from a cell that the design leaves empty or gives back, and writes that block again. A cell
+that was dug out of soil or rock keeps stopping the solve on what appears in it, as does cover
+on a structure's block in a tracked cell.
 
 Logs and leaves, such as those of a tree grown from a sapling, are not cover, and nor is a
 lily pad on water that the earthwork placed. A plant or snow on the surface of a cut into soil
