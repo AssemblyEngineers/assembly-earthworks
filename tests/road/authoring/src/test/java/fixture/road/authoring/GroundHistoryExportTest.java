@@ -335,6 +335,8 @@ final class GroundHistoryExportTest {
       return refused.stopped().stops().getFirst();
     }
 
+    /// The README's condition for writing air at a cell that has to stay clear, judged on every
+    /// solve. Once the air is applied the cell no longer holds a block of the structure's.
     @ParameterizedTest
     @ValueSource(strings = {"minecraft:oak_log", "minecraft:grass"})
     void airWrittenWhereTheStructureStoodKeepsVegetationFromComingBack(String block) {
@@ -342,16 +344,28 @@ final class GroundHistoryExportTest {
       world.put(WEST, original);
       apply(accept(BRICKS, WEST), BRICKS);
 
-      var moved = open();
-      moved.write(MIDDLE, BRICKS);
-      moved.write(WEST, AIR);
-      assertEquals(List.of(), moved.finish().restorations());
+      for (int solve = 2; solve <= 3; solve++) {
+        var history = open();
+        history.write(MIDDLE, BRICKS);
+        assertTrue(keptClear(history, WEST), "solve " + solve);
+        history.write(WEST, AIR);
+        assertEquals(List.of(), accept(history).restorations());
+        world.put(WEST, AIR);
+        world.put(MIDDLE, BRICKS);
+      }
 
       var leftAlone = open();
       leftAlone.write(MIDDLE, BRICKS);
       var back = leftAlone.finish().restorations().getFirst();
       assertEquals(WEST, back.cell());
       assertEquals(original, back.original());
+    }
+
+    private boolean keptClear(GroundHistory history, Position cell) {
+      String original = history.originalBlock(cell);
+      var captured = problem().world();
+      return NaturalGround.vegetation().contains(original)
+          && !original.equals(captured.block((int) cell.x(), (int) cell.y(), (int) cell.z()));
     }
   }
 

@@ -334,16 +334,22 @@ final class VegetationClearingTest {
     }
 
     /// No log holds the leaf at X 7: the standing trunk is seven leaves away from it and the felled
-    /// one eight. The wood beyond it does, through a leaf of the felled tree.
-    @Test
-    void leavesThatOnlyWoodHeldThroughFelledLeavesStopTheSolve() {
+    /// one eight. Wood beyond it does, through a leaf of the felled tree, and without that wood the
+    /// leaf loses nothing.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void leavesThatOnlyWoodHeldThroughFelledLeavesStopTheSolve(boolean wood) {
       widenTo(15);
       trunk(0, 7);
       leafRow(1, 14, 7);
       trunk(15, 7);
-      place("minecraft:oak_wood", at(8, 8, 5));
 
-      assertStops("with no log to hold them up", at(7, 7, 5), at(15, 6, 5));
+      if (wood) {
+        place("minecraft:oak_wood", at(8, 8, 5));
+        assertStops("with no log to hold them up", at(7, 7, 5), at(15, 6, 5));
+      } else {
+        assertEquals(9, plan(at(15, 6, 5)).size());
+      }
     }
 
     /// A log that lies past the Site edge is not part of the survey, and holds leaves all the same.
