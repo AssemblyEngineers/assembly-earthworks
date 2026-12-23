@@ -1097,7 +1097,8 @@ saved ground recorded nothing has come since. Where the block under it is one th
 earthwork put there or that a structure holds, it is no part of the ground that the earthwork
 replaced: the first ground there is empty, and a removed design does not bring the cover back.
 Cover on the earthwork's block stays while the block does, and cover on a held block stays
-too. It goes where the design changes or removes the block, needs the cover's cell, or clears
+too. A tree that the earthwork planted is not such a block: snow on it goes at the next
+solve. It goes where the design changes or removes the block, needs the cover's cell, or clears
 all vegetation there. While it stays, the solve is the same as without it, apart from grass
 under snow on the earthwork's own ground. The game marks that block `snowy`, and the solved
 payload writes it that way. Otherwise the plan would write the block again, and the Engine
@@ -1107,11 +1108,34 @@ Cover on natural ground is part of that ground, whether it was there when the sa
 recorded the cell or came later. It is cleared like other vegetation where a design reaches
 it, and comes back as any original does.
 
-A cell that the saved ground still tracks from an earlier design is the exception. Such a
-cell held a plant that the earthwork removed, or was emptied by a lower design or by dropping
-one. Where the block under it is still one that the earthwork put there, the next solve
-removes cover in the cell and writes that block again. Where the block under it is back as it
-was, or belongs to a structure, the solve stops on the cover.
+The saved ground goes on tracking a cell after the design has changed, until a solve finds
+the cell released as described above. Weather and plants also release one, so that it is read
+like ground that no design has touched. That takes a cell that no structure claims and that
+holds something the saved ground does not account for, in one of these ways:
+
+- It holds its first block without the `snowy` mark, since the snow has melted.
+- It is empty where a plant or snow was, and the design gives the cell back or the earthwork
+  has never seen it changed.
+- It holds snow where nothing was, over first ground, and the design gives the cell back or the
+  earthwork has never seen it changed.
+- It holds a plant over first ground where nothing, another plant or snow was, and the design
+  gives the cell back.
+
+The block under a plant or snow is first ground where no structure claims it and it is what the
+saved ground holds at its height, the `snowy` mark aside. A tall plant is released only with
+both of its halves. So what has fallen or grown on ground that a dropped or lowered design gave
+back is first ground, and a later removal leaves it there. A plant put over first ground
+where a design still clears or fills the cell stops the solve, since the design would remove
+it.
+
+A plan that has not run, has run in part or has been rolled back releases no cell by itself.
+Each cell that it would write still holds the block that the saved ground last saw there, or
+has its cover on the earthwork's block. Snow over first ground where a plant or part of a tree
+was is accepted and keeps the record, since that may not be back yet: the design removes the
+snow or puts the plant there. On the earthwork's own block, the next solve removes cover from
+a cell that the design leaves empty or gives back, and writes that block again. A cell that
+was dug out of soil or rock keeps stopping the solve on what appears in it, as does cover on
+a structure's block in a tracked cell.
 
 Logs and leaves, such as those of a tree grown from a sapling, are not cover, and nor is a
 lily pad on water that the earthwork placed. A plant or snow on the surface of a cut into soil
