@@ -349,12 +349,14 @@ final class SolveHistory {
   }
 
   /// Whether the cell holds a state that history does not have, and that makes it ground to read
-  /// anew. A recorded state is what a plan which has not run would leave, so it keeps the record.
-  /// Otherwise it is the original without its snow mark, since the snow has melted; or air where a
-  /// plant or snow was; or a plant or snow on the first ground. The last two need a record that
-  /// gives the cell back. Air and snow also pass where history has never seen the cell changed, as
-  /// weather does that before a plan runs. A plant does not: the plan may have run since, and a
-  /// design that still clears or fills the cell would remove what was planted there.
+  /// anew. It is the original without its snow mark, since the snow has melted; or air where snow
+  /// was; or a plant or snow on the first ground. The last two need a record that gives the cell
+  /// back. Air and snow also pass where history has never seen the cell changed, as weather does
+  /// that before a plan runs. A plant does not: the plan may have run since, and a design that
+  /// still clears or fills the cell would remove what was planted there.
+  ///
+  /// Nothing shows that a plan ran. So air where a plant was does not release the cell: its record
+  /// stays ([#isStillOwed]).
   private boolean isChangeOfNature(
       IntactGround.Column column, List<Formation.Claim> inColumn, Cell cell) {
     var original = column.original(cell.y());
@@ -369,7 +371,7 @@ final class SolveHistory {
     boolean isGivenBack = previous.target().equals(original);
     boolean isUnseen = previous.witnessed().equals(original);
     if (Ground.air(found.block())) {
-      return (isGivenBack || isUnseen) && GroundCover.stands(original.block());
+      return (isGivenBack || isUnseen) && GroundCover.snow(original.block());
     }
     boolean isVacant = isGivenBack || isUnseen && GroundCover.snow(found.block());
     return isVacant && isCoverOnFirstGround(inColumn, cell, original, found);
@@ -1136,7 +1138,35 @@ final class SolveHistory {
   private boolean isAccounted(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     return isRecorded(rules, cell, original, captured, previous)
-        || isNewCover(rules, cell, original, captured, previous);
+        || isNewCover(rules, cell, original, captured, previous)
+        || isStillOwed(rules, cell, original, captured, previous);
+  }
+
+  /// Whether a cell that first held a plant, or part of a tree, is empty and keeps its record: what
+  /// stood there first may not be back, and comes back when the design lets go. Nothing shows that
+  /// a plan ran, so a plant also comes back where a player picked it. A plant too many can be
+  /// picked again, while one that is forgotten is lost.
+  private static boolean isStillOwed(
+      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+    if (previous == null
+        || !Ground.air(captured.block())
+        || rules.claim(cell.x(), cell.y(), cell.z()).isPresent()) {
+      return false;
+    }
+    if (isMeltedOff(original, captured, previous)) {
+      return true;
+    }
+    // Given back, or never seen changed.
+    boolean mayBeEmpty =
+        previous.target().equals(original) || previous.witnessed().equals(original);
+    return mayBeEmpty && GroundCover.stands(original.block());
+  }
+
+  /// Whether snow that history saw on a plant or part of a tree has melted.
+  private static boolean isMeltedOff(BlockState original, BlockState captured, Write previous) {
+    return Ground.air(captured.block())
+        && GroundCover.snow(previous.witnessed().block())
+        && Forest.organism(original.block());
   }
 
   /// Whether the captured state is the original, or what an accepted write of this element or the
