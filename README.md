@@ -1097,9 +1097,9 @@ saved ground recorded nothing has come since. Where the block under it is one th
 earthwork put there or that a structure holds, it is no part of the ground that the earthwork
 replaced: the first ground there is empty, and a removed design does not bring the cover back.
 Cover on the earthwork's block stays while the block does, and cover on a held block stays
-too. A tree that the earthwork planted is not such a block: snow on it goes at the next
-solve. It goes where the design changes or removes the block, needs the cover's cell, or clears
-all vegetation there. While it stays, the solve is the same as without it, apart from grass
+too. It goes where the design changes or removes the block, needs the cover's cell, or clears
+all vegetation there. Snow on a tree that the earthwork planted also goes, at the next solve.
+While cover stays, the solve is the same as without it, apart from grass
 under snow on the earthwork's own ground. The game marks that block `snowy`, and the solved
 payload writes it that way. Otherwise the plan would write the block again, and the Engine
 blocks a plan that changes the support of snow which it does not write.
