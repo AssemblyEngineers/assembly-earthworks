@@ -458,7 +458,7 @@ cell must then name the same original, and a cell claimed both ways is held.
 
 A structure that keeps its ground in `GroundHistory` declares every claim at once, after
 `finish`. Its formation solver opens the history, tells it the same cells as the solver that
-places the blocks, and adds the claims to the formation that
+places the blocks, removals that it notes included, and adds the claims to the formation that
 it publishes. It returns no payload or store from that history.
 
 ```java
@@ -677,8 +677,13 @@ The road fixture's
 for its removals.
 
 A structure that also places blocks leaves out the clears at the cells it writes, since its
-write replaces what stands there. `GroundHistory` knows nothing of the clears:
+write replaces what stands there. `GroundHistory` knows nothing of the clears until you tell
+it:
 
+- Call `history.noteRemoval(clear.cell())` for each clear before `finish`. The history can put
+  back a leaf in the same solve that your clearing takes the log which held it. Told of the
+  clear, it gives that cell air. Not told, it puts the leaf back and the Engine refuses the
+  plan. The call records nothing else, and the history does not restore a cleared block.
 - Moving your structure does not bring a felled tree back. Where you wrote a block over a log
   or leaf, the history puts that one block back, unless it is a leaf that
   [nothing would hold](#keep-the-ground-under-a-dependents-structure).

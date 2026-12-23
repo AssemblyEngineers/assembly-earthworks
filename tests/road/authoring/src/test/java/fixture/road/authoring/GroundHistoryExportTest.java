@@ -518,6 +518,16 @@ final class GroundHistoryExportTest {
       assertEquals(AIR, givenBack(history).original());
     }
 
+    @Test
+    void logThatThePlanRemovesWithoutTheHistoryHoldsNothingOnceNoted() {
+      cover(leaf(false));
+      var history = movedOff();
+      history.noteRemoval(trunk);
+
+      assertEquals(AIR, givenBack(history).original());
+      assertThrows(IllegalStateException.class, () -> history.noteRemoval(beside));
+    }
+
     /// A structure that wrote air to keep the cell clear leaves nothing to restore.
     @Test
     void forgottenLeafInAnEmptyCellNeedsNoRestoration() {
