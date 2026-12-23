@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -107,6 +108,8 @@ public final class GroundHistory {
   private final Rules rules;
   // History records nothing until the finish, so every check reads the accepted record.
   private final NavigableMap<Cell, BlockState> writes = new TreeMap<>(SolvedWriter.CELL_ORDER);
+  // Cells that the plan empties without this history.
+  private final Set<Cell> removals = new HashSet<>();
   private boolean closed;
   private boolean finished;
 
@@ -276,6 +279,18 @@ public final class GroundHistory {
     requireGuard(cell, target);
     var at = cellAt(cell);
     writes.put(at, located(() -> history.completeTargetFor(target, at)));
+  }
+
+  /// Tells the history that your plan removes the block at a cell without it, as it does for a
+  /// clear of [VegetationClearing]. A log there holds up no leaf that this solve puts back. This
+  /// records no write and restores nothing, and a write or a restoration at the cell counts over
+  /// it.
+  ///
+  /// @param cell a cell that the plan empties
+  /// @throws IllegalStateException after [#finish()]
+  public void noteRemoval(Position cell) {
+    requireOpen();
+    removals.add(cellAt(cell));
   }
 
   /// Records the writes and plans a restoration for every tracked cell that none of them claimed. A
@@ -457,6 +472,9 @@ public final class GroundHistory {
     var target = planned.get(cell);
     if (target != null) {
       return target.block();
+    }
+    if (removals.contains(cell)) {
+      return Ground.AIR;
     }
     try {
       return problem.world().blockState(at.x(), at.y(), at.z()).block();
