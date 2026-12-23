@@ -1557,7 +1557,8 @@ class RaisedRoad:
     """
 
     def __init__(
-        self, ae, target, directory, road_jar, plants=PLANTS_UNDER_ROAD, ground_y=-61
+        self, ae, target, directory, road_jar, plants=PLANTS_UNDER_ROAD, ground_y=-61,
+        families=None,
     ):
         self.ae = ae
         self.site = road_site(ae, target, directory, road_jar)
@@ -1579,6 +1580,7 @@ class RaisedRoad:
                     },
                     LEAF_DEFAULT,
                 ),
+                **(families or {}),
             },
         )
         self.pristine = changed_capture(self.site, untouched, plants)
@@ -2183,6 +2185,150 @@ def verify_curved_channel(runtime, target):
             print("radius", radius, "plans without a finding and stops the solve:", stop["reason"])
 
 
+def crown_leaf(distance):
+    return {**OAK_LEAF, "properties": {**LEAF_DEFAULT, "distance": str(distance)}}
+
+
+# A dependent's structure needs the box over the road's columns, three cells high. One tree stands in
+# it and another stands beside it, with a crown that hangs above it and holds up two leaves of the
+# first.
+PLANTS_ABOUT_A_ROOM = {
+    **{(7, y, 7): OAK_LOG for y in (-60, -59, -58, -57)},
+    (7, -56, 7): crown_leaf(1),
+    (6, -57, 7): crown_leaf(1),
+    (5, -57, 7): crown_leaf(2),
+    (7, -57, 8): crown_leaf(1),
+    (8, -57, 7): crown_leaf(1),
+    (8, -58, 7): crown_leaf(1),
+    (9, -57, 7): crown_leaf(2),
+    **{(12, y, 7): OAK_LOG for y in (-60, -59, -58, -57, -56, -55)},
+    (11, -55, 7): crown_leaf(1),
+    (10, -55, 7): crown_leaf(2),
+    (9, -55, 7): crown_leaf(3),
+    (9, -56, 7): crown_leaf(3),
+    (9, -55, 8): crown_leaf(4),
+    (8, -60, 6): GRASS_PLANT,
+    (6, -60, 8): {"block": TALL_GRASS, "properties": {"half": "lower"}},
+    (6, -59, 8): {"block": TALL_GRASS, "properties": {"half": "upper"}},
+}
+TAKEN_FROM_THE_ROOM = {
+    *((7, y, 7) for y in (-60, -59, -58, -57)),
+    (7, -56, 7), (6, -57, 7), (5, -57, 7), (7, -57, 8), (8, -58, 7),
+    (8, -60, 6), (6, -60, 8), (6, -59, 8),
+}
+ROOM = "fixture_clearance room { box = { min = [6, -60, 6] max = [9, -58, 8] } }\n"
+SNOW = {"block": "minecraft:snow", "properties": {"layers": "1"}}
+
+
+def verify_clearing_under_snow(runtime, target, road_jar):
+    """A dependent takes the snow that lies on a crown that it fells, by asking the Engine what its
+    removals would leave without support.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        layers = [str(layer) for layer in range(1, 9)]
+        road = RaisedRoad(
+            ae, target, Path(tmp), road_jar,
+            plants={**PLANTS_ABOUT_A_ROOM, (7, -55, 7): SNOW},
+            families={SNOW["block"]: tree_block({"layers": layers}, SNOW["properties"])},
+        )
+        (road.site / "grade.ae").unlink()
+        (road.site / "room.ae").write_text(ROOM)
+        inputs = "--registry", road.registry, "--snapshot", road.pristine
+        result = run(
+            ae, road.site, "solve", "room", "--component", "roadfixture", "--solver", "clearance",
+            *inputs,
+        )[-1]["result"]
+        assert result["outcome"] == "done" and not result["report"]["stops"], result
+        accept_fixture(road.site, result, "room", "solved", "roadfixture")
+        event = run(ae, road.site, "plan", *inputs)[-1]
+        assert event["event"] == "finished" and not event["findings"], event
+        changes = planned_changes(road.site / event["path"])
+        assert changes == dict.fromkeys(TAKEN_FROM_THE_ROOM | {(7, -55, 7)}, AIR), changes
+        print("dependent clearing: the snow on the felled crown goes with it")
+
+
+def verify_dependent_clearing(runtime, target, road_jar):
+    """A dependent takes from a box the cells that an earthwork takes under a road with that box.
+
+    The road at ground level keeps three cells clear over its columns, which is the dependent's box.
+    Both then stand in one site. Their removals of one tree plan as one, and each solves again once
+    it is gone. An earthwork that lets the space go puts the tree back into the box, and the
+    dependent, which wrote nothing on its last solve, is not stale for it.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        road = RaisedRoad(ae, target, Path(tmp), road_jar, plants=PLANTS_ABOUT_A_ROOM)
+        site, pristine = road.site, road.pristine
+        grade = (site / "grade.ae").read_text()
+
+        def inputs(capture):
+            return "--registry", road.registry, "--snapshot", capture
+
+        def planned(capture, *silent):
+            event = run(ae, site, "plan", *inputs(capture))[-1]
+            assert event["event"] == "finished", event
+            found = sorted((f["code"], f["name"]) for f in event["findings"])
+            assert found == sorted(("AE5007", name) for name in silent), event
+            return planned_changes(site / event["path"])
+
+        def solve_stale(capture):
+            summaries = {}
+            for result in run(ae, site, "solve", "--stale", *inputs(capture))[-1]["review"]:
+                assert not result["report"]["stops"], result
+                uri = result["edit"]["documentChanges"][0]
+                uri = uri.get("designUri", uri.get("newUri"))
+                name = uri.rsplit("/", 1)[-1].split(".")[0]
+                component = "roadfixture" if name == "room" else "earthworks"
+                accept_fixture(site, result, name, "solved", component)
+                summaries[name] = result["report"]["summary"]
+            return summaries
+
+        (site / "grade.ae").unlink()
+        (site / "room.ae").write_text(ROOM)
+        result = run(
+            ae, site, "solve", "room", "--component", "roadfixture", "--solver", "clearance",
+            *inputs(pristine),
+        )[-1]["result"]
+        assert result["outcome"] == "done" and not result["report"]["stops"], result
+        summary = "Clears 12 blocks. 0 of 12 columns stand on rock."
+        assert result["report"]["summary"] == summary, result
+        accept_fixture(site, result, "room", "solved", "roadfixture")
+        alone = planned(pristine)
+        assert alone == dict.fromkeys(TAKEN_FROM_THE_ROOM, AIR), alone
+
+        solved_room = site / "data/solved/room.solved"
+        aside = Path(tmp) / "room.solved"
+        solved_room.rename(aside)
+        (site / "room.ae").unlink()
+        (site / "grade.ae").write_text(grade)
+        road.publish(pristine, -61)
+        earthwork = planned_changes(road.earthwork(pristine))
+        assert earthwork == alone, sorted(set(earthwork) ^ set(alone))
+
+        aside.rename(solved_room)
+        (site / "room.ae").write_text(ROOM)
+        assert planned(pristine, "road") == alone
+        print("dependent clearing:", len(alone), "cells, as the earthwork over the same box")
+
+        cleared = changed_capture(site, pristine, alone)
+        refused = run(ae, site, "plan", *inputs(cleared), expect=1)[-1]
+        stale = sorted(f["name"] for f in refused["findings"] if f["code"] == "AE3005")
+        assert refused["event"] == "refused" and stale == ["grade", "room"], refused
+        summaries = solve_stale(cleared)
+        assert summaries["room"] == "Clears 0 blocks. 0 of 12 columns stand on rock.", summaries
+        assert planned(cleared, "grade", "road", "room") == {}
+
+        (site / "grade.ae").write_text(grade.replace("fits = [road]", "fits = []"))
+        assert sorted(solve_stale(cleared)) == ["grade"]
+        returned = planned(cleared, "road", "room")
+        assert set(returned) == TAKEN_FROM_THE_ROOM, sorted(returned)
+        restored = changed_capture(site, cleared, returned)
+        assert restored == pristine
+        assert sorted(solve_stale(restored)) == ["grade"], "the room saw the tree return"
+        print("dependent clearing: the earthwork gives back", len(returned), "cells into the box")
+
+
 def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, road_jar=None):
     verify_formation_example(runtime, target, extension_api, authoring_api, earthworks_authoring)
     ae = runtime / "ae"
@@ -2194,6 +2340,8 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_older_levels(runtime, site, road_jar)
             verify_opening_crossing(runtime, site, road_jar)
             verify_dependent_exports(runtime, site, road_jar)
+            verify_dependent_clearing(runtime, site, road_jar)
+            verify_clearing_under_snow(runtime, site, road_jar)
             verify_dependent_history(runtime, site, road_jar)
             verify_staged_pier(runtime, site, road_jar)
             verify_claimed_cells(runtime, site, road_jar)
