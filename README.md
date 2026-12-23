@@ -997,11 +997,11 @@ one. Where the block under it is still one that the earthwork put there, the nex
 removes cover in the cell and writes that block again. Where the block under it is back as it
 was, or belongs to a structure, the solve stops on the cover.
 
-A plant that stood on natural ground is part of that ground and comes back as any original
-does. Logs and leaves, such as those of a tree grown from a sapling, are not cover, and nor is
-a lily pad on water that the earthwork placed. A plant or snow on the surface of a cut into
-soil or rock was never in open air, and stops the solve like any other change. So does a block
-that someone built on finished ground.
+A plant that stood on natural ground when the saved ground recorded it is part of that ground
+and comes back as any original does. Logs and leaves, such as those of a tree grown from a
+sapling, are not cover, and nor is a lily pad on water that the earthwork placed. A plant or
+snow on the surface of a cut into soil or rock was never in open air, and stops the solve like
+any other change. So does a block that someone built on finished ground.
 
 To remove former planting while keeping a valley, keep the cut in the design and
 set `replant = none` before re-solving. Grass, flowers and trees that the earthwork
