@@ -279,7 +279,8 @@ final class SolveHistory {
         }
         var captured = capturedState(cell);
         if (!isOriginal(rules, original, captured)) {
-          if (isOriginal(rules, record.witnessed(), captured)) {
+          if (isOriginal(rules, record.witnessed(), captured)
+              || isMeltedOff(original, captured, record)) {
             continue;
           }
           if (!cutAllows(rules, captured.block())) {
