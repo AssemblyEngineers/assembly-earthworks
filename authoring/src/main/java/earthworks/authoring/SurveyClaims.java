@@ -91,7 +91,7 @@ final class SurveyClaims {
     var conflict =
         columns
             .computeIfAbsent(key(claim.x(), claim.z()), _ -> new ClaimColumn())
-            .add(fromY, toY, original, claim.holding());
+            .add(fromY, toY, original, claim.holding(), claim.sealing());
     if (conflict.isPresent()) {
       throw new Refusal(
           "Two formations in Landforms to fit claim this block with different originals: "
@@ -118,6 +118,12 @@ final class SurveyClaims {
   boolean holds(int x, int y, int z) {
     var claim = at(x, y, z);
     return claim.isPresent() && claim.get().holding() == Formation.Holding.HELD;
+  }
+
+  /// Whether a structure fills this cell with a block that holds water back.
+  boolean seals(int x, int y, int z) {
+    var claim = at(x, y, z);
+    return claim.isPresent() && claim.get().sealing();
   }
 
   /// The captured world with each claimed cell showing the block it had before the structure.

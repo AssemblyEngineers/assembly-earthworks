@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
-/// Pins version 3 of the formation format, which adds claimed cells.
+/// Pins versions 3 and 4 of the formation format, which add claimed cells and sealing ones.
 final class FormationClaimsTest {
   private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
   private static final BlockState DIRT = new BlockState("minecraft:dirt", Map.of());
@@ -37,8 +37,20 @@ final class FormationClaimsTest {
           new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK),
           new Formation.Claim(2, 3, 5, 9, AIR, HELD));
 
+  /// The version 3 claims with the lowest two held cells above the row sealing.
+  private static final List<Formation.Claim> SEALING_CLAIMS =
+      List.of(
+          new Formation.Claim(-1, 4, -3, -1, STAIRS, HELD),
+          new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK),
+          new Formation.Claim(2, 3, 5, 6, AIR, HELD, true),
+          new Formation.Claim(2, 3, 7, 9, AIR, HELD));
+
   private static byte[] fixture() throws IOException {
-    var text = Files.readString(Path.of("tests/store/formation-v3.hex"));
+    return fixture("formation-v3.hex");
+  }
+
+  private static byte[] fixture(String name) throws IOException {
+    var text = Files.readString(Path.of("tests/store/" + name));
     return HexFormat.of().parseHex(text.replace("\n", ""));
   }
 
@@ -65,10 +77,15 @@ final class FormationClaimsTest {
 
   /// A version 3 file with no rows or openings.
   private static byte[] claimsOnly(List<State> palette, Run... runs) throws IOException {
+    return claimsOnly(3, palette, runs);
+  }
+
+  private static byte[] claimsOnly(int version, List<State> palette, Run... runs)
+      throws IOException {
     var bytes = new ByteArrayOutputStream();
     var data = new DataOutputStream(bytes);
     data.writeInt(0x4145464d);
-    data.writeByte(3);
+    data.writeByte(version);
     data.writeInt(0);
     data.writeInt(0);
     data.writeInt(palette.size());
@@ -299,6 +316,113 @@ final class FormationClaimsTest {
           refusedRead(List.of(new State("Stone")), run));
       assertEquals(
           "formation palette holds an empty token", refusedRead(List.of(new State("")), run));
+    }
+  }
+
+  @Nested
+  class Sealing {
+    private static Formation.Builder sealingFixture() {
+      return Formation.builder()
+          .column(2, 3, 9, 2)
+          .face(2, 3, 9, Formation.Side.WEST)
+          .opening(2, 3, 5, 7)
+          .seal(2, 3, 5, 6)
+          .hold(2, 3, 5, 9, AIR)
+          .giveBack(2, 3, 4, 4, AIR)
+          .hold(-1, 4, -3, -1, STAIRS);
+    }
+
+    @Test
+    void committedFileReadsItsSealingClaims() throws IOException {
+      var decoded = decode(fixture("formation-v4.hex"));
+
+      assertEquals(SEALING_CLAIMS, decoded.claims());
+    }
+
+    @Test
+    void sealedCellsAreWrittenAsTheCommittedFile() throws IOException {
+      var builder = sealingFixture();
+
+      assertArrayEquals(fixture("formation-v4.hex"), written(builder));
+      assertArrayEquals(fixture("formation-v4.hex"), written(builder.seal(2, 3, 6, 6)));
+    }
+
+    @Test
+    void aSealOverSeveralHoldsIsOneRun() throws IOException {
+      var builder =
+          Formation.builder()
+              .hold(2, 3, 4, 5, AIR)
+              .hold(2, 3, 6, 9, AIR)
+              .seal(2, 3, 5, 6)
+              .seal(2, 3, 4, 4)
+              .seal(2, 3, 7, 9);
+
+      var claims = decode(written(builder)).claims();
+
+      assertEquals(List.of(new Formation.Claim(2, 3, 4, 9, AIR, HELD, true)), claims);
+    }
+
+    @Test
+    void aSealKeepsTheOriginalOfEachCell() throws IOException {
+      var builder = Formation.builder().hold(2, 3, 4, 4, DIRT).hold(2, 3, 5, 5, AIR);
+
+      var claims = decode(written(builder.seal(2, 3, 4, 5))).claims();
+
+      assertEquals(
+          List.of(
+              new Formation.Claim(2, 3, 4, 4, DIRT, HELD, true),
+              new Formation.Claim(2, 3, 5, 5, AIR, HELD, true)),
+          claims);
+    }
+
+    @Test
+    void aSealedCellWithoutAHoldIsRefused() {
+      var unheld = Formation.builder().hold(2, 3, 4, 5, AIR).seal(2, 3, 5, 6);
+      var givenBack = Formation.builder().giveBack(2, 3, 4, 4, AIR).seal(2, 3, 4, 4);
+      var alone = Formation.builder().seal(2, 3, 4, 4);
+
+      assertEquals(
+          "formation seal at (2, 3), Y 6 has no hold; hold each sealed cell",
+          refused(() -> written(unheld)));
+      assertTrue(refused(() -> written(givenBack)).contains("Y 4 has no hold"));
+      assertTrue(refused(() -> written(alone)).contains("Y 4 has no hold"));
+    }
+
+    @Test
+    void reversedSealIsRefused() {
+      var builder = Formation.builder();
+
+      var reason = refused(() -> builder.seal(2, 3, 5, 4));
+
+      assertEquals("formation seal at (2, 3) must not have fromY above toY; got 5, 4", reason);
+    }
+
+    @Test
+    void onlyAHeldClaimSeals() {
+      var reason = refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK, true));
+
+      assertEquals("only a held claim can seal; got GIVING_BACK", reason);
+    }
+
+    @Test
+    void versionFourWithoutASealingClaim() throws IOException {
+      var bytes = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 0));
+
+      assertEquals("a version 4 formation must seal a cell", refused(() -> decode(bytes)));
+    }
+
+    @Test
+    void unknownHoldingInVersionFour() throws IOException {
+      var bytes = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 3));
+
+      assertTrue(refused(() -> decode(bytes)).contains("has an unknown holding: 3"));
+    }
+
+    @Test
+    void equalSealingRunsThatTouch() throws IOException {
+      var bytes = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 2), new Run(2, 3, 5, 5, 0, 2));
+
+      assertTrue(refused(() -> decode(bytes)).contains("must be one claim"));
     }
   }
 }

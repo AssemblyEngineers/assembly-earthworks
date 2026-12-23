@@ -94,7 +94,7 @@ final class FormationTest {
 
   @Test
   void unknownVersionIsRefusedAtTheHeaderAsAnOlderReaderWouldRefuseVersionTwo() {
-    var refusal = refusedRead(formation(4, 0, 0));
+    var refusal = refusedRead(formation(5, 0, 0));
 
     assertEquals("invalid formation header", refusal.getMessage());
   }
