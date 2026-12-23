@@ -981,14 +981,21 @@ A removal at a claimed cell keeps the name the survey gave it, and a removal ove
 the exact source guard described under [Move or retire a channel](#move-or-retire-a-channel).
 
 Snow falls on finished ground and plants grow on it, and neither is part of the ground that
-the earthwork replaced. A plant or snow counts as this cover where it stands on a block that
-the earthwork put there, in a cell where the saved ground recorded nothing, or recorded a
-plant that the earthwork has since removed. It goes when the design changes or removes the
-ground under it, so a removed design brings back the first ground. While the ground stays, so
-does the cover, and the solve is the same as without it. The one difference is at grass under
-snow. The game marks that block `snowy`, and the solved payload writes it that way. Otherwise
-the plan would write the block again, and the Engine blocks a plan that changes the support of
-snow which it does not write.
+the earthwork replaced. A plant or snow in a cell where the saved ground recorded nothing has
+come since, so the first ground there is empty and a removed design does not bring the cover
+back. Cover on a block that the earthwork put there stays while the block does, and the solve
+is the same as without it. It goes when the design changes or removes the block, so a removed
+design brings back the first ground. Cover on a block that a structure holds stays as well,
+and cover on natural ground is cleared like other vegetation where a design reaches it. The
+one difference is at grass under snow. The game marks that block `snowy`, and the solved
+payload writes it that way. Otherwise the plan would write the block again, and the Engine
+blocks a plan that changes the support of snow which it does not write.
+
+A cell that the saved ground still tracks from an earlier design is the exception. Such a
+cell held a plant that the earthwork removed, or was emptied by a lower design or by dropping
+one. Where the block under it is still one that the earthwork put there, the next solve
+removes cover in the cell and writes that block again. Where the block under it is back as it
+was, or belongs to a structure, the solve stops on the cover.
 
 A plant that stood on natural ground is part of that ground and comes back as any original
 does. Logs and leaves, such as those of a tree grown from a sapling, are not cover, and nor is
