@@ -213,9 +213,7 @@ public final class SolvedWriter {
   /// Retains earlier layouts whenever they can represent every operation.
   private static int layeredVersion(
       List<Layered> rows, List<Restoration> restorations, List<SourceGuard> guards) {
-    // A given back water source is a water guard that V6 already admits.
-    if (guards.stream()
-        .anyMatch(guard -> guard.givenBack && !WaterBodies.SOURCE.equals(guard.predecessor))) {
+    if (guards.stream().anyMatch(SolvedWriter::needsAnyPredecessor)) {
       return LAYERED_CLAIM_GUARDS_VERSION;
     }
     if (guards.stream().anyMatch(guard -> Forest.vanillaTreeBlock(guard.predecessor.block()))) {
@@ -226,6 +224,14 @@ public final class SolvedWriter {
     return rows.stream().anyMatch(Layered::hasOpening)
         ? LAYERED_OPENINGS_VERSION
         : LAYERED_EXACT_VERSION;
+  }
+
+  /// V8 alone admits any predecessor: the block of a structure that gives its cell back, or a
+  /// replanted plant other than a log or leaf, whose state may have no properties. A water source
+  /// is a water guard that V6 already admits.
+  private static boolean needsAnyPredecessor(SourceGuard guard) {
+    return !WaterBodies.SOURCE.equals(guard.predecessor)
+        && (guard.givenBack || !Forest.vanillaTreeBlock(guard.predecessor.block()));
   }
 
   /// The source state is evidence for one existing operation, whose target stays in its section.

@@ -5,10 +5,32 @@ import hashlib
 import itertools
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
-from fixture import accept_fixture, assert_stale_plan, run, solved_payload
-from fixture_capture import family, planned_changes, save_capture, water_blocks, world
+from fixture import (
+    DIRT,
+    GRASS_PLANT,
+    PLANT_FAMILY,
+    POPPY,
+    RAISED_ROAD,
+    TALL_GRASS,
+    TALL_PLANT_FAMILY,
+    accept_fixture,
+    assert_stale_plan,
+    road_site,
+    run,
+    solved_payload,
+)
+from fixture_capture import (
+    changed_capture,
+    family,
+    planned_changes,
+    replaced_states,
+    save_capture,
+    water_blocks,
+    world,
+)
 from fixture_publication import private_site
 
 
@@ -46,9 +68,17 @@ PLANTS = {
 }
 
 REPLAY = {"bare": (), "log": (TRUNK,), "leaf": (CROWN[0],), "normalized": PLANTS}
+SAPLING = "minecraft:oak_sapling"
+# A plant on every column of the plain, and whether an earthwork replants it.
+OWN_PLANTS = {
+    "own-grass": (GRASS_PLANT, True),
+    "own-poppy": (POPPY, True),
+    "own-tall-grass": ({"block": TALL_GRASS, "properties": {"half": "lower"}}, False),
+    "own-sapling": ({"block": SAPLING, "properties": {"stage": "0"}}, False),
+}
 CASES = (
     *REPLAY, "retirement", "edits", "cut", "changed-donor", "registry-default",
-    "lost-support", "guarded", "retained-log", "restored-leaf",
+    "lost-support", "guarded", "retained-log", "restored-leaf", *OWN_PLANTS,
 )
 
 
@@ -393,6 +423,114 @@ def verify_restored_leaf(grove):
     assert (grove.site / GROUND).read_bytes().startswith(b"AEGS\4")
 
 
+class Meadow:
+    """A plain with one plant on every column, shaped by a pad that replants what it cuts."""
+
+    # The top dirt of the plain, and a column on the slope beside the pad that a road takes too.
+    SURFACE = -55
+    SLOPE = (6, 7)
+
+    def __init__(self, ae, target, directory, road_jar, plant):
+        self.ae = ae
+        self.site = road_site(ae, target, directory, road_jar)
+        self.plant = plant
+        sapling = {
+            **PLANT_FAMILY,
+            "states": {"default": {"stage": "0"}, "properties": {"stage": ["0", "1"]}},
+        }
+        self.registry, untouched = world(
+            self.site,
+            "stone",
+            ground_y=self.SURFACE,
+            extra={
+                GRASS_PLANT["block"]: PLANT_FAMILY,
+                POPPY["block"]: PLANT_FAMILY,
+                TALL_GRASS: TALL_PLANT_FAMILY,
+                SAPLING: sapling,
+            },
+        )
+        cover = {(x, self.SURFACE + 1, z): plant for x in range(16) for z in range(16)}
+        if plant["block"] == TALL_GRASS:
+            upper = {**plant, "properties": {"half": "upper"}}
+            cover |= {(x, self.SURFACE + 2, z): upper for x, _, z in list(cover)}
+        self.pristine = changed_capture(self.site, untouched, cover)
+
+    def design(self, *, depth=None, replant="match", fitted=False):
+        """A pad `depth` below the surface, or the road, or neither."""
+        lines = ["  areas = [{ box = { min = [0,-64,0] max = [15,-44,15] } }]"]
+        if depth is not None:
+            level = self.SURFACE - depth
+            lines.append(f"  pads = [{{ box = {{ min = [3,-64,6] max = [5,-44,8] }} level = {level} }}]")
+        if fitted:
+            lines.append("  fits = [road]")
+        lines += ["  cut_slope = 1", "  fill_slope = 1", f"  replant = {replant}"]
+        (self.site / "grade.ae").write_text("earthwork grade {\n" + "\n".join(lines) + "\n}\n")
+
+    def accept(self, capture, element, solver, component, member):
+        inputs = "--registry", self.registry, "--snapshot", capture
+        args = ("solve", element, "--component", component, "--solver", solver)
+        result = run(self.ae, self.site, *args, *inputs)[-1]["result"]
+        assert result["outcome"] == "done" and not result["report"]["stops"], result
+        accept_fixture(self.site, result, element, member, component)
+
+    def fit_road(self, capture):
+        """Fits a road three blocks up, with an opening where the pad's slope was, and no pad."""
+        stations = [[x, self.SURFACE + 3, z] for x, z in RAISED_ROAD]
+        openings = [[self.SLOPE[0], self.SURFACE - 1, self.SLOPE[1]]]
+        (self.site / "road.ae").write_text(
+            f"fixture_road road {{ stations = {stations} openings = {openings}"
+            f" opening_to = {self.SURFACE + 1} }}\n"
+        )
+        # The road can be solved while the earthwork's solution is stale only once it is fitted.
+        self.design(fitted=True)
+        self.accept(capture, "road", "stations", "roadfixture", "formation")
+
+    def apply(self, capture):
+        """Solves and plans, returning the changes, the capture with them and what they replaced."""
+        self.accept(capture, "grade", "earthwork", "earthworks", "solved")
+        inputs = "--registry", self.registry, "--snapshot", capture
+        event = run(self.ae, self.site, "plan", *inputs)[-1]
+        plan = self.site / event["path"]
+        assert not json.loads((plan / "manifest.json").read_bytes())["blocking"], event
+        changes = planned_changes(plan)
+        return changes, changed_capture(self.site, capture, changes), replaced_states(plan)
+
+
+def verify_own_plants(runtime, target, road_jar, case):
+    """A later design removes what the earthwork replanted, and each plan rolls back."""
+    plant, replanted = OWN_PLANTS[case]
+    for later in ("lowered", "not replanted", "opened"):
+        with tempfile.TemporaryDirectory() as folder:
+            meadow = Meadow(runtime / "ae", target, Path(folder), road_jar, plant)
+            meadow.design(depth=2)
+            changes, planted, under_first = meadow.apply(meadow.pristine)
+            # Only a plant of one block is replanted, on the excavation.
+            own = {
+                cell for cell, block in changes.items()
+                if cell[1] <= meadow.SURFACE and block == plant
+            }
+            assert bool(own) == replanted, (case, changes)
+            slope = (meadow.SLOPE[0], meadow.SURFACE, meadow.SLOPE[1])
+            assert (slope in own) == replanted, (case, sorted(own))
+
+            if later == "lowered":
+                meadow.design(depth=3)
+                removed = own
+            elif later == "not replanted":
+                meadow.design(depth=2, replant="none")
+                removed = own
+            else:
+                meadow.fit_road(planted)
+                removed = {slope} if replanted else set()
+            changes, applied, under_second = meadow.apply(planted)
+            for cell in removed:
+                assert changes[cell] in (AIR, DIRT) and changes[cell] != plant, (later, cell)
+
+            # Rolling back needs a server, so writing the recorded states back stands in for it.
+            assert changed_capture(meadow.site, applied, under_second) == planted, later
+            assert changed_capture(meadow.site, planted, under_first) == meadow.pristine, later
+
+
 def verify_case(runtime, target, case):
     with private_site(target) as site:
         guarded = case == "guarded"
@@ -442,8 +580,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
     parser.add_argument("fixture", type=Path)
+    parser.add_argument("road_jar", type=Path)
     parser.add_argument("--case", default="all", choices=("all", *CASES))
     args = parser.parse_args()
     for case in CASES if args.case == "all" else (args.case,):
-        verify_case(args.runtime, args.fixture, case)
+        if case in OWN_PLANTS:
+            verify_own_plants(args.runtime, args.fixture, args.road_jar, case)
+        else:
+            verify_case(args.runtime, args.fixture, case)
         print(f"{case}: passed", flush=True)

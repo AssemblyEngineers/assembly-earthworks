@@ -224,8 +224,9 @@ tasks.register('restorationSchemaTest', Exec) {
 tasks.register('plantingHistoryTest', Exec) {
     group = 'verification'
     description = 'Checks planting replay and exact restoration across offline captures.'
-    dependsOn 'fixtureSite'
-    commandLine 'python3', 'tests/planting_history.py', runtime, fixtureDirectory.get().asFile
+    dependsOn 'fixtureSite', ':roadEngine:roadJar'
+    commandLine 'python3', 'tests/planting_history.py', runtime, fixtureDirectory.get().asFile,
+        roadJar.get().asFile
 }
 tasks.register('retainedValleyTest', Exec) {
     group = 'verification'
