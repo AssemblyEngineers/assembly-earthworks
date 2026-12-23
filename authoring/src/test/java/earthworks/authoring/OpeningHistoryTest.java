@@ -1275,4 +1275,43 @@ final class OpeningHistoryTest {
     assertTrue(stop.reason().contains("history write"), stop::reason);
     assertEquals(new Box(waiting, waiting), stop.box());
   }
+
+  /// The soil under the cane is not the cane, so nothing waits for it.
+  @Test
+  void structureInTheSoilOfAColumnPlantLeavesItAlone() throws Exception {
+    var cane = originalState("minecraft:sugar_cane");
+    var cells = stack(6, List.of(cane, cane));
+    fit(embankment());
+    plan();
+    var found = build(embankment(), SURFACE);
+
+    world.fitFormations(holding(SURFACE, found));
+    plan();
+
+    cells.forEach(cell -> assertEquals("minecraft:sugar_cane", at(cell), cell::toString));
+    world.fitFormations(givingBack(SURFACE, found));
+    plan();
+    assertFirstGroundAgain();
+  }
+
+  /// Cane stands in a cave and again on the surface above it. The brick in the cave holds up only
+  /// the cane of the cave.
+  @Test
+  void columnPlantAboveTheSoilOfTheHeldOneReturns() throws Exception {
+    var cane = originalState("minecraft:sugar_cane");
+    var below = stack(1, List.of(cane, cane));
+    var above = stack(6, List.of(cane, cane));
+    fit(culvert(5, 1, 2));
+    plan();
+    var found = build(culvert(5, 1, 2), 1);
+
+    world.fitFormations(holding(1, found));
+    plan();
+
+    above.forEach(cell -> assertEquals("minecraft:sugar_cane", at(cell), cell::toString));
+    assertEquals(Ground.AIR, at(below.getLast()));
+    world.fitFormations(givingBack(1, found));
+    plan();
+    assertFirstGroundAgain();
+  }
 }
