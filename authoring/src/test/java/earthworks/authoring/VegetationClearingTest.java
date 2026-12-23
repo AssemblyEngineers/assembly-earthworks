@@ -381,6 +381,51 @@ final class VegetationClearingTest {
       }
     }
 
+    /// A block of the structure's own is read as air among the trees and still holds leaves up.
+    @Test
+    void structuresOwnLogHoldsLeavesUp() {
+      crownThatAVineShares();
+      place(LOG, at(5, 10, 5));
+      var own = Set.of(at(5, 10, 5));
+
+      var clears = VegetationClearing.plan(world.problem(), List.of(at(2, 6, 5)), own::contains);
+
+      var felled =
+          union(
+              List.of(at(2, 6, 5), at(2, 7, 5), at(2, 8, 5), at(2, 9, 5)),
+              List.of(at(3, 9, 5), at(4, 9, 5)));
+      assertEquals(felled, cellsOf(clears));
+    }
+
+    /// The felled log at X 9 holds the leaf at X 7 only through a leaf that the structure placed.
+    @Test
+    void leavesHeldThroughTheStructuresOwnLeavesStopTheSolve() {
+      trunk(5, 7);
+      place("minecraft:vine", at(6, 7, 5));
+      leafRow(7, 8, 7);
+      trunk(9, 7);
+      var own = Set.of(at(8, 7, 5));
+
+      var refused =
+          assertThrows(
+              Refusal.class,
+              () -> VegetationClearing.plan(world.problem(), List.of(at(9, 6, 5)), own::contains));
+
+      assertEquals(new Box(at(7, 7, 5), at(7, 7, 5)), refused.stopped().stops().getFirst().box());
+    }
+
+    /// The structure answers for its own leaves, whatever felling does to their log.
+    @Test
+    void structuresOwnLeafThatLosesItsLogStopsNothing() {
+      var felled = trunk(9, 7);
+      place(LEAF, at(8, 7, 5));
+      var own = Set.of(at(8, 7, 5));
+
+      var clears = VegetationClearing.plan(world.problem(), List.of(at(9, 6, 5)), own::contains);
+
+      assertEquals(Set.copyOf(felled), cellsOf(clears));
+    }
+
     /// Wood holds a leaf from six steps away and not from seven.
     @ParameterizedTest
     @ValueSource(ints = {6, 7})
