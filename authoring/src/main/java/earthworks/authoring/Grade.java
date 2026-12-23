@@ -365,6 +365,31 @@ final class Grade {
     }
   }
 
+  /// A cell cannot both be clear and hold the solid block that a structure seals water with.
+  void requireSolidSeal(int column, int y, StopSubject subject) {
+    String clear = null;
+    if (hasOpening[column] && y >= openingFromY[column] && y <= openingToY[column]) {
+      clear =
+          "an opening from Y " + openingFromY[column] + " to Y " + openingToY[column] + " keeps";
+    } else if (hasPin[column]
+        && y > pinnedTopY[column]
+        && y <= (long) pinnedTopY[column] + clearanceAbove[column]) {
+      clear = "the clear space above the fitted surface at Y " + pinnedTopY[column] + " keeps";
+    }
+    if (clear != null) {
+      throw surveyedGround
+          .stop(
+              "A structure under Landforms to fit seals water with the cell at Y "
+                  + y
+                  + ", but "
+                  + clear
+                  + " it empty.",
+              column,
+              y)
+          .at(subject);
+    }
+  }
+
   /// Merges compatible pins at the same height; neither a pin nor clearance may leave bounds.
   void pin(int column, int y, int clearance, int requestedFaces) {
     pin(column, y, clearance, requestedFaces, "The requested height Y ");

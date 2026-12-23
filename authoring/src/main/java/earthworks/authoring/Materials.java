@@ -65,7 +65,8 @@ final class Materials {
     List<Run> runs = withoutCells(fill, from, to);
     if (grade.water != null && grade.water.isBedColumn(column)) {
       int bedY = from - 1;
-      runs = new ArrayList<>(withoutCells(runs, bedY, bedY));
+      // The lining reaches below the bed only where a structure's footing raises it off the ground.
+      runs = new ArrayList<>(withoutCells(runs, Math.min(bedY, before + 1), bedY));
       runs.addAll(grade.water.lining(column, bedY));
       runs.sort(Comparator.comparingInt(Run::low));
     }
