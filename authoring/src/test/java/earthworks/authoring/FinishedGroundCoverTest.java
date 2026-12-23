@@ -411,6 +411,20 @@ final class FinishedGroundCoverTest {
     assertTrue(stop.reason().contains(built), stop::reason);
   }
 
+  /// Where the plan put a block, a plant in its place is a change like any other.
+  @Test
+  void plantInThePlaceOfAFilledBlockStopsTheSolve() throws Exception {
+    raise(false, 8);
+    plan();
+    var top = new Position(5, 8, 5);
+    set(top, "minecraft:grass");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    assertEquals(Ground.cell(5, 8, 5), stop.box());
+  }
+
   /// The surface of an excavation was never air, so what appears on it is still refused.
   @Test
   void coverOnAnExcavatedSurfaceStillStopsTheSolve() throws Exception {
@@ -448,6 +462,69 @@ final class FinishedGroundCoverTest {
 
   private void fit(Formation.Builder formation) throws Exception {
     world.fitFormations(world.registerFormation("pier", formation));
+  }
+
+  /// The snow left the cells of a fitted formation's clearance, which the formation holds empty.
+  @Test
+  void coverInTheClearanceOfAFormationIsRemoved() throws Exception {
+    world.allowSlopes(1);
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, 7, 2);
+      }
+    }
+    fit(formation);
+    plan();
+    cover("snow");
+
+    var changes = world.apply(solved(world.solve()));
+
+    assertEquals(Ground.AIR, changes.get(new Position(5, 8, 5)), changes::toString);
+  }
+
+  @Test
+  void clearingAllVegetationTakesTheCover() throws Exception {
+    raise(false, 6);
+    world.clearAllVegetation();
+    plan();
+    cover("grass");
+
+    var changes = world.apply(solved(world.solve()));
+
+    assertEquals(Ground.AIR, changes.get(ON_PAD), changes::toString);
+  }
+
+  /// A structure holds the top of the pad as it is. Removing the pad leaves that block, so what
+  /// stands on it stays too.
+  @Test
+  void coverOnACellThatAStructureHoldsStays() throws Exception {
+    raise(false, 6);
+    plan();
+    var grass = originalState("minecraft:grass_block");
+    fit(Formation.builder().hold(5, 5, 6, 6, grass));
+    plan();
+    cover("grass");
+    world.removePads();
+
+    plan();
+
+    assertEquals("minecraft:grass", at(ON_PAD));
+  }
+
+  @Test
+  void onlyWhatStandsOnTheBlockBelowIsCover() {
+    for (var block : List.of("snow", "grass", "tall_grass", "moss_carpet", "cactus")) {
+      assertTrue(GroundCover.stands("minecraft:" + block), block);
+    }
+    var hanging = List.of("spore_blossom", "glow_lichen", "hanging_roots", "cave_vines");
+    for (var block : hanging) {
+      assertFalse(GroundCover.stands("minecraft:" + block), block);
+    }
+    for (var block : List.of("lily_pad", "torch", "oak_leaves", "vine")) {
+      assertFalse(GroundCover.stands("minecraft:" + block), block);
+    }
+    assertFalse(GroundCover.stands("example:grass"));
   }
 
   private static final Name SOLVED = new Name("solved");
@@ -488,5 +565,34 @@ final class FinishedGroundCoverTest {
     var originals = new HashMap<Position, String>();
     removed.restorations().forEach(back -> originals.put(back.cell(), back.original().block()));
     assertEquals(Map.of(floor, Ground.AIR, ON_PAD, Ground.AIR), originals);
+  }
+
+  /// A dependent asks for the first ground as an earthwork does. Cover is only what came to stand
+  /// on a block that it placed and that still stands, where the saved ground recorded nothing.
+  @ParameterizedTest
+  @CsvSource({
+    // Floor height, block written, block standing now, first block above, first ground above.
+    "6, dirt, dirt, air, air",
+    "5, dirt, dirt, air, air",
+    "5, dirt, dirt, poppy, poppy",
+    "5, grass_block, grass_block, air, snow",
+    "5, dirt, stone_bricks, air, snow",
+    "5, air, air, air, snow",
+  })
+  void dependentTakesOnlyCoverOnItsOwnBlockToBeNew(
+      int y, String written, String standing, String found, String expected) throws Exception {
+    var floor = new Position(5, y, 5);
+    var above = new Position(5, y + 1, 5);
+    set(above, "minecraft:" + found);
+    var built = history();
+    built.write(floor, originalState("minecraft:" + written));
+    built.finish();
+    accept(built);
+    set(floor, "minecraft:" + standing);
+    if (found.equals("air")) {
+      set(above, "minecraft:snow");
+    }
+
+    assertEquals("minecraft:" + expected, history().originalBlock(above));
   }
 }

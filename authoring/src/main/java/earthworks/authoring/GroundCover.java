@@ -12,9 +12,15 @@ final class GroundCover {
   private static final String SNOW = "minecraft:snow";
   private static final String SNOWY = "snowy";
 
-  // The foliage that hangs from above or clings to a face, rather than standing on a block below.
+  // The foliage that does not stand on a block below it: it hangs, clings to a face or floats.
   private static final Set<String> NOT_STANDING =
-      Set.of("cave_vines", "cave_vines_plant", "glow_lichen", "hanging_roots", "spore_blossom");
+      Set.of(
+          "cave_vines",
+          "cave_vines_plant",
+          "glow_lichen",
+          "hanging_roots",
+          "lily_pad",
+          "spore_blossom");
 
   private GroundCover() {}
 
