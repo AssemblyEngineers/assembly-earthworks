@@ -43,12 +43,20 @@ public final class Road implements Authoring {
   }
 
   /// The abutment's platform and openings, with the claims of the blocks its solver would write.
+  /// The cells it lists as `seals` are sealing cells, which a quay or a dam has.
   private static Outcome publishAbutment(Problem problem) {
     try {
       var history = Pier.plan(problem);
       history.finish();
       var builder = pins(problem.element());
       history.addClaimsTo(builder);
+      var seals = new Name("seals");
+      if (problem.element().has(seals)) {
+        for (var cell : problem.element().positions(seals)) {
+          int y = Math.toIntExact(cell.y());
+          builder.seal(Math.toIntExact(cell.x()), Math.toIntExact(cell.z()), y, y);
+        }
+      }
       return formation(problem.element(), builder, "Abutment platform and claimed cells");
     } catch (Refusal refused) {
       return refused.stopped();

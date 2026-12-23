@@ -18,14 +18,18 @@ POND = [(96,85),(99,85),(101,87),(101,89),(99,91),(96,91),(94,89),(94,87)]
 LEVEL, DEPTH = 64, 2
 SOURCE = {'block':'minecraft:water','properties':{'level':'0'}}
 
+# The quay case is the pond with part of its eastern bank dug away, which a stand-in quay closes.
+ON_HILLS = ('pond','canal','quay')
+
 def location(case):
-    return (3918,1448,83) if case in ('pond','canal') else (0,0,65 if case=='bank-gap' else 64)
+    return (3918,1448,83) if case in ON_HILLS else (0,0,65 if case=='bank-gap' else 64)
 
 def grade_design(case, region):
     x1,z1,x2,z2=region
-    floor=76 if case in ('pond','canal') else 50
+    floor=76 if case in ON_HILLS else 50
     work=f'{{ min = [{x1},{floor},{z1}] max = [{x2},99,{z2}] }}'
-    return 'earthwork grade { areas = [{ box = '+work+' }] cut_slope = 12 fill_slope = 12 replant = none fits = ['+case.replace('-','_')+'] }\n'
+    fits=('wall, ' if case=='quay' else '')+case.replace('-','_')
+    return 'earthwork grade { areas = [{ box = '+work+' }] cut_slope = 12 fill_slope = 12 replant = none fits = ['+fits+'] }\n'
 
 def design(case):
     dx,dz,level=location(case)
@@ -79,7 +83,8 @@ def verify_water(case,before,after,planned):
     assert all(after.block(x,LEVEL-DEPTH,z)=='minecraft:sand' for x,z in footprint(case))
     return {'whole_area_differences':len(changes),'new_source_cells':len(wet),'outside_basin_water_differences':0}
 
-def run_case(case):
+def open_site(case, components):
+    """A new gate site at the case's place, carrying the ledger of earlier transactions."""
     global REGION, CAPTURE, LEVEL
     dx,dz,LEVEL = location(case)
     REGION = (92+dx,80+dz,106+dx,95+dz)
@@ -91,10 +96,16 @@ def run_case(case):
         saved=ROOT/'build/hills-ledger'/name
         if saved.exists():shutil.copytree(saved,SITE/name)
     x1,z1,x2,z2=REGION
-    floor=76 if case in ('pond','canal') else 50
+    floor=76 if case in ON_HILLS else 50
     work=f'{{ min = [{x1},{floor},{z1}] max = [{x2},99,{z2}] }}'
-    (SITE/'site.ae').write_text('site hills { language = 1 uses = ["earthworks"] dimension = "minecraft:overworld" bounds = '+work+' }\n')
-    ae('component','add','--file',str(physics_pack()),'--file',str(ROOT/'build/libs/earthworks.jar'))
+    uses=json.dumps(['earthworks',*components])
+    (SITE/'site.ae').write_text('site hills { language = 1 uses = '+uses+' dimension = "minecraft:overworld" bounds = '+work+' }\n')
+    jars=[physics_pack(),*(ROOT/f'build/libs/{name}.jar' for name in ('earthworks',*components))]
+    ae('component','add',*(part for jar in jars for part in ('--file',str(jar))))
+    return dest
+
+def run_case(case):
+    dest=open_site(case,[])
     reg=Path(ae('fetch','registry',*TARGET)['path']).stem;b=snap(CAPTURE);sel=selectors(reg,b)
     (SITE/'grade.ae').write_text(grade_design(case, REGION))
     (SITE/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design(case))
@@ -128,13 +139,71 @@ def run_case(case):
             e.update(after_rollback=restored.path.stem,restored_content_sha256=restored.digest(),ticks_after_rollback=ticks)
     (OUT/(case+'.json')).write_text(json.dumps(e,sort_keys=True,indent=2)+'\n');return dest
 
+def publish_quay(sel, cells, seals):
+    """Accept the quay's blocks and then its formation, which seals the cells given."""
+    (SITE/'wall.ae').write_text(f'fixture_abutment wall {{ cells = {json.dumps(cells)} stations = [] seals = {json.dumps(seals)} }}\n')
+    for solver,member in (('abutment','solved'),('abutment_formation','formation')):
+        accept(solve('wall','roadfixture',solver,sel),'wall',member,'roadfixture')
+
+def run_quay():
+    dest=open_site('quay',['roadfixture'])
+    dx,dz,_=location('quay');bed=LEVEL-DEPTH
+    cells=[[102+dx,y,z+dz] for z in range(87,90) for y in range(bed+1,LEVEL+1)]
+    reg=Path(ae('fetch','registry',*TARGET)['path']).stem;initial=snap(CAPTURE)
+    e={'case':'quay','seed':SEED,'registry':reg,'initial_snapshot':initial.path.stem,'mode':'gate',
+       'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'work_box':REGION,'sealing_cells':cells}
+    # Dig the eastern bank away from the water's lowest block up, and a column behind it, so that
+    # water has somewhere to go if the quay does not hold it.
+    trench=SITE/'trench.ae'
+    trench.write_text(f'cells trench {{ box = {{ min = [{102+dx},{bed+1},{87+dz}] max = [{103+dx},99,{89+dz}] }} block = "minecraft:air" }}\n')
+    pid,path,_=plans(selectors(reg,initial));dug=writes(path)
+    assert dug and all(102+dx<=x<=103+dx and bed<y<=99 and 87+dz<=z<=89+dz for x,y,z in dug)
+    e['setup']=ae('apply',pid,*TARGET)
+    try:
+        b=snap(CAPTURE);assert initial.diff(b)==dug;trench.rename(SITE/'trench.input');sel=selectors(reg,b)
+        e.update(dug_cells=len(dug),dug_snapshot=b.path.stem,observed_biomes_at_water_level=observed_biomes(b,'quay'))
+        (SITE/'grade.ae').write_text(grade_design('quay',REGION))
+        (SITE/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design('quay'))
+        publish_quay(sel,cells,[])
+        e['unsealed_stop']=solve('grade','earthworks','earthwork',sel,'gap in bank')['report']['stops'][0]['reason']
+        publish_quay(sel,cells,cells)
+        first=solve('grade','earthworks','earthwork',sel);second=solve('grade','earthworks','earthwork',sel)
+        assert first['report']==second['report'] and (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes()
+        e.update(report=first['report'],outcome=first['outcome'],solution_sha256=accept(first))
+        # A formation accepted again without its seals leaves the earthwork to be solved again.
+        publish_quay(sel,cells,[])
+        refused=ae('plan',*sel,expect=1)['findings']
+        assert ('AE3005','grade') in [(f['code'],f['name']) for f in refused],refused
+        publish_quay(sel,cells,cells)
+        pid,path,files=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=files,writes=len(delta))
+        quay={tuple(at) for at in cells}
+        assert all(delta[at][1]['block']=='minecraft:stone_bricks' for at in quay)
+        wet={p for p,(old,new) in delta.items() if contains_water(old) or contains_water(new)}
+        expected={(x,y,z) for x,z in footprint('quay') for y in range(bed+1,LEVEL+1)}
+        assert wet==expected and all(delta[p][1]==SOURCE and not contains_water(delta[p][0]) for p in wet)
+        e['apply']=ae('apply',pid,*TARGET)
+        try:
+            a,ticks=settled_capture(snap(CAPTURE));e.update(after_apply=a.path.stem,ticks_after_apply=ticks,after_content_sha256=a.digest())
+            e.update(verify_water('quay',b,a,delta));e['check']=ae('check',e['apply']['receipt_id'],'--snapshot',a.path.stem)
+            assert e['check']['verdict']=='landed' and not e['check']['not_checked'];render(e,OUT)
+            built=selectors(reg,a);publish_quay(built,cells,cells);accept(solve('grade','earthworks','earthwork',built))
+            _,again,_=plans(built);assert not writes(again),writes(again);e['writes_after_solving_over_the_built_quay']=0
+        finally:
+            e['rollback']=ae('rollback',e['apply']['receipt_id'],*TARGET)
+            restored,ticks=settled_capture(snap(CAPTURE));assert not b.diff(restored)
+            e.update(after_rollback=restored.path.stem,restored_content_sha256=restored.digest(),ticks_after_rollback=ticks)
+    finally:
+        e['setup_rollback']=ae('rollback',e['setup']['receipt_id'],*TARGET)
+        pristine=snap(CAPTURE);assert not initial.diff(pristine);e['pristine_after_setup_rollback']=pristine.path.stem
+    (OUT/'quay.json').write_text(json.dumps(e,sort_keys=True,indent=2)+'\n');return dest
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('cases',nargs='*');args=parser.parse_args()
-    names=args.cases or ['pond','canal','bank-gap','falling-bank'];assert set(names)<={'pond','canal','bank-gap','falling-bank'}
+    cases=['pond','canal','bank-gap','falling-bank','quay'];names=args.cases or cases;assert set(names)<=set(cases)
     profile=json.loads(PROFILE.read_bytes());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['port']==28756
     OUT.mkdir(parents=True,exist_ok=True);(ROOT/'build/water-results').mkdir(exist_ok=True)
     for name in names:
-        try:dest=run_case(name)
+        try:dest=run_quay() if name=='quay' else run_case(name)
         finally:archive_ledger()
         shutil.move(SITE,dest);print(dest.name,flush=True)
 
