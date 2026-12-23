@@ -101,8 +101,8 @@ public final class VegetationClearing {
   ///
   /// @param problem the dependent's solve
   /// @param cells the cells that the structure needs free of vegetation, in any order
-  /// @param own whether a cell holds a block of this structure. It may be asked about any cell
-  ///   within 32 columns of `cells`, inside the Site bounds or just past them
+  /// @param own whether a cell holds a block of this structure. It may be asked about any cell that
+  ///   the capture covers within 32 columns of `cells`, just past the Site bounds included
   /// @return the blocks to remove, ordered by X, then Z, then Y, which can lie outside `cells`
   /// @throws Refusal if a cell lies outside the Site bounds, the capture misses a block that is
   ///   needed, or some vegetation in a cell cannot be taken: a tree that is incomplete, too large,
@@ -316,33 +316,30 @@ public final class VegetationClearing {
   }
 
   private String block(int x, int y, int z) {
-    if (own.test(new Position(x, y, z))) {
-      return Ground.AIR;
-    }
-    try {
-      return world.block(x, y, z);
-    } catch (IllegalStateException unknown) {
-      throw missing(unknown, x, y, z);
-    }
+    String captured = captured(x, y, z);
+    return own.test(new Position(x, y, z)) ? Ground.AIR : captured;
   }
 
   /// The exact captured state, which the solve records as one of its inputs.
   private BlockState state(ForestCell position) {
-    if (own.test(new Position(position.x(), position.y(), position.z()))) {
-      return AIR;
-    }
-    try {
-      return world.blockState(position.x(), position.y(), position.z());
-    } catch (IllegalStateException unknown) {
-      throw missing(unknown, position.x(), position.y(), position.z());
-    }
+    int x = position.x();
+    int y = position.y();
+    int z = position.z();
+    captured(x, y, z);
+    return own.test(new Position(x, y, z)) ? AIR : world.blockState(x, y, z);
   }
 
-  private static Refusal missing(IllegalStateException unknown, int x, int y, int z) {
-    return new Refusal(
-        "The ground capture is missing a block needed to clear vegetation. Details: "
-            + unknown.getMessage(),
-        cell(x, y, z));
+  /// Read before `own` is asked, so that a test of the caller's which reads the capture too is
+  /// never asked about a cell that the capture misses.
+  private String captured(int x, int y, int z) {
+    try {
+      return world.block(x, y, z);
+    } catch (IllegalStateException unknown) {
+      throw new Refusal(
+          "The ground capture is missing a block needed to clear vegetation. Details: "
+              + unknown.getMessage(),
+          cell(x, y, z));
+    }
   }
 
   private static Refusal refuse(String reason, ForestCell position) {

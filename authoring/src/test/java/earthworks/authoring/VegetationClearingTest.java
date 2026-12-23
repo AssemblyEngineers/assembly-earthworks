@@ -377,6 +377,23 @@ final class VegetationClearingTest {
 
       assertStops("The ground capture is missing a block", at(5, 6, 5), at(5, 6, 5));
     }
+
+    /// A structure's test for its own blocks reads the capture, which throws for a missed cell.
+    @Test
+    void ownBlocksAreNotAskedForWhereTheCaptureMisses() {
+      world.omitCapturedColumn(5, 5);
+      var captured = world.problem().world();
+      Predicate<Position> own =
+          cell -> LOG.equals(captured.block((int) cell.x(), (int) cell.y(), (int) cell.z()));
+
+      var refused =
+          assertThrows(
+              Refusal.class,
+              () -> VegetationClearing.plan(world.problem(), List.of(at(5, 6, 5)), own));
+
+      var reason = refused.stopped().stops().getFirst().reason();
+      assertTrue(reason.startsWith("The ground capture is missing a block"), reason);
+    }
   }
 
   /// The same cells as an earthwork takes from the space that a formation at ground level keeps
