@@ -404,6 +404,25 @@ final class SealingCellsTest {
     }
 
     @Test
+    void aSealingCellAtTheWaterLevelStops() throws Exception {
+      fitLake(sealed(List.of(new Position(4, LEVEL, 4))));
+
+      assertStops("would put water at Y 5", 4, LEVEL, 4);
+    }
+
+    /// Where the ground stands above the water, a sealed cell there is no place for water.
+    @Test
+    void aSealingCellInGroundAboveTheWaterDoesNotStop() throws Exception {
+      world.captureBlock(4, LEVEL + 1, 4, "minecraft:dirt");
+      var slab = originalState("minecraft:dirt");
+      fitLake(Formation.builder().hold(4, 4, 6, 6, slab).seal(4, 4, 6, 6));
+
+      var changed = applied();
+
+      assertEquals(Ground.AIR, changed.get(new Position(4, LEVEL + 1, 4)));
+    }
+
+    @Test
     void aSealingCellAboveTheWaterDoesNotStop() throws Exception {
       fitLake(sealed(List.of(new Position(4, LEVEL + 2, 4))));
 
@@ -544,6 +563,23 @@ final class SealingCellsTest {
       assertEquals(Ground.cell(4, LEVEL + 1, 5), stop.box());
       assertEquals(
           Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 0)), stop.subject());
+    }
+
+    @Test
+    void aSealingCellAtTheFootOfAnOpeningStops() throws Exception {
+      var road = road();
+      road.hold(4, 5, BED_Y + 1, BED_Y + 1, AIR).seal(4, 5, BED_Y + 1, BED_Y + 1);
+      fit(road);
+
+      assertStops("but an opening from Y 4 to Y 6 keeps it empty", 4, BED_Y + 1, 5);
+    }
+
+    @Test
+    void aSealedRunThatReachesIntoTheClearSpaceStops() throws Exception {
+      fit(headwall(road(), ROAD_TOP - 1, ROAD_TOP + 1));
+
+      assertStops(
+          "the clear space above the fitted surface at Y 8 keeps it empty", 3, ROAD_TOP + 1, 5);
     }
 
     @Test

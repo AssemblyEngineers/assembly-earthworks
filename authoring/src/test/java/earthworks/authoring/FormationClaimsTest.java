@@ -21,6 +21,7 @@ import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.io.TempDir;
 
 /// Pins versions 3 and 4 of the formation format, which add claimed cells and sealing ones.
 final class FormationClaimsTest {
@@ -386,6 +387,16 @@ final class FormationClaimsTest {
           refused(() -> written(unheld)));
       assertTrue(refused(() -> written(givenBack)).contains("Y 4 has no hold"));
       assertTrue(refused(() -> written(alone)).contains("Y 4 has no hold"));
+    }
+
+    @Test
+    void aRefusedSealLeavesTheFileAsItWas(@TempDir Path directory) throws IOException {
+      var file = Files.write(directory.resolve("formation"), fixture("formation-v4.hex"));
+      var unheld = Formation.builder().seal(2, 3, 4, 4);
+
+      refused(() -> unheld.writeTo(file));
+
+      assertArrayEquals(fixture("formation-v4.hex"), Files.readAllBytes(file));
     }
 
     @Test
