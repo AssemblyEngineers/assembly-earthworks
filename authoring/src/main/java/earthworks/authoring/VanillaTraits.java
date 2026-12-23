@@ -3,7 +3,11 @@ package earthworks.authoring;
 import java.util.Map;
 import java.util.Set;
 
-/// Recognizes unqualified vanilla block IDs from the Minecraft 1.20.1 registry capture.
+/// Recognizes vanilla blocks of Minecraft [#GAME_VERSION]: logs, leaves, plants and the other kinds
+/// that clearing and grading treat apart. The tables hold for that version alone. A block that a
+/// later version adds is in none of them, and neither is a block of another namespace.
+///
+/// Each method takes a block ID such as `minecraft:oak_log`.
 ///
 /// The reference input is the Engine's vanilla pack `registry-1.20.1.json`, captured with
 /// `assembly_sync` 0.1.0 and Fabric Loader 0.16.10. Its SHA-256 is
@@ -11,8 +15,63 @@ import java.util.Set;
 /// rule to the capture's `blocks` entries with the `minecraft:` prefix, strip the prefix and
 /// compare sets. The vegetation rules classify IDs only; a matching block ID does not reveal the
 /// captured state's properties.
-final class VanillaTraits {
+public final class VanillaTraits {
+  /// The Minecraft version that the tables were taken from.
+  public static final String GAME_VERSION = "1.20.1";
+
   private VanillaTraits() {}
+
+  /// A trunk block that felling follows. Wood and stripped logs are built blocks, not these.
+  ///
+  /// @param block a block ID
+  /// @return whether it is an unstripped log
+  public static boolean isLog(String block) {
+    return LOG.contains(Ground.shortId(block));
+  }
+
+  /// A block that makes a crown and that a log can hold up.
+  ///
+  /// @param block a block ID
+  /// @return whether it is a leaf block
+  public static boolean isLeaves(String block) {
+    return LEAVES.contains(Ground.shortId(block));
+  }
+
+  /// A plant that clearing takes: a sapling, flower, grass, mushroom, cactus, snow layer or the
+  /// like. Logs, leaves and `minecraft:vine` are not in this list, though they are vegetation too
+  /// ([NaturalGround.Kind#VEGETATION]).
+  ///
+  /// @param block a block ID
+  /// @return whether it is such a plant
+  public static boolean isFoliage(String block) {
+    return FOLIAGE.contains(Ground.shortId(block));
+  }
+
+  /// A block that water can stand in.
+  ///
+  /// @param block a block ID
+  /// @return whether the block has a `waterlogged` property
+  public static boolean isWaterloggable(String block) {
+    return WATERLOGGABLE.contains(Ground.shortId(block));
+  }
+
+  /// Such a block holds data that a block state cannot give back, so no plan may overwrite it. A
+  /// solver also has the capture's own answer, `SnapshotWorld.hasBlockEntity`, which covers other
+  /// namespaces.
+  ///
+  /// @param block a block ID
+  /// @return whether the block has a block entity
+  public static boolean hasBlockEntity(String block) {
+    return BLOCK_ENTITY.contains(Ground.shortId(block));
+  }
+
+  /// The default properties of the rock and soil that have any, such as `snowy` of a grass block.
+  ///
+  /// @param block a block ID
+  /// @return the defaults, empty for every other block
+  public static Map<String, String> terrainDefaults(String block) {
+    return TERRAIN_DEFAULTS.getOrDefault(block, Map.of());
+  }
 
   /// Nonempty defaults of vanilla terrain targets, used to replay legacy bare material runs.
   static final Map<String, Map<String, String>> TERRAIN_DEFAULTS =

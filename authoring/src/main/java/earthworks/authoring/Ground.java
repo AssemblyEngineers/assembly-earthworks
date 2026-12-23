@@ -22,7 +22,7 @@ import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 
 /// The intact survey grid shared by grading, material selection and verification.
-final class Ground implements HistoryRules {
+final class Ground implements HistoryRules, Forest.Blocks {
   static final String AIR = "minecraft:air";
   static final int[] DX = {-1, 1, 0, 0};
   static final int[] DZ = {0, 0, -1, 1};
@@ -550,7 +550,8 @@ final class Ground implements HistoryRules {
   }
 
   /// Reuses captured cells inside the survey and reads the intact snapshot elsewhere.
-  String read(int x, int y, int z) {
+  @Override
+  public String read(int x, int y, int z) {
     int column = at(x, z);
     if (column >= 0 && y >= minY && y <= maxY) {
       return block(column, y);

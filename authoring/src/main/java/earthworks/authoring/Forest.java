@@ -10,12 +10,30 @@ import java.util.List;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 /// Collects captured vegetation, then partitions it once into trunks and their assigned crowns.
 final class Forest {
   static final int FACE_NEIGHBOURS = 6;
   static final int LEAF_SUPPORT_DISTANCE = 6;
   static final int UP = 5;
+  static final int MAX_TREE_CELLS = 2_500;
+  static final int MAX_CLEAR_REACH = 24;
+
+  /// What a forest reads of the blocks around the vegetation that it captured.
+  interface Blocks {
+    /// The block ID at a cell, refusing a cell that the capture misses.
+    String read(int x, int y, int z);
+
+    /// Whether the block that [#read] gave at a cell can hold data.
+    default boolean holdsData(int x, int y, int z, String id) {
+      return VanillaTraits.BLOCK_ENTITY.contains(shortId(id));
+    }
+  }
+
+  /// How a refusal to fell names what bounds the caller's work. `untouchable` ends just before the
+  /// cell that the tree reaches.
+  record Wording(String incomplete, String untouchable) {}
 
   /// A vegetation cell ordered by column first and height second.
   record ForestCell(int x, int y, int z) implements Comparable<ForestCell> {
@@ -67,7 +85,7 @@ final class Forest {
     }
   }
 
-  final Ground surveyedGround;
+  private final Blocks blocks;
 
   /// Captured block IDs include unowned plants as well as tree cells.
   final NavigableMap<ForestCell, String> capturedVegetation = new TreeMap<>();
@@ -78,8 +96,8 @@ final class Forest {
   final List<Tree> trees = new ArrayList<>();
   final Set<ForestCell> attachedData = new HashSet<>();
 
-  Forest(Ground ground) {
-    surveyedGround = ground;
+  Forest(Blocks blocks) {
+    this.blocks = blocks;
   }
 
   static boolean log(String id) {
@@ -188,14 +206,91 @@ final class Forest {
 
   /// Detects vegetation outside the capture and data-bearing neighbours that make copying unsafe.
   private void inspectFringe(Tree tree, ForestCell neighbour) {
-    String block = surveyedGround.read(neighbour.x, neighbour.y, neighbour.z);
+    String block = blocks.read(neighbour.x, neighbour.y, neighbour.z);
     if (log(block) || crown(block)) {
       tree.incomplete = true;
     }
-    if (VanillaTraits.BLOCK_ENTITY.contains(shortId(block))) {
+    if (blocks.holdsData(neighbour.x, neighbour.y, neighbour.z, block)) {
       tree.containsData = true;
       attachedData.add(neighbour);
     }
+  }
+
+  /// Why a tree cannot be felled, or null. Only the cells that would go are judged, not the leaves
+  /// in `supported`, which stay. A tree that has to be felled is measured from the columns that it
+  /// obstructs, and one that is felled by choice, which has none, from its root.
+  static String refusalToFell(
+      Tree tree,
+      Set<ForestCell> supported,
+      Set<Long> obstructionColumns,
+      Predicate<ForestCell> untouchable,
+      Wording wording) {
+    if (tree.incomplete) {
+      return wording.incomplete();
+    }
+    if (tree.containsData) {
+      return "Clearing this tree could disturb a block that can hold data."
+          + " Details: tree contains data-capable block.";
+    }
+    int treeCells = tree.cells().size();
+    if (treeCells > MAX_TREE_CELLS) {
+      return "This tree is too large to clear safely. Details: tree exceeds "
+          + MAX_TREE_CELLS
+          + " cells; captured "
+          + treeCells
+          + ".";
+    }
+
+    for (ForestCell position : tree.cells()) {
+      if (supported.contains(position)) {
+        continue;
+      }
+      if (untouchable.test(position)) {
+        return wording.untouchable() + position + ".";
+      }
+      long reach = excessReach(position, tree.root, obstructionColumns);
+      if (reach > MAX_CLEAR_REACH) {
+        String origin = obstructionColumns == null ? "its root" : "the nearest obstructed column";
+        return "This tree reaches too far to clear safely. Details: tree reaches "
+            + reach
+            + " columns from "
+            + origin
+            + " at "
+            + position
+            + "; maximum reach is "
+            + MAX_CLEAR_REACH
+            + ".";
+      }
+    }
+    return null;
+  }
+
+  /// Returns the nearest reach on failure, or an in-range value as soon as one is found.
+  ///
+  /// A mandatory felling is justified only near the work it obstructs. Optional clearing has no
+  /// obstruction to anchor that limit, so it must stay within reach of the root.
+  private static long excessReach(
+      ForestCell position, ForestCell root, Set<Long> obstructionColumns) {
+    if (obstructionColumns == null) {
+      return columnDistance(position, root.x(), root.z());
+    }
+    long nearest = Long.MAX_VALUE;
+    for (long key : obstructionColumns) {
+      int x = (int) (key >> 32);
+      int z = (int) key ^ Integer.MIN_VALUE;
+      long distance = columnDistance(position, x, z);
+      if (distance <= MAX_CLEAR_REACH) {
+        return distance;
+      }
+      nearest = Math.min(nearest, distance);
+    }
+    return nearest;
+  }
+
+  private static long columnDistance(ForestCell position, int x, int z) {
+    long distanceX = Math.abs((long) position.x() - x);
+    long distanceZ = Math.abs((long) position.z() - z);
+    return Math.max(distanceX, distanceZ);
   }
 
   /// Preserves leaves within six leaf steps of any retained log, regardless of crown ownership.
