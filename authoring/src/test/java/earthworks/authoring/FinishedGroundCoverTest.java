@@ -1523,6 +1523,21 @@ final class FinishedGroundCoverTest {
     assertEquals(originalState("minecraft:grass_block"), world.state(ground));
   }
 
+  /// The pad cleared snow that was there first, and deeper snow has fallen since. It is cover where
+  /// a plant was, as snow counts as one, so the design goes on clearing the cell.
+  @Test
+  void deeperSnowWhereTheDesignClearedSnowStillGoes() throws Exception {
+    world.captureState(FLOWER, originalState("minecraft:snow"));
+    flatPad();
+    plan();
+    plan();
+    set(FLOWER, new BlockState("minecraft:snow", Map.of("layers", "3")));
+
+    plan();
+
+    assertEquals(Ground.AIR, at(FLOWER));
+  }
+
   @Test
   void snowWhereAFlowerWasOverAStructuresBlockStillStops() throws Exception {
     world.captureState(FLOWER, originalState("minecraft:poppy"));
