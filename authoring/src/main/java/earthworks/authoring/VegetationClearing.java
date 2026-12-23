@@ -98,7 +98,8 @@ public final class VegetationClearing {
 
   /// Plans the removals that leave the cells free of vegetation, reading the structure's own blocks
   /// as air. A structure of logs or leaves passes the cells that it has built, so that it is not
-  /// felled as a tree.
+  /// felled as a tree. Its blocks still hold up the leaves that they touch, so felling another log
+  /// beside them stops nothing.
   ///
   /// The reason of a refusal names no member. Add one with [Refusal#at] before you return
   /// [Refusal#stopped()].
@@ -227,7 +228,9 @@ public final class VegetationClearing {
   /// they were held up through leaves that go. Leaves that no log held up before stop nothing.
   private void requireCrownsHeld(Set<ForestCell> held) {
     for (ForestCell leaf : leavesNearFelled()) {
+      // The structure answers for its own leaves, which `block` reads as air.
       if (!held.contains(leaf)
+          && Forest.leaf(block(leaf.x(), leaf.y(), leaf.z()))
           && !logHolds(leaf, cleared)
           && logHolds(leaf, Set.of())
           && !"true".equals(state(leaf).properties().get("persistent"))) {
@@ -255,8 +258,7 @@ public final class VegetationClearing {
         ForestCell from = frontier.remove();
         for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
           ForestCell next = from.step(direction);
-          String block = forest.capturedVegetation.get(next);
-          if (block != null && Forest.leaf(block) && !cleared.contains(next) && leaves.add(next)) {
+          if (!cleared.contains(next) && Forest.leaf(standing(next)) && leaves.add(next)) {
             frontier.add(next);
           }
         }
@@ -266,8 +268,8 @@ public final class VegetationClearing {
   }
 
   /// Whether a log holds a leaf up by the Engine's rule, once the blocks in `gone` are removed:
-  /// within six steps through leaves, with wood, stripped logs and stems counting as logs. A cell
-  /// that the capture misses holds nothing.
+  /// within six steps through leaves, with wood, stripped logs and stems counting as logs. The
+  /// structure's own blocks count too, since felling leaves them where they stand.
   private boolean logHolds(ForestCell leaf, Set<ForestCell> gone) {
     var frontier = new ArrayDeque<ForestCell>();
     var seen = new HashSet<ForestCell>();
@@ -278,10 +280,10 @@ public final class VegetationClearing {
         ForestCell from = frontier.remove();
         for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
           ForestCell next = from.step(direction);
-          if (gone.contains(next) || !covered(next)) {
+          if (gone.contains(next)) {
             continue;
           }
-          String block = block(next.x(), next.y(), next.z());
+          String block = standing(next);
           if (block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block))) {
             return true;
           }
@@ -294,12 +296,13 @@ public final class VegetationClearing {
     return false;
   }
 
-  private boolean covered(ForestCell position) {
+  /// The block that stands at a cell, the structure's own included, and air where the capture
+  /// misses it.
+  private String standing(ForestCell position) {
     try {
-      world.block(position.x(), position.y(), position.z());
-      return true;
+      return world.block(position.x(), position.y(), position.z());
     } catch (IllegalStateException unknown) {
-      return false;
+      return Ground.AIR;
     }
   }
 
