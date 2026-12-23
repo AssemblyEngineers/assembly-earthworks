@@ -414,7 +414,9 @@ The earthwork that fits the formation treats them as follows.
   air and keeps its saved original, so the plant comes back whole once the structure goes.
   Nothing waits for a structure that is given back in the same solve. Only the plant itself
   is judged, so a plant whose soil or ceiling is in a held cell is put back against the
-  structure's block.
+  structure's block. Where sugar cane, cactus or bamboo stood in the wall of a pond above
+  the structure's cell, the air that waits there is a hole at the water, and the solve does
+  not report it.
 - A block that the support check would strand in a held cell, or directly on one, does not stop
   the solve. The structure's block will be there, and the plan checks support again with it.
 - It stops at a claimed cell whose block stores data, unless the cell is outside every Area
