@@ -475,11 +475,13 @@ public final class VegetationClearing {
       return false;
     }
     Hold after = hold(leaf, cleared);
-    if (after == Hold.HELD || persistent(leaf)) {
+    // A leaf that no captured log held before is left, even where a cell past the capture could
+    // hold it. leavesNearCleared has refused every path from a removed block to such a cell, so
+    // the removals are on no path to it, and what may hold the leaf there holds it still.
+    if (after == Hold.HELD || persistent(leaf) || !logHolds(leaf, Set.of())) {
       return false;
     }
-    Hold before = hold(leaf, Set.of());
-    if (after == Hold.UNKNOWN || before == Hold.UNKNOWN) {
+    if (after == Hold.UNKNOWN) {
       throw refuseCut(
           "The cut cannot tell whether a log holds up the leaves at "
               + leaf.coordinates()
@@ -487,7 +489,7 @@ public final class VegetationClearing {
           "leaf support past the capture",
           leaf);
     }
-    return before == Hold.HELD;
+    return true;
   }
 
   /// Why a leaf or vine of a tree that stays cannot be removed, or null.
