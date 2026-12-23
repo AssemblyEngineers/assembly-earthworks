@@ -156,6 +156,49 @@ final class ClearanceExportTest {
         List.of("7 -58 7", "7 -58 8", "7 -58 9", "8 -58 7", "9 -58 7"), removed(cut.data()));
   }
 
+  /// An oak's limb reaches from X 13 through the room to X 4. The two leaves past the room never
+  /// had a log within six steps, so the cut leaves them and the Engine names them.
+  private void oakWithALongLimb() {
+    for (int y = -60; y <= -55; y++) {
+      place("minecraft:oak_log", 13, y, 7);
+    }
+    for (int x = 4; x <= 12; x++) {
+      place("minecraft:oak_leaves", x, -58, 7);
+    }
+    stranded.add(new Position(4, -58, 7));
+    stranded.add(new Position(5, -58, 7));
+  }
+
+  @Test
+  void leavesThatTheCutLeavesOnNothingAreTaken() {
+    oakWithALongLimb();
+
+    var kept = assertInstanceOf(Solution.class, solve());
+    var cut =
+        assertInstanceOf(
+            Solution.class, new Clearance(VegetationClearing.Crowns.CUT).solve(problem, null));
+
+    assertEquals("Clears 15 blocks. 12 of 12 columns stand on rock.", kept.summary());
+    assertEquals(
+        List.of("4 -58 7", "5 -58 7", "6 -58 7", "7 -58 7", "8 -58 7", "9 -58 7"),
+        removed(cut.data()));
+  }
+
+  @Test
+  void persistentLeafThatTheCutLeavesOnNothingStops() {
+    oakWithALongLimb();
+    var placed = new Position(4, -58, 7);
+    world.put(placed, new BlockState("minecraft:oak_leaves", Map.of("persistent", "true")));
+
+    var stopped =
+        assertInstanceOf(
+            Stopped.class, new Clearance(VegetationClearing.Crowns.CUT).solve(problem, null));
+
+    var stop = stopped.stops().getFirst();
+    assertTrue(stop.reason().contains("a player placed that block"), stop::reason);
+    assertEquals(new Box(placed, placed), stop.box());
+  }
+
   @Test
   void stopOfTheClearingBecomesTheDependentsOwn() {
     place("minecraft:oak_leaves", 6, -59, 6);

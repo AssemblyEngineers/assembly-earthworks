@@ -163,7 +163,8 @@ public final class VegetationClearing {
   /// removed block, so a cut ends at most six columns past the reach of felling, and removing them
   /// strands no further leaves. Vines are removed where felling removes them, with their tree, and
   /// in `cells`. A vine or other hanging block of a tree that stays is left even where the block it
-  /// hangs on goes, so ask [Problem#stranded(List)] about your whole edit.
+  /// hangs on goes, so ask [Problem#stranded(List)] about your whole edit. A leaf or vine that it
+  /// names can be added to `cells`, which fells nothing. A persistent leaf then stops the solve.
   ///
   /// @param problem the dependent's solve
   /// @param cells the cells that the structure needs free of vegetation, in any order

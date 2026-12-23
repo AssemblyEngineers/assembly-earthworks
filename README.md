@@ -598,8 +598,9 @@ would be left on nothing, and the Engine then refuses the plan. Ask `Problem.str
 your whole edit. Add the plants that it names, those in `VanillaTraits.foliage()`, to your
 cells and plan the clearing again. Stop on anything else: a log, leaf or vine added to your
 cells fells the tree that it belongs to, and then what that tree held up is stranded in turn.
-A vine is the exception [where you cut crowns](#cut-the-crowns-of-standing-trees), since adding
-one then fells nothing.
+[Where you cut crowns](#cut-the-crowns-of-standing-trees), add the leaves and vines that it
+names too, since adding one then fells nothing. A persistent leaf still stops the solve there,
+since `CUT` does not remove one from your cells.
 The road fixture's
 [clearance](tests/road/authoring/src/main/java/fixture/road/authoring/Clearance.java) does this
 for its removals.
@@ -638,8 +639,10 @@ With `CUT`, these rules change:
   the leaves that felling would leave with no log, where `KEEP` stops. Outside your cells, a
   leaf that no log held before stays, and so does a persistent one, which never decays.
 - Vines go where felling takes them, with their tree, and from your cells. A vine of a tree
-  that stays is left outside your cells even where the leaf that it hangs on is cut, so ask
-  `Problem.stranded` about your whole edit, and add a vine that it names to your cells.
+  that stays is left outside your cells even where the leaf that it hangs on is cut, as is a
+  leaf that no log held before. So ask `Problem.stranded` about your whole edit, and add a
+  leaf or vine that it names to your cells. A persistent leaf there stops the solve, since
+  `CUT` does not remove one from your cells.
 
 Such a cut has these limits:
 
