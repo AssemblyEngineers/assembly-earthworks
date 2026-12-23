@@ -1,5 +1,6 @@
 package earthworks.authoring;
 
+import static earthworks.authoring.CapturedWorld.originalState;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -28,6 +29,8 @@ import org.assemblyengine.extension.api.lowering.Form;
 import org.assemblyengine.extension.api.lowering.LoweringRefusal;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Exercises restoration ownership and the independent guarded payload and history layouts.
 final class RestorationTest {
@@ -224,6 +227,26 @@ final class RestorationTest {
 
     assertEquals(Ground.cell(4, 5, 5), failure.box);
     assertTrue(failure.getMessage().contains("conflicting edits"), failure::getMessage);
+  }
+
+  /// A cell that waits for a structure is emptied. That admits no restoration elsewhere to differ
+  /// from the ground that was there.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void finalWriteCheckRefusesToRestoreAnotherBlockThanTheOriginal(boolean anotherCellWaits) {
+    var ground = world.survey();
+    var check = new TerrainCheck(ground, world.grading(ground));
+    var edits = new TerrainEdits(List.of(), TerrainEdits.Vegetation.NONE, List.of(), List.of());
+    var footprint = check.verify(edits, (x, y, z) -> WaterBodies.Climate.STABLE);
+    var waiting = anotherCellWaits ? Set.of(new Cell(4, 7, 5)) : Set.<Cell>of();
+    var emptied = new Restoration(FORMER_SOURCE, WaterBodies.SOURCE, originalState(Ground.AIR));
+
+    var failure =
+        assertThrows(
+            Refusal.class, () -> check.verifyRestorations(footprint, List.of(emptied), waiting));
+
+    assertEquals(Ground.cell(4, 5, 5), failure.box);
+    assertTrue(failure.getMessage().contains("does not match"), failure::getMessage);
   }
 
   private byte[] encode(List<Layered> rows, List<Placement> placements, List<Restoration> retired)
