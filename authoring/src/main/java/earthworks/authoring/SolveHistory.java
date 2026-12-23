@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -79,6 +80,8 @@ final class SolveHistory {
   private final Set<Cell> heldBack = new HashSet<>();
   // Records taken out of the history until a capture settles them. Only a dependent's has any.
   private final Map<Cell, Waiting> waiting = new HashMap<>();
+  // The accepted record of each tracked cell, apart from what this solve writes over it.
+  private final Map<Cell, Write> acceptedWrites = new HashMap<>();
 
   /// A record that waits, and the column that holds its original.
   private record Waiting(IntactGround.Column column, Write write) {}
@@ -103,6 +106,10 @@ final class SolveHistory {
     this.lostEvidence = lostEvidence;
     acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
     defaults = new DefaultBlockStates(problem);
+    for (var cell : trackedCells()) {
+      var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+      acceptedWrites.put(cell, column.writes().get(cell.y()));
+    }
   }
 
   /// What the history may take from the solved payload beside it.
@@ -304,15 +311,93 @@ final class SolveHistory {
 
   /// The saved original of a tracked cell comes first. A cell without one may hold a structure's
   /// block already, so its original then comes from the claim on it, and only an unclaimed cell
-  /// takes what it holds now.
+  /// takes what it holds now. A plant or snow that came to stand on this element's own ground is no
+  /// part of the first ground, so its cell was empty.
   private BlockState originalState(HistoryRules rules, Cell cell, Supplier<BlockState> captured) {
     return acceptedOriginals
         .saved(cell.x(), cell.y(), cell.z())
-        .orElseGet(() ->
-            rules
-                .claim(cell.x(), cell.y(), cell.z())
-                .map(ClaimColumn.Span::original)
-                .orElseGet(captured));
+        .orElseGet(() -> {
+          var found = claimedOr(rules, cell, captured);
+          return grewWhereNothingStood(rules, cell, found) ? CLEAR : found;
+        });
+  }
+
+  private static BlockState claimedOr(
+      HistoryRules rules, Cell cell, Supplier<BlockState> captured) {
+    return rules
+        .claim(cell.x(), cell.y(), cell.z())
+        .map(ClaimColumn.Span::original)
+        .orElseGet(captured);
+  }
+
+  /// The height of this element's own block under a plant or snow that came to stand on it, at a
+  /// cell that history does not track.
+  OptionalInt groundUnderCover(HistoryRules rules, Cell cell) {
+    if (tracks(cell)) {
+      return OptionalInt.empty();
+    }
+    var found = claimedOr(rules, cell, () -> capturedState(cell));
+    return grewWhereNothingStood(rules, cell, found)
+        ? grownOn(rules, cell, found)
+        : OptionalInt.empty();
+  }
+
+  /// A column keeps what the capture that created it held at every height. Cover there now, where
+  /// that capture saw nothing, has come since. A plant that history found stays part of the ground.
+  private boolean grewWhereNothingStood(HistoryRules rules, Cell cell, BlockState found) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return column != null
+        && Ground.air(column.original(cell.y()).block())
+        && grownOn(rules, cell, found).isPresent();
+  }
+
+  /// The height of this element's own block that a plant or snow at this cell stands on. It may
+  /// stand through others, as the upper half of tall grass does.
+  private OptionalInt grownOn(HistoryRules rules, Cell cell, BlockState cover) {
+    if (!GroundCover.stands(cover.block())) {
+      return OptionalInt.empty();
+    }
+    int y = cell.y() - 1;
+    while (y >= rules.minY()
+        && GroundCover.stands(capturedState(new Cell(cell.x(), cell.z(), y)).block())) {
+      y--;
+    }
+    return y >= rules.minY() && holdsOwnBlock(rules, new Cell(cell.x(), cell.z(), y))
+        ? OptionalInt.of(y)
+        : OptionalInt.empty();
+  }
+
+  /// Whether the cell holds a block that this element put there: what an accepted write of it left,
+  /// other than the first ground.
+  private boolean holdsOwnBlock(HistoryRules rules, Cell cell) {
+    var placed = acceptedWrites.get(cell);
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    if (placed == null || column == null || held(rules, cell.x(), cell.y(), cell.z())) {
+      return false;
+    }
+    var original = column.original(cell.y());
+    var standing = asRecorded(rules, cell, original, capturedState(cell), placed);
+    return !Ground.air(standing.block())
+        && !Ground.fluid(standing.block())
+        && !isOriginal(rules, original, standing)
+        && isRecorded(rules, cell, original, standing, placed);
+  }
+
+  /// The captured state as history compares it. The game marks a block that snow lies on, and the
+  /// mark is no change of the block.
+  private BlockState asRecorded(
+      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+    var bare = GroundCover.withoutSnowMark(captured);
+    if (previous == null
+        || bare.equals(captured)
+        || cell.y() >= rules.maxY()
+        || isRecorded(rules, cell, original, captured, previous)) {
+      return captured;
+    }
+    var above = capturedState(new Cell(cell.x(), cell.z(), cell.y() + 1));
+    return GroundCover.snow(above.block()) && isRecorded(rules, cell, original, bare, previous)
+        ? bare
+        : captured;
   }
 
   /// The state that this solve captured at a cell.
@@ -460,8 +545,9 @@ final class SolveHistory {
   BlockState checkPredecessor(HistoryRules rules, Cell cell) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
     var previous = column == null ? null : column.writes().get(cell.y());
-    var captured = state(cell.x(), cell.y(), cell.z());
-    var original = originalState(rules, cell, () -> captured);
+    var found = state(cell.x(), cell.y(), cell.z());
+    var original = originalState(rules, cell, () -> found);
+    var captured = asRecorded(rules, cell, original, found, previous);
     verifyPredecessor(rules, cell.x(), cell.y(), cell.z(), original, captured, previous);
     return captured;
   }
@@ -590,18 +676,23 @@ final class SolveHistory {
     }
     var standing = capturedState(cell);
     boolean ownGround = rules.isNatural(standing.block()) && !Ground.fluid(standing.block());
-    return ownGround || isOwnPlanting(cell, standing)
+    return ownGround || isOwnPlant(rules, cell, standing)
         ? new Placement(cell, new BlockState(standing.block(), Map.of()))
         : removal;
   }
 
-  /// The same outside a cut, where the cell's own record is the only one in hand.
-  private boolean isOwnPlanting(Cell cell, BlockState standing) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    var previous = column == null ? null : column.writes().get(cell.y());
-    return previous != null
-        && acceptedSolution != null
-        && (standsAsPlanted(cell, standing, previous) || awaitsRemoval(cell, standing, previous));
+  /// Whether what stands at a tracked cell outside a cut is this element's planting, or cover that
+  /// has come to stand on its ground.
+  private boolean isOwnPlant(HistoryRules rules, Cell cell, BlockState standing) {
+    var previous = acceptedWrites.get(cell);
+    if (previous == null) {
+      return false;
+    }
+    var original = acceptedOriginals.columns.get(key(cell.x(), cell.z())).original(cell.y());
+    return acceptedSolution != null
+            && (standsAsPlanted(cell, standing, previous)
+                || awaitsRemoval(cell, standing, previous))
+        || isNewCover(rules, cell, original, standing, previous);
   }
 
   /// Records the replacement block for each exact placement.
@@ -739,7 +830,8 @@ final class SolveHistory {
           continue;
         }
         var original = column.original(y);
-        var captured = state(x, y, z);
+        var cell = Cell.fromWorldCoordinates(x, y, z);
+        var captured = asRecorded(rules, cell, original, state(x, y, z), previous.getValue());
         // A structure that gives the cell back restores the block it claims, in the plan that
         // replaces its own block. Where that is not this element's original, only a restoration
         // here puts the original back, even over a cell that shows it now.
@@ -752,7 +844,6 @@ final class SolveHistory {
           writes.remove();
           continue;
         }
-        var cell = Cell.fromWorldCoordinates(x, y, z);
         var target = original;
         boolean isWritten = true;
         if (plants.cutsOff(cell, original)) {
@@ -804,14 +895,15 @@ final class SolveHistory {
     }
 
     rules.verifyPermission(x, y, z);
-    var captured = state(x, y, z);
-    var original = originalState(rules, new Cell(x, z, y), () -> captured);
+    var found = state(x, y, z);
+    var cell = Cell.fromWorldCoordinates(x, y, z);
+    var original = originalState(rules, cell, () -> found);
+    var captured = asRecorded(rules, cell, original, found, previous);
     verifyPredecessor(rules, x, y, z, original, captured, previous);
     if (previous == null) {
       column = column.withOriginal(rules.minY(), y, original);
       acceptedOriginals.columns.put(columnKey, column);
     }
-    var cell = Cell.fromWorldCoordinates(x, y, z);
     var witnessed = captured;
     // A block in a held cell that history cannot account for is the structure's, and is no evidence
     // of what this element left there.
@@ -910,13 +1002,32 @@ final class SolveHistory {
     throw undecided ? explainLostEvidence(changed) : changed;
   }
 
+  /// Whether the captured state is one that history records, or cover that has since come to stand
+  /// on this element's own ground.
+  private boolean isAccounted(
+      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+    return isRecorded(rules, cell, original, captured, previous)
+        || isNewCover(rules, cell, original, captured, previous);
+  }
+
   /// Whether the captured state is the original, or what an accepted write of this element or the
   /// game after it left there.
-  private boolean isAccounted(
+  private boolean isRecorded(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     return isOriginal(rules, original, captured)
         || matchesAcceptedWrite(cell, captured, original, previous)
         || matchesSettledWrite(rules, captured, previous);
+  }
+
+  /// Whether a plant or snow has come to stand, on this element's own ground, in a cell that it
+  /// leaves empty. The first ground there was air or a plant: a cell that was dug out of soil or
+  /// rock keeps refusing what appears in it.
+  private boolean isNewCover(
+      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+    boolean isEmpty =
+        previous == null ? Ground.air(original.block()) : Ground.air(previous.target().block());
+    boolean wasOpen = Ground.air(original.block()) || Forest.organism(original.block());
+    return isEmpty && wasOpen && grownOn(rules, cell, captured).isPresent();
   }
 
   private static boolean isOriginal(HistoryRules rules, BlockState original, BlockState captured) {

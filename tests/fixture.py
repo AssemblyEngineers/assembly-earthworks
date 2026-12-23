@@ -1515,6 +1515,106 @@ def verify_platform_moved_down(runtime, target):
         print("platform moved down:", len(cut), "cells cut over its own fill, plants restored")
 
 
+def grass_block(snowy):
+    return {"block": "minecraft:grass_block", "properties": {"snowy": snowy}}
+
+
+SNOW = {"block": "minecraft:snow", "properties": {"layers": "1"}}
+SNOW_FAMILY = {
+    **PLANT_FAMILY,
+    "states": {
+        "default": {"layers": "1"},
+        "properties": {"layers": [str(n) for n in range(1, 9)]},
+    },
+}
+GRASS_BLOCK_FAMILY = {
+    "mod": "minecraft",
+    "states": {"default": {"snowy": "false"}, "properties": {"snowy": ["false", "true"]}},
+    "traits": {
+        "block_entity": False,
+        "sturdy": [{"faces": ["down", "up", "north", "south", "west", "east"], "when": {}}],
+    },
+}
+
+
+def covered(top):
+    """Snow, grass and tall grass over the middle of a platform whose top block is at `top`.
+
+    The game marks the grass block that snow lies on.
+    """
+    return {
+        (6, top, 6): grass_block("true"),
+        (6, top + 1, 6): SNOW,
+        (7, top + 1, 6): GRASS_PLANT,
+        (6, top + 1, 7): {"block": TALL_GRASS, "properties": {"half": "lower"}},
+        (6, top + 2, 7): {"block": TALL_GRASS, "properties": {"half": "upper"}},
+    }
+
+
+def verify_cover_on_raised_pad(runtime, target):
+    """Snow falls and grass grows on a raised platform, which is raised further and then removed.
+
+    None of it is part of the ground that the platform replaced, so the same design leaves it, and
+    removing the platform ends at the first ground.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = Path(tmp) / "site"
+        shutil.copytree(target, site)
+        for stale in ("grade.ae", "data"):
+            path = site / stale
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+        registry, untouched = world(
+            site,
+            "stone",
+            ground_y=-58,
+            extra={
+                "minecraft:grass_block": GRASS_BLOCK_FAMILY,
+                SNOW["block"]: SNOW_FAMILY,
+                GRASS_PLANT["block"]: PLANT_FAMILY,
+                TALL_GRASS: TALL_PLANT_FAMILY,
+            },
+        )
+        surface = {(x, -58, z): grass_block("false") for x in range(16) for z in range(16)}
+        pristine = changed_capture(site, untouched, surface)
+
+        def apply(level, capture, findings=()):
+            """Accepts the design with its platform at `level` and applies its plan."""
+            pads = (
+                f"  pads = [{{ box = {{ min = [5,-64,5] max = [8,-49,8] }} level = {level} }}]\n"
+                if level is not None
+                else ""
+            )
+            (site / "grade.ae").write_text(
+                "earthwork grade {\n"
+                "  areas = [{ box = { min = [1,-64,1] max = [12,-49,12] } }]\n"
+                f"{pads}  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}}\n"
+            )
+            inputs = "--registry", registry, "--snapshot", capture
+            result = run(
+                ae, site, "solve", "grade", "--component", "earthworks", "--solver", "earthwork",
+                *inputs,
+            )[-1]["result"]
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(site, result, "grade", "solved", "earthworks")
+            event = run(ae, site, "plan", *inputs)[-1]
+            assert event["event"] == "finished", event
+            assert tuple(finding["code"] for finding in event["findings"]) == findings, event
+            changes = planned_changes(site / event["path"])
+            return changes, changed_capture(site, capture, changes)
+
+        _, raised = apply(-57, pristine)
+        weathered = changed_capture(site, raised, covered(-57))
+        # AE5007 says that the plan writes nothing.
+        again, _ = apply(-57, weathered, ("AE5007",))
+        assert again == {}, again
+
+        _, higher = apply(-55, weathered)
+        _, returned = apply(None, changed_capture(site, higher, covered(-55)))
+        assert returned == pristine, "removing the platform should end at the first ground"
+        print("cover on a raised platform: left by the same design, gone with the platform")
+
+
 def tree_block(properties, default):
     return {
         "mod": "minecraft",
@@ -2473,6 +2573,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
     with private_site(target) as site:
         verify_curved_channel(runtime, site)
         verify_platform_moved_down(runtime, site)
+        verify_cover_on_raised_pad(runtime, site)
         if road_jar is not None:
             verify_older_levels(runtime, site, road_jar)
             verify_opening_crossing(runtime, site, road_jar)

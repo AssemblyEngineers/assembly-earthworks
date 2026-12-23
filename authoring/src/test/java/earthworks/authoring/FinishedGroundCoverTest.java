@@ -1,0 +1,492 @@
+package earthworks.authoring;
+
+import static earthworks.authoring.CapturedWorld.originalState;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.authoring.api.Outcome;
+import org.assemblyengine.authoring.api.Solution;
+import org.assemblyengine.authoring.api.Stop;
+import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.authoring.api.StoreFile;
+import org.assemblyengine.authoring.api.StoreName;
+import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.lowering.Form;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Position;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/// Snow falls on finished ground and grass grows on it. That cover is no part of the ground that
+/// the earthwork replaced.
+///
+/// The ground is the control plain: grass at Y 5 over dirt at Y 4 over stone. A top at Y 6 is one
+/// block of fill and a top at Y 8 is three.
+final class FinishedGroundCoverTest {
+  private static final Position ON_PAD = new Position(5, 7, 5);
+  private static final BlockState SNOWY =
+      new BlockState("minecraft:grass_block", Map.of("snowy", "true"));
+
+  private final CapturedWorld world = new CapturedWorld();
+  // What every cell that a plan or the weather changed held before.
+  private final Map<Position, BlockState> first = new LinkedHashMap<>();
+
+  /// Puts a plant on the ground before the earthwork first sees it.
+  private void plantNatural(int y, BlockState state) {
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        world.captureState(new Position(x, y, z), state);
+      }
+    }
+  }
+
+  private void set(Position cell, BlockState state) {
+    first.putIfAbsent(cell, world.state(cell));
+    world.captureState(cell, state);
+  }
+
+  private void set(Position cell, String block) {
+    set(cell, originalState(block));
+  }
+
+  private String at(Position cell) {
+    return world.block(cell.x(), cell.y(), cell.z());
+  }
+
+  private static Solution solved(Outcome outcome) {
+    return assertInstanceOf(
+        Solution.class,
+        outcome,
+        () -> outcome instanceof Stopped stopped ? stopped.stops().toString() : "");
+  }
+
+  private Stop stop() {
+    var stopped = assertInstanceOf(Stopped.class, world.solve());
+    assertEquals(1, stopped.stops().size());
+    return stopped.stops().getFirst();
+  }
+
+  private void plan() throws Exception {
+    var solution = solved(world.solve());
+    var states = written(solution);
+    var changes = world.apply(solution);
+    // A plan leaves a block that it only writes again in its own state.
+    changes.forEach((cell, block) -> {
+      if (!block.equals(at(cell))) {
+        set(cell, states.getOrDefault(cell, originalState(block)));
+        unmark(new Position(cell.x(), cell.y() - 1, cell.z()));
+      }
+    });
+    world.acceptProposal(solution);
+  }
+
+  /// The game takes the mark off a block when what lies on it stops being snow.
+  private void unmark(Position below) {
+    var above = new Position(below.x(), below.y() + 1, below.z());
+    if (world.state(below).equals(SNOWY) && !GroundCover.snow(at(above))) {
+      set(below, "minecraft:grass_block");
+    }
+  }
+
+  /// The exact state that the plan writes in each cell that it fills.
+  private Map<Position, BlockState> written(Solution solution) throws Exception {
+    world.acceptSolution(solution);
+    var states = new HashMap<Position, BlockState>();
+    for (var form : world.lowerSolved()) {
+      if (form instanceof Form.GuardedSolid solid) {
+        var box = solid.box();
+        for (long y = box.min().y(); y <= box.max().y(); y++) {
+          var cell = new Position(box.min().x(), y, box.min().z());
+          states.put(cell, world.plannedState(solid.part().content()));
+        }
+      }
+    }
+    return states;
+  }
+
+  private void assertFirstGround() {
+    first.forEach((cell, state) -> assertEquals(state, world.state(cell), cell::toString));
+  }
+
+  /// Raises the ground to `top` under a pad or a formation.
+  private void raise(boolean isFormation, int top) throws Exception {
+    world.allowSlopes(1);
+    if (!isFormation) {
+      world.raisedPadAt(5, top);
+      return;
+    }
+    var formation = Formation.builder();
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.column(x, z, top, 0);
+      }
+    }
+    world.fitFormations(world.registerFormation("pier", formation));
+  }
+
+  private void drop() {
+    world.removePads();
+    world.fitNothing();
+  }
+
+  /// Puts the cover on every raised column, over the highest block of the ground there.
+  private void cover(String kind) {
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        int top = surface(x, z);
+        // A column whose highest block is a plant was not raised.
+        if (top > CapturedWorld.GRASS_TOP && !GroundCover.stands(world.block(x, top, z))) {
+          coverColumn(kind, new Position(x, top, z));
+        }
+      }
+    }
+  }
+
+  private int surface(int x, int z) {
+    int y = 12;
+    while (Ground.air(world.block(x, y, z))) {
+      y--;
+    }
+    return y;
+  }
+
+  private void coverColumn(String kind, Position top) {
+    var above = new Position(top.x(), top.y() + 1, top.z());
+    switch (kind) {
+      case "tall_grass" -> {
+        set(above, tall("lower"));
+        set(new Position(top.x(), top.y() + 2, top.z()), tall("upper"));
+      }
+      case "snow" -> {
+        set(above, "minecraft:snow");
+        // The game marks the grass that snow lies on.
+        if (at(top).equals("minecraft:grass_block")) {
+          set(top, SNOWY);
+        }
+      }
+      default -> set(above, "minecraft:" + kind);
+    }
+  }
+
+  private static BlockState tall(String half) {
+    return new BlockState("minecraft:tall_grass", Map.of("half", half));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "snow, false",
+    "snow, true",
+    "grass, false",
+    "grass, true",
+    "tall_grass, false",
+    "tall_grass, true",
+  })
+  void designRaisedOverCoverEndsAtTheFirstGround(String kind, boolean isFormation)
+      throws Exception {
+    raise(isFormation, 6);
+    plan();
+    cover(kind);
+    raise(isFormation, 8);
+    plan();
+
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"snow", "grass", "tall_grass", "poppy", "moss_carpet", "oak_sapling"})
+  void coverThatCameAfterTheLastPlanGoesWithTheGround(String kind) throws Exception {
+    raise(false, 8);
+    plan();
+    cover(kind);
+
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"snow", "grass", "tall_grass"})
+  void loweringTheGroundTakesTheCoverWithIt(String kind) throws Exception {
+    raise(false, 8);
+    plan();
+    cover(kind);
+
+    raise(false, 6);
+    plan();
+    cover(kind);
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"grass, false", "tall_grass, false", "poppy, true"})
+  void solvingTheSameDesignWithCoverGivesTheSameBytes(String kind, boolean isFormation)
+      throws Exception {
+    raise(isFormation, 8);
+    plan();
+    var bare = solved(world.solve());
+    cover(kind);
+
+    var covered = solved(world.solve());
+
+    assertArrayEquals(bytes(bare), bytes(covered));
+    assertArrayEquals(store(bare), store(covered));
+  }
+
+  /// The solved file has to say that the grass under the snow is marked, or the plan would write it
+  /// again. Once the snow has melted the solve is the one from before it fell.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void solvingTheSameDesignWithSnowWritesNothingNew(boolean isFormation) throws Exception {
+    raise(isFormation, 8);
+    plan();
+    var bare = solved(world.solve());
+    cover("snow");
+
+    var accepted = world.accepted();
+    var covered = solved(world.solve());
+
+    var states = written(covered);
+    world.acceptProposal(accepted);
+    states.forEach((cell, state) -> assertEquals(world.state(cell), state, cell::toString));
+    var top = new Position(5, surface(5, 5) - 1, 5);
+    assertEquals(SNOWY, states.get(top), top::toString);
+    plan();
+    melt();
+    var melted = solved(world.solve());
+    assertArrayEquals(bytes(bare), bytes(melted));
+    assertArrayEquals(store(bare), store(melted));
+  }
+
+  private void melt() {
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        var top = new Position(x, surface(x, z), z);
+        if (at(top).equals("minecraft:snow")) {
+          set(top, Ground.AIR);
+          unmark(new Position(x, top.y() - 1, z));
+        }
+      }
+    }
+  }
+
+  /// Planting turned on after cover came wants some of the same cells.
+  @ParameterizedTest
+  @ValueSource(strings = {"snow", "grass", "poppy"})
+  void plantingOverCoverEndsAtTheFirstGround(String kind) throws Exception {
+    for (int x = 0; x <= 10; x += 10) {
+      for (int z = 0; z <= 10; z++) {
+        world.captureState(new Position(x, 6, z), originalState("minecraft:dandelion"));
+      }
+    }
+    world.replantNothing();
+    raise(false, 8);
+    plan();
+    world.replantMatching();
+    var accepted = world.accepted();
+    var wanted = new ArrayList<Position>();
+    world
+        .apply(solved(world.solve()))
+        .forEach((cell, block) -> {
+          if (block.equals("minecraft:dandelion")) {
+            wanted.add(cell);
+          }
+        });
+    // Looking at the proposal dropped what was accepted.
+    world.acceptProposal(accepted);
+    assertFalse(wanted.isEmpty());
+    for (var cell : wanted) {
+      coverColumn(kind, new Position(cell.x(), cell.y() - 1, cell.z()));
+    }
+
+    plan();
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  private static byte[] bytes(Solution solution) {
+    var data = solution.data();
+    var bytes = new byte[data.remaining()];
+    data.get(bytes);
+    return bytes;
+  }
+
+  private static byte[] store(Solution solution) {
+    var data = solution.storeFiles().getFirst().data();
+    var bytes = new byte[data.remaining()];
+    data.get(bytes);
+    return bytes;
+  }
+
+  /// The grass around the pad turns to podzol, so the solve gives the pad that surface too. What
+  /// stands on the old surface goes with it.
+  @Test
+  void coverGoesWhenTheSurfaceUnderItChanges() throws Exception {
+    raise(false, 6);
+    plan();
+    cover("grass");
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        if (world.block(x, 7, z).equals(Ground.AIR) && world.block(x, 6, z).equals(Ground.AIR)) {
+          world.captureState(new Position(x, 5, z), originalState("minecraft:podzol"));
+        }
+      }
+    }
+    var solution = solved(world.solve());
+
+    var changes = world.apply(solution);
+
+    assertEquals("minecraft:podzol", changes.get(new Position(5, 6, 5)), changes::toString);
+    assertEquals(Ground.AIR, changes.get(ON_PAD), changes::toString);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"snow", "grass", "poppy"})
+  void plantOnNaturalGroundIsBroughtBack(String kind) throws Exception {
+    plantNatural(6, originalState("minecraft:" + kind));
+    raise(false, 6);
+    plan();
+    cover("grass");
+    raise(false, 8);
+    plan();
+
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  /// The cell over the first top held the upper half of tall grass, which the first plan cleared.
+  @ParameterizedTest
+  @ValueSource(strings = {"snow", "grass"})
+  void coverWhereAPlantWasClearedEndsWithThePlantBack(String kind) throws Exception {
+    plantNatural(6, tall("lower"));
+    plantNatural(7, tall("upper"));
+    raise(false, 6);
+    plan();
+    coverColumn(kind, new Position(5, 6, 5));
+    // The same design removes what now stands where the tall grass did.
+    plan();
+    assertEquals(Ground.AIR, at(ON_PAD));
+    coverColumn(kind, new Position(5, 6, 5));
+    raise(false, 8);
+    plan();
+
+    drop();
+    plan();
+
+    assertFirstGround();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:stone_bricks", "minecraft:torch", "minecraft:oak_fence"})
+  void blockBuiltOnFinishedGroundStopsTheRaise(String built) throws Exception {
+    raise(false, 6);
+    plan();
+    set(ON_PAD, built);
+    raise(false, 8);
+
+    var stop = stop();
+
+    assertTrue(stop.reason().contains(built), stop::reason);
+  }
+
+  /// The surface of an excavation was never air, so what appears on it is still refused.
+  @Test
+  void coverOnAnExcavatedSurfaceStillStopsTheSolve() throws Exception {
+    world.raisedPadAt(5, 3);
+    plan();
+    set(new Position(5, 4, 5), "minecraft:grass");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+    assertEquals(Ground.cell(5, 4, 5), stop.box());
+  }
+
+  /// A structure finds the snow and claims the cell. The earthwork under it still takes the cell to
+  /// have been empty.
+  @Test
+  void structureAndEarthworkAgreeOnTheCellUnderTheSnow() throws Exception {
+    raise(false, 6);
+    plan();
+    cover("snow");
+    var snow = originalState("minecraft:snow");
+    // The structure takes the snow's place, and the grass below loses its mark.
+    set(ON_PAD, "minecraft:stone_bricks");
+    set(new Position(5, 6, 5), "minecraft:grass_block");
+    fit(Formation.builder().hold(5, 5, 7, 7, snow));
+    plan();
+    world.removePads();
+    plan();
+    fit(Formation.builder().giveBack(5, 5, 7, 7, snow));
+
+    plan();
+
+    assertEquals(Ground.AIR, at(ON_PAD));
+  }
+
+  private void fit(Formation.Builder formation) throws Exception {
+    world.fitFormations(world.registerFormation("pier", formation));
+  }
+
+  private static final Name SOLVED = new Name("solved");
+  private static final StoreName STORE =
+      new StoreName(java.util.Optional.of(new Name("grade")), "ground.aeground");
+
+  private GroundHistory history() {
+    return GroundHistory.open(world.problem(), SOLVED, STORE, List.of());
+  }
+
+  private void accept(GroundHistory history) throws IOException {
+    var payload = ByteBuffer.wrap(new byte[] {1, 2, 3});
+    StoreFile store = history.encode(payload);
+    world.acceptProposal(new Solution(SOLVED, payload, "", List.of(), List.of(store)));
+  }
+
+  /// A structure's own floor is finished ground too.
+  @Test
+  void dependentTakesTheCellUnderSnowOnItsFloorToHaveBeenEmpty() throws Exception {
+    var floor = new Position(5, 6, 5);
+    var built = history();
+    built.write(floor, originalState("minecraft:dirt"));
+    built.finish();
+    accept(built);
+    set(floor, "minecraft:dirt");
+    set(ON_PAD, "minecraft:snow");
+
+    var raised = history();
+    assertEquals(Ground.AIR, raised.originalBlock(ON_PAD));
+    raised.write(floor, originalState("minecraft:dirt"));
+    raised.write(ON_PAD, originalState("minecraft:dirt"));
+    raised.finish();
+    accept(raised);
+    set(ON_PAD, "minecraft:dirt");
+
+    var removed = history().finish();
+
+    var originals = new HashMap<Position, String>();
+    removed.restorations().forEach(back -> originals.put(back.cell(), back.original().block()));
+    assertEquals(Map.of(floor, Ground.AIR, ON_PAD, Ground.AIR), originals);
+  }
+}

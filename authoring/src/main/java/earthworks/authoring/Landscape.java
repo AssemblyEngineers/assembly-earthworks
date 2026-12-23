@@ -13,16 +13,19 @@ import earthworks.authoring.SiteDefaults.ReplantPolicy;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;
+import earthworks.authoring.SolvedWriter.Run;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
@@ -63,6 +66,12 @@ final class Landscape {
 
   /// The cells outside their column's opening that it takes with the rest of a plant in it.
   final Set<ForestCell> beyondOpenings = new HashSet<>();
+
+  /// Plants and snow on this earthwork's own ground that go because that ground does.
+  private final Set<ForestCell> lostCover = new HashSet<>();
+
+  /// By column, the block under snow that stays, as the capture holds it with the game's mark.
+  private final Map<Long, Placement> snowedOn = new HashMap<>();
 
   private final Set<Tree> felled = new HashSet<>();
   boolean clearAll;
@@ -128,8 +137,13 @@ final class Landscape {
   }
 
   /// Plans whole-tree clearance and planting while preserving supported leaves. `original` gives
-  /// the state that the ground held at a cell before this earthwork wrote there.
-  void plan(Element element, List<Layered> terrain, Function<Cell, BlockState> original) {
+  /// the state that the ground held at a cell before this earthwork wrote there, and `coveredAt`
+  /// the height of its own block under a plant or snow that has since come to stand on it.
+  void plan(
+      Element element,
+      List<Layered> terrain,
+      Function<Cell, BlockState> original,
+      Function<Cell, OptionalInt> coveredAt) {
     var replant = name("replant");
     clearAll = ClearPolicy.fromSchemaChoice(element.choiceOrSetting(CLEAR)) == ClearPolicy.ALL;
     // Clear-all suppresses only the site setting, not an explicit request to match vegetation.
@@ -140,6 +154,7 @@ final class Landscape {
                 && ReplantPolicy.fromSchemaChoice(element.setting(replant).choiceOrDefault())
                     == ReplantPolicy.MATCH;
 
+    settleCover(terrain, coveredAt);
     captureForest();
     takeWholePlants(original);
     var obstructionColumnsByTree = selectTrees();
@@ -152,6 +167,97 @@ final class Landscape {
 
     displacedVegetation.addAll(exactClears.keySet());
     coalesceRemovals(terrain);
+  }
+
+  /// What grew or fell on this earthwork's own ground is no part of the site. While the design
+  /// keeps that ground the cover stays, and the survey reads its cell as empty, so that the solve
+  /// is the same as without it. Otherwise it goes with the ground.
+  private void settleCover(List<Layered> terrain, Function<Cell, OptionalInt> coveredAt) {
+    var rows =
+        terrain.stream()
+            .collect(Collectors.toMap(row -> key(row.x(), row.z()), Function.identity()));
+    var kept = new ArrayList<ForestCell>();
+    for (int i = 0; i < surveyedGround.columnCount; i++) {
+      for (int y = surveyedGround.minY; y <= surveyedGround.maxY; y++) {
+        if (!GroundCover.stands(surveyedGround.block(i, y))) {
+          continue;
+        }
+        var position = new ForestCell(surveyedGround.worldX[i], y, surveyedGround.worldZ[i]);
+        var support = coveredAt.apply(new Cell(position.x(), position.z(), y));
+        if (support.isEmpty()) {
+          continue;
+        }
+        var row = rows.get(key(position.x(), position.z()));
+        boolean stays =
+            keepsBlock(row, position, support.getAsInt())
+                && !obstructs(position)
+                && (!clearAll || grade.isFittedFormation[i]);
+        (stays ? kept : lostCover).add(position);
+        if (stays) {
+          keepSnowMark(position, support.getAsInt());
+        }
+      }
+    }
+    for (var position : kept) {
+      surveyedGround.cells[column(position)][position.y() - surveyedGround.minY] = Ground.AIR;
+    }
+  }
+
+  private void keepSnowMark(ForestCell cover, int y) {
+    var below = surveyedGround.standing(cover.x(), y, cover.z());
+    if (!below.equals(GroundCover.withoutSnowMark(below))) {
+      var cell = new Cell(cover.x(), cover.z(), y);
+      snowedOn.put(key(cover.x(), cover.z()), new Placement(cell, below));
+    }
+  }
+
+  /// The rows as the solve writes them. A block under snow that stays is written with the mark that
+  /// the game put on it: without it the plan would write the block again and leave the snow on
+  /// ground that does not show it.
+  List<Layered> keepingSnowMarks(List<Layered> rows) {
+    return rows.stream().map(this::keepingSnowMark).toList();
+  }
+
+  private Layered keepingSnowMark(Layered row) {
+    var marked = snowedOn.get(key(row.x(), row.z()));
+    if (marked == null) {
+      return row;
+    }
+    int y = marked.cell().y();
+    var runs = new ArrayList<Run>();
+    for (var run : row.runs()) {
+      if (y < run.low() || y > run.high()) {
+        runs.add(run);
+        continue;
+      }
+      if (run.low() < y) {
+        runs.add(new Run(run.low(), y - 1, run.material()));
+      }
+      runs.add(new Run(y, y, marked.material()));
+      if (y < run.high()) {
+        runs.add(new Run(y + 1, run.high(), run.material()));
+      }
+    }
+    return new Layered(
+        row.x(),
+        row.z(),
+        row.intactY(),
+        row.targetY(),
+        row.faceMask(),
+        row.openingFromY(),
+        row.openingToY(),
+        runs);
+  }
+
+  /// Whether the new surface is the block that stands there now.
+  private boolean keepsBlock(Layered row, ForestCell above, int y) {
+    if (row == null || row.targetY() != y) {
+      return false;
+    }
+    String standing = surveyedGround.standing(above.x(), y, above.z()).block();
+    return row.runs().stream()
+        .anyMatch(
+            run -> run.low() <= y && y <= run.high() && run.material().block().equals(standing));
   }
 
   /// Captures intact vegetation before deciding which cells the new terrain will displace.
@@ -387,6 +493,7 @@ final class Landscape {
         continue;
       }
       if (obstructs(position)
+          || lostCover.contains(position)
           || target[column] != surveyedGround.intactTopY[column]
               && y > surveyedGround.intactTopY[column]
           || clearAll && !grade.isFittedFormation[column]) {
