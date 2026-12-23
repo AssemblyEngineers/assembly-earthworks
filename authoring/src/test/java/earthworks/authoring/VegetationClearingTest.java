@@ -320,6 +320,85 @@ final class VegetationClearingTest {
       assertEquals(4, plan(at(2, 6, 5)).size());
     }
 
+    /// Along one row: a standing trunk at X 5, a vine, two leaves and the felled log at X 9. The
+    /// wood on the second leaf holds the first one only through that leaf, which goes.
+    @Test
+    void woodBehindLeavesThatGoHoldsNothing() {
+      trunk(5, 7);
+      place("minecraft:vine", at(6, 7, 5));
+      leafRow(7, 8, 7);
+      trunk(9, 7);
+      place("minecraft:oak_wood", at(8, 8, 5));
+
+      assertStops("with no log to hold them up", at(7, 7, 5), at(9, 6, 5));
+    }
+
+    /// No log holds the leaf at X 7: the standing trunk is seven leaves away from it and the felled
+    /// one eight. The wood beyond it does, through a leaf of the felled tree.
+    @Test
+    void leavesThatOnlyWoodHeldThroughFelledLeavesStopTheSolve() {
+      widenTo(15);
+      trunk(0, 7);
+      leafRow(1, 14, 7);
+      trunk(15, 7);
+      place("minecraft:oak_wood", at(8, 8, 5));
+
+      assertStops("with no log to hold them up", at(7, 7, 5), at(15, 6, 5));
+    }
+
+    /// A log that lies past the Site edge is not part of the survey, and holds leaves all the same.
+    @Test
+    void logPastTheSiteEdgeHoldsLeaves() {
+      widenTo(12);
+      var felled = trunk(9, 7);
+      var leaves = leafRow(10, 11, 7);
+      place(LEAF, at(12, 7, 5));
+      place("minecraft:spruce_log", at(12, 6, 3), at(12, 7, 3));
+      place("minecraft:vine", at(12, 7, 4));
+      place(LOG, at(13, 7, 5));
+
+      assertEquals(union(felled, leaves), cellsOf(plan(at(9, 6, 5))));
+    }
+
+    /// The leaf at the Site edge has a leaf past it, and the capture ends beyond that one. Wood two
+    /// steps away holds the leaf, and without it the solve stops for the leaf, not for the capture.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cellsThatTheCaptureMissesHoldNothing(boolean wood) {
+      widenTo(14);
+      trunk(11, 7);
+      leafRow(12, 15, 7);
+      place("minecraft:spruce_log", at(14, 6, 3), at(14, 7, 3));
+      place("minecraft:vine", at(14, 7, 4));
+      place(LEAF, at(14, 7, 6));
+      world.omitCapturedColumn(16, 5);
+
+      if (wood) {
+        place("minecraft:oak_wood", at(14, 7, 7));
+        assertEquals(4, plan(at(11, 6, 5)).size());
+      } else {
+        assertStops("with no log to hold them up", at(14, 7, 5), at(11, 6, 5));
+      }
+    }
+
+    /// Wood holds a leaf from six steps away and not from seven.
+    @ParameterizedTest
+    @ValueSource(ints = {6, 7})
+    void woodHoldsLeavesAsFarAsALogDoes(int steps) {
+      widenTo(10);
+      crownThatAVineShares();
+      for (int z = 6; z < 5 + steps; z++) {
+        place(LEAF, at(5, 9, z));
+      }
+      place("minecraft:oak_wood", at(5, 9, 5 + steps));
+
+      if (steps == 6) {
+        assertEquals(6, plan(at(2, 6, 5)).size());
+      } else {
+        assertStops("with no log to hold them up", at(5, 9, 5), at(2, 6, 5));
+      }
+    }
+
     /// The reach is measured from the cells to clear, so a long limb is felled from its far end.
     @Test
     void reachIsMeasuredFromTheCellsToClearAndNotFromTheRoot() {
@@ -473,6 +552,16 @@ final class VegetationClearingTest {
           at(5, 6, 5), new BlockState("minecraft:small_dripleaf", Map.of("waterlogged", "true")));
 
       assertStops("holds or touches water", at(5, 6, 5), at(5, 6, 5));
+    }
+
+    @Test
+    void structuresOwnTopOfAColumnStays() {
+      place("minecraft:bamboo", at(5, 6, 5), at(5, 7, 5), at(5, 8, 5));
+      var own = Set.of(at(5, 8, 5));
+
+      var clears = VegetationClearing.plan(world.problem(), List.of(at(5, 6, 5)), own::contains);
+
+      assertEquals(Set.of(at(5, 6, 5), at(5, 7, 5)), cellsOf(clears));
     }
 
     @Test
