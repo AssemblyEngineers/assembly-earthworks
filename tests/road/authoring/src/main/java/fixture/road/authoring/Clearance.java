@@ -64,7 +64,8 @@ final class Clearance implements Solver {
   /// a felled crown would be left on nothing, so the plants that the Engine names are taken too. A
   /// log, leaf or vine that it names is not added, since that would fell the tree it belongs to and
   /// then whatever that tree holds up. The solve stops there, as at any other block. The exception
-  /// is a vine where the crowns are cut: adding it fells nothing, so it is taken too.
+  /// is a leaf or vine where the crowns are cut: adding one fells nothing, so it is taken too. A
+  /// persistent leaf then stops the solve, since a cut does not take it from the box.
   private List<VegetationClearing.Clear> supported(Problem problem, List<Position> room) {
     var cells = new HashSet<>(room);
     while (true) {
@@ -85,8 +86,9 @@ final class Clearance implements Solver {
   }
 
   private boolean canTake(String block) {
+    boolean crown = VanillaTraits.leaves().contains(block) || block.equals("minecraft:vine");
     return VanillaTraits.foliage().contains(block)
-        || crowns == VegetationClearing.Crowns.CUT && block.equals("minecraft:vine");
+        || crown && crowns == VegetationClearing.Crowns.CUT;
   }
 
   private static Box at(Position cell) {
