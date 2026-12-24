@@ -695,15 +695,22 @@ as in `Water leaves canal at a spill of weir, at 5 64 4.`
 
 The earthwork solves again while the water runs, as below an open lock gate or a weir. Flowing
 water, which is any water that is no source, in a cell that the earthwork left empty counts as the
-earthwork's own result when its path leads back to a spill. A path goes from a cell to the water
-above it, or to water beside it that stands higher in its cell, where a source and falling water
-fill a whole one. It may pass through cells that the earthwork did not write, as far as the capture
-holds them. The spills are those of the structures in this earthwork's `fits`. The solve reads such
-a cell as air. It writes nothing there unless the new design does, in which case the plan replaces
-the water, and a design that drops the cell puts the first ground back over it. A source in such a
-cell stops the solve, and so does flowing water that no path leads from to a spill. Seagrass, kelp,
-a bubble column and a waterlogged block hold a source, so a path ends at one that is not in a
-spill cell. This is new in 0.1.3.
+earthwork's own result when its path leads back to a spill. So does such water in a cell that was
+empty when the last solve you accepted read it, whether or not you have applied that solve's plan.
+A path goes from a cell to the water above it, or to water beside it that stands higher in its
+cell, where a source and falling water fill a whole one. It may pass through cells that the
+earthwork did not write, as far as the capture holds them. The spills are those of the structures
+in this earthwork's `fits`.
+
+The solve reads such a cell as air. It writes nothing there unless the new design does, in which
+case the plan replaces the water, and a design that drops the cell puts the first ground back over
+it. A plan also takes the water from a cell that a structure is giving back. The Engine checks
+every cell again when it writes, so a plan over water that is still moving can be refused.
+Stopping the water before you solve and plan avoids that.
+
+A source in such a cell stops the solve, and so does flowing water that no path leads from to a
+spill. Seagrass, kelp, a bubble column and a waterlogged block hold a source, so a path ends at one
+that is not in a spill cell. This is new in 0.1.3.
 
 The structure's author owes that
 
@@ -1284,9 +1291,9 @@ unless a structure holds the cell. Where a structure holds part of a plant that 
 original [cannot stand without](#claim-the-cells-a-structure-holds), it empties the cell
 instead. A restoration must fit the current areas and protection rules and have no other
 write at that cell. It stops over water that flows, unless
-[a spill feeds it](#let-water-leave-through-a-spill) in a cell that the earthwork left empty. Its
-guard then names a water source, which the lowerer takes for any water. The solver refuses a
-captured block entity or an original known to hold block entity data. Its exact original state is the
+[a spill feeds it](#let-water-leave-through-a-spill) in a cell that the earthwork left or found
+empty. Its guard then names a water source, which the lowerer takes for any water. The solver
+refuses a captured block entity or an original known to hold block entity data. Its exact original state is the
 target, including properties. If that state is air, the lowerer emits a guarded removal. The
 restoration guard admits the verified predecessor's block ID at that cell alone. The saved
 ground retains the witness while restoration is pending. Once a later capture shows the
