@@ -72,15 +72,20 @@ public final class Formation {
     HELD,
     /// The structure no longer writes these cells, but its blocks still stand there until the plan
     /// replaces them.
-    GIVING_BACK
+    GIVING_BACK,
+    /// The structure let these cells go and the plan leaves air in them, but its history still owes
+    /// each the original, to put back later. The earthwork plans such a cell as air. Only where it
+    /// starts to track the cell does it save the original.
+    OWED
   }
 
   /// A run of cells in one column, from `fromY` through `toY`, both inclusive, that a structure
   /// builds over.
   ///
   /// The earthwork that fits the formation surveys each of these cells as `original`, whatever
-  /// stands there. A `sealing` run is a held one that the structure fills with solid, stable
-  /// blocks, which a water body takes as bank and bed ([Builder#seal]).
+  /// stands there, except that it surveys an [Holding#OWED] one as air. A `sealing` run is a held
+  /// one that the structure fills with solid, stable blocks, which a water body takes as bank and
+  /// bed ([Builder#seal]).
   public record Claim(
       int x, int z, int fromY, int toY, BlockState original, Holding holding, boolean sealing) {
     /// Keeps the flag to the cells that a structure writes, since a block being given back goes.
@@ -170,7 +175,8 @@ public final class Formation {
     /// Claims cells that a structure no longer writes while its blocks still stand in them, so that
     /// the plan can replace them with the earthwork's ground.
     ///
-    /// The arguments are those of `hold`. A cell claimed both ways is held.
+    /// The arguments are those of `hold`. A cell claimed both ways is held, and one that is also
+    /// owed is owed.
     ///
     /// A claim restores nothing by itself. Where the earthwork makes no change at a cell, the
     /// structure's own restoration puts `original` back there, and the claim hides the standing
@@ -179,6 +185,19 @@ public final class Formation {
     /// @throws IllegalArgumentException as `hold` does
     public Builder giveBack(int x, int z, int fromY, int toY, BlockState original) {
       return claim(new Key(x, z), fromY, toY, original, Holding.GIVING_BACK);
+    }
+
+    /// Claims cells that a structure has let go while its history still owes each `original`, which
+    /// the plan does not put back. `GroundHistory.addClaimsTo` declares such a cell.
+    ///
+    /// The arguments are those of `hold`. A cell that is also held is held, and one that is also
+    /// given back is owed. Where another formation that the earthwork fits holds or gives back the
+    /// cell, its claim counts instead, whatever original it names. Where another owes the cell
+    /// another original, the earthwork saves air there.
+    ///
+    /// @throws IllegalArgumentException as `hold` does
+    public Builder owe(int x, int z, int fromY, int toY, BlockState original) {
+      return claim(new Key(x, z), fromY, toY, original, Holding.OWED);
     }
 
     /// Says that the structure fills the cells `fromY` through `toY`, both inclusive, of a column

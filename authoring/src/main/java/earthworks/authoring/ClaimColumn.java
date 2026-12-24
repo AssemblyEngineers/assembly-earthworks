@@ -1,35 +1,105 @@
 package earthworks.authoring;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeMap;
+import java.util.function.BiFunction;
 import org.assemblyengine.extension.api.space.BlockState;
 
-/// The claimed runs of one column, kept disjoint. A cell claimed twice keeps one claim when both
-/// name the same original, is held if either claim holds it and seals if either claim seals.
+/// The claimed runs of one column, kept disjoint. A cell claimed twice keeps one claim, by one rule
+/// for the claims of one formation ([#add]) and another for those of the formations that one
+/// earthwork fits ([#addFitted]).
 final class ClaimColumn {
+  private static final BlockState AIR = new BlockState(Ground.AIR, Map.of());
+
   /// One run, keyed in the column by its lowest Y.
-  record Span(int toY, BlockState original, Formation.Holding holding, boolean sealing) {}
+  record Span(int toY, BlockState original, Formation.Holding holding, boolean sealing) {
+    /// The block that the cell counts as in the earthwork's solve: the original, but air where the
+    /// structure still owes it.
+    BlockState countsAs() {
+      return holding == Formation.Holding.OWED ? AIR : original;
+    }
+
+    private Span endingAt(int y) {
+      return new Span(y, original, holding, sealing);
+    }
+  }
 
   /// A cell that was already claimed with another original.
   record Conflict(int y, BlockState original) {}
 
   private final NavigableMap<Integer, Span> spans = new TreeMap<>();
 
-  /// Claims `fromY` through `toY`, both inclusive. A conflict leaves the column as it was.
+  /// Claims `fromY` through `toY`, both inclusive, for one formation. A cell claimed twice needs
+  /// one original. It is held if either claim holds it, or else owed if either owes it, and seals
+  /// if either claim seals. A conflict leaves the column as it was.
   Optional<Conflict> add(
       int fromY, int toY, BlockState original, Formation.Holding holding, boolean sealing) {
+    var added = new Span(toY, original, holding, sealing);
+    return merge(fromY, added, ClaimColumn::inOneFormation);
+  }
+
+  /// Claims a run of one of the formations that an earthwork fits. A claim that owes a cell gives
+  /// way to one that holds it or gives it back, whatever their originals. Two that owe it with
+  /// different originals leave it owed air. Otherwise the rule is that of [#add], so that the order
+  /// of the formations decides nothing.
+  Optional<Conflict> addFitted(
+      int fromY, int toY, BlockState original, Formation.Holding holding, boolean sealing) {
+    var added = new Span(toY, original, holding, sealing);
+    return merge(fromY, added, ClaimColumn::betweenFormations);
+  }
+
+  private static Optional<Span> inOneFormation(Span one, Span other) {
+    if (!one.original().equals(other.original())) {
+      return Optional.empty();
+    }
+    var holding = rank(one.holding()) >= rank(other.holding()) ? one.holding() : other.holding();
+    return Optional.of(
+        new Span(one.toY(), one.original(), holding, one.sealing() || other.sealing()));
+  }
+
+  private static Optional<Span> betweenFormations(Span one, Span other) {
+    boolean isOneOwed = one.holding() == Formation.Holding.OWED;
+    boolean isOtherOwed = other.holding() == Formation.Holding.OWED;
+    if (isOneOwed && isOtherOwed) {
+      var same = one.original().equals(other.original());
+      return Optional.of(same ? one : new Span(one.toY(), AIR, Formation.Holding.OWED, false));
+    }
+    if (isOneOwed || isOtherOwed) {
+      return Optional.of(isOneOwed ? other : one);
+    }
+    return inOneFormation(one, other);
+  }
+
+  private static int rank(Formation.Holding holding) {
+    return switch (holding) {
+      case GIVING_BACK -> 0;
+      case OWED -> 1;
+      case HELD -> 2;
+    };
+  }
+
+  /// Puts `added` over `fromY` through its top, with `both` making one claim of two at each cell
+  /// that has one already, or nothing where they cannot share it.
+  private Optional<Conflict> merge(
+      int fromY, Span added, BiFunction<Span, Span, Optional<Span>> both) {
+    int toY = added.toY();
     var floor = spans.floorEntry(fromY);
     int start = floor != null && floor.getValue().toY() >= fromY ? floor.getKey() : fromY;
     var overlapping = List.copyOf(spans.subMap(start, true, toY, true).navigableKeySet());
+    var shared = new HashMap<Integer, Span>();
     for (int low : overlapping) {
       var span = spans.get(low);
-      if (!span.original().equals(original)) {
+      var one = both.apply(span, added);
+      if (one.isEmpty()) {
         return Optional.of(new Conflict(Math.max(low, fromY), span.original()));
       }
+      shared.put(low, one.get());
     }
 
     // The next cell of the new run that no span covers yet. A long holds one past the top Y.
@@ -37,22 +107,19 @@ final class ClaimColumn {
     for (int low : overlapping) {
       var span = spans.remove(low);
       if (low < fromY) {
-        spans.put(low, new Span(fromY - 1, original, span.holding(), span.sealing()));
+        spans.put(low, span.endingAt(fromY - 1));
       }
       if (next < low) {
-        spans.put((int) next, new Span(low - 1, original, holding, sealing));
+        spans.put((int) next, added.endingAt(low - 1));
       }
-      var both = span.holding() == Formation.Holding.HELD ? span.holding() : holding;
-      spans.put(
-          Math.max(low, fromY),
-          new Span(Math.min(span.toY(), toY), original, both, sealing || span.sealing()));
+      spans.put(Math.max(low, fromY), shared.get(low).endingAt(Math.min(span.toY(), toY)));
       if (span.toY() > toY) {
-        spans.put(toY + 1, new Span(span.toY(), original, span.holding(), span.sealing()));
+        spans.put(toY + 1, span);
       }
       next = (long) span.toY() + 1;
     }
     if (next <= toY) {
-      spans.put((int) next, new Span(toY, original, holding, sealing));
+      spans.put((int) next, added);
     }
     return Optional.empty();
   }

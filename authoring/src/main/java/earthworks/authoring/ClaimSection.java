@@ -24,6 +24,7 @@ final class ClaimSection {
   private static final int HELD = 0;
   private static final int GIVING_BACK = 1;
   private static final int SEALING = 2;
+  private static final int OWED = 3;
 
   private ClaimSection() {}
 
@@ -60,7 +61,20 @@ final class ClaimSection {
     if (claim.sealing()) {
       return SEALING;
     }
-    return claim.holding() == Formation.Holding.HELD ? HELD : GIVING_BACK;
+    return switch (claim.holding()) {
+      case HELD -> HELD;
+      case GIVING_BACK -> GIVING_BACK;
+      case OWED -> OWED;
+    };
+  }
+
+  private static Formation.Holding holding(int code) {
+    return switch (code) {
+      case HELD, SEALING -> Formation.Holding.HELD;
+      case GIVING_BACK -> Formation.Holding.GIVING_BACK;
+      case OWED -> Formation.Holding.OWED;
+      default -> throw new IllegalArgumentException("unknown holding: " + code);
+    };
   }
 
   /// Reads the section, leaving the cursor after its last claim.
@@ -129,7 +143,7 @@ final class ClaimSection {
     int fromY = input.getInt();
     int toY = input.getInt();
     int index = input.getInt();
-    int holding = input.get();
+    int code = input.get();
     if (fromY > toY) {
       throw new IllegalArgumentException(
           "formation claim at " + at(x, z, fromY) + " ends below its start, at Y " + toY);
@@ -138,20 +152,14 @@ final class ClaimSection {
       throw new IllegalArgumentException(
           "formation claim at " + at(x, z, fromY) + " uses palette entry " + index + " too early");
     }
-    if (holding != HELD && holding != GIVING_BACK && holding != SEALING) {
+    if (code < HELD || code > OWED) {
       throw new IllegalArgumentException(
-          "formation claim at " + at(x, z, fromY) + " has an unknown holding: " + holding);
+          "formation claim at " + at(x, z, fromY) + " has an unknown holding: " + code);
     }
 
     used.put(index, palette.get(index));
     return new Formation.Claim(
-        x,
-        z,
-        fromY,
-        toY,
-        palette.get(index),
-        holding == GIVING_BACK ? Formation.Holding.GIVING_BACK : Formation.Holding.HELD,
-        holding == SEALING);
+        x, z, fromY, toY, palette.get(index), holding(code), code == SEALING);
   }
 
   private static void requireAfter(Formation.Claim before, Formation.Claim after) {

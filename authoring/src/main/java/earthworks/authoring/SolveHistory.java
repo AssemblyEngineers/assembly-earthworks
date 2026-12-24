@@ -466,7 +466,7 @@ final class SolveHistory {
       HistoryRules rules, Cell cell, Supplier<BlockState> captured) {
     return rules
         .claim(cell.x(), cell.y(), cell.z())
-        .map(ClaimColumn.Span::original)
+        .map(ClaimColumn.Span::countsAs)
         .orElseGet(captured);
   }
 
@@ -483,7 +483,7 @@ final class SolveHistory {
     var found =
         rules
             .claim(cell.x(), cell.y(), cell.z())
-            .map(span -> span.original().block())
+            .map(span -> span.countsAs().block())
             .orElseGet(() -> capturedBlock(cell));
     return coveredGround(rules, cell, found);
   }
@@ -578,7 +578,7 @@ final class SolveHistory {
     for (var at : claims.givingBack()) {
       var cell = Cell.fromWorldCoordinates((int) at.x(), (int) at.y(), (int) at.z());
       if (!tracks(cell)) {
-        var original = claims.at(cell.x(), cell.y(), cell.z()).orElseThrow().original();
+        var original = claims.at(cell.x(), cell.y(), cell.z()).orElseThrow().countsAs();
         untouched.put(at, new TerrainSupport.GivenBack(capturedState(cell), original));
       }
     }
@@ -910,18 +910,17 @@ final class SolveHistory {
   }
 
   /// Whether a recorded write needs a source guard: the lowerer's ordinary guard does not admit
-  /// what stands there, or a structure is giving the cell back. Such a cell takes a guard for
-  /// whatever stands there, air included, since the plan otherwise lets the structure's yielding
-  /// restoration take the cell from a write of air. No guard can name water that flows. A held cell
-  /// takes no guard.
+  /// what stands there, or a structure is giving the cell back or owes it. Such a cell takes a
+  /// guard for whatever stands there, air included, since the plan otherwise lets the structure's
+  /// yielding restoration take the cell from a write of air. No guard can name water that flows. A
+  /// held cell takes no guard.
   private static boolean needsGuard(
       HistoryRules rules, Cell cell, BlockState captured, boolean ordinaryAdmits) {
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
     if (claim.isEmpty()) {
       return !ordinaryAdmits;
     }
-    return claim.get().holding() == Formation.Holding.GIVING_BACK
-        && (!ordinaryAdmits || !flows(captured));
+    return claim.get().holding() != Formation.Holding.HELD && (!ordinaryAdmits || !flows(captured));
   }
 
   private static boolean flows(BlockState state) {
@@ -1029,11 +1028,7 @@ final class SolveHistory {
         // replaces its own block. Where that is not this element's original, only a restoration
         // here puts the original back, even over a cell that shows it now.
         var claim = rules.claim(x, y, z);
-        boolean released =
-            claim.isPresent()
-                ? claim.get().original().equals(original)
-                : isOriginal(rules, original, captured);
-        if (released) {
+        if (isReleased(rules, claim, original, captured)) {
           writes.remove();
           continue;
         }
@@ -1066,11 +1061,24 @@ final class SolveHistory {
     return List.copyOf(restorations);
   }
 
+  /// Whether a record that this solve does not write is done. A claim that holds or gives back the
+  /// cell decides, by whether it names the same original. Nothing puts an owed block back in this
+  /// plan, so such a claim releases no record, and the capture alone does.
+  private static boolean isReleased(
+      HistoryRules rules,
+      Optional<ClaimColumn.Span> claim,
+      BlockState original,
+      BlockState captured) {
+    return claim.isPresent() && claim.get().holding() != Formation.Holding.OWED
+        ? claim.get().original().equals(original)
+        : isOriginal(rules, original, captured);
+  }
+
   /// Whether air stays in the cell by itself: no structure is about to write its own original
   /// there.
   private static boolean isLeftEmpty(Optional<ClaimColumn.Span> claim, BlockState captured) {
     return Ground.air(captured.block())
-        && claim.map(span -> Ground.air(span.original().block())).orElse(true);
+        && claim.map(span -> Ground.air(span.countsAs().block())).orElse(true);
   }
 
   /// Checks each write once and saves the current exact state when it first enters the footprint.
@@ -1095,7 +1103,7 @@ final class SolveHistory {
     var captured = asRecorded(rules, cell, original, found, previous);
     verifyPredecessor(rules, x, y, z, original, captured, previous);
     if (previous == null) {
-      column = column.withOriginal(rules.minY(), y, original);
+      column = column.withOriginal(rules.minY(), y, owedTo(rules, cell).orElse(original));
       acceptedOriginals.columns.put(columnKey, column);
     }
     var witnessed = captured;
@@ -1106,6 +1114,16 @@ final class SolveHistory {
     }
     column.writes().put(y, new Write(target, witnessed));
     return witnessed;
+  }
+
+  /// The block that a structure still owes a cell. The cell counts as air, but what comes into it
+  /// keeps the structure from putting that block back, so an element that starts to track the cell
+  /// saves it as the original.
+  private static Optional<BlockState> owedTo(HistoryRules rules, Cell cell) {
+    return rules
+        .claim(cell.x(), cell.y(), cell.z())
+        .filter(span -> span.holding() == Formation.Holding.OWED)
+        .map(ClaimColumn.Span::original);
   }
 
   /// What stood in a held cell before the structure's block. The claim's original is what the

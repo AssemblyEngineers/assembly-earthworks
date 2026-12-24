@@ -91,7 +91,7 @@ final class SurveyClaims {
     var conflict =
         columns
             .computeIfAbsent(key(claim.x(), claim.z()), _ -> new ClaimColumn())
-            .add(fromY, toY, original, claim.holding(), claim.sealing());
+            .addFitted(fromY, toY, original, claim.holding(), claim.sealing());
     if (conflict.isPresent()) {
       throw new Refusal(
           "Two formations in Landforms to fit claim this block with different originals: "
@@ -126,15 +126,16 @@ final class SurveyClaims {
     return claim.isPresent() && claim.get().sealing();
   }
 
-  /// The captured world with each claimed cell showing the block it had before the structure.
+  /// The captured world with each claimed cell showing the block that it counts as.
   WorldView over(WorldView captured) {
     return (x, y, z) -> {
       var claim = at(x, y, z);
-      return claim.isPresent() ? claim.get().original().block() : captured.block(x, y, z);
+      return claim.isPresent() ? claim.get().countsAs().block() : captured.block(x, y, z);
     };
   }
 
-  /// The cells whose structure blocks still await replacement, ordered by X, Z and Y.
+  /// The cells whose structure blocks still await replacement, given back or owed, ordered by X, Z
+  /// and Y.
   List<Position> givingBack() {
     var cells = new ArrayList<Position>();
     for (var entry : columns.entrySet()) {
@@ -142,7 +143,7 @@ final class SurveyClaims {
       int x = (int) (column >> 32);
       int z = (int) column ^ Integer.MIN_VALUE;
       for (var run : entry.getValue().claims(x, z)) {
-        if (run.holding() != Formation.Holding.GIVING_BACK) {
+        if (run.holding() == Formation.Holding.HELD) {
           continue;
         }
         for (long y = run.fromY(); y <= run.toY(); y++) {
