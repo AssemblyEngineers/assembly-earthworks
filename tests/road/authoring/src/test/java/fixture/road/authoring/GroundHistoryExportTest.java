@@ -426,7 +426,7 @@ final class GroundHistoryExportTest {
 
     private List<Formation.Claim> claimsAfter(Position owed) {
       return List.of(
-          claim(owed, AIR, Formation.Holding.GIVING_BACK),
+          claim(owed, leaf(false), Formation.Holding.OWED),
           claim(EAST, DIRT, Formation.Holding.HELD));
     }
 

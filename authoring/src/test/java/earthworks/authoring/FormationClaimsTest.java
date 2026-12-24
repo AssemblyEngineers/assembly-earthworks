@@ -2,6 +2,7 @@ package earthworks.authoring;
 
 import static earthworks.authoring.Formation.Holding.GIVING_BACK;
 import static earthworks.authoring.Formation.Holding.HELD;
+import static earthworks.authoring.Formation.Holding.OWED;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,15 +30,17 @@ final class FormationClaimsTest {
   private static final BlockState DIRT = new BlockState("minecraft:dirt", Map.of());
   private static final BlockState STAIRS =
       new BlockState("minecraft:oak_stairs", Map.of("half", "bottom", "facing", "north"));
+  private static final BlockState LEAVES = new BlockState("minecraft:oak_leaves", Map.of());
 
   /// One row and opening at (2, 3), stairs held at (-1, 4), and above the row's column one cell of
-  /// air given back below five that are held, of which the lower two seal.
+  /// air given back below five that are held, of which the lower two seal, below one owed leaves.
   private static final List<Formation.Claim> FIXTURE_CLAIMS =
       List.of(
           new Formation.Claim(-1, 4, -3, -1, STAIRS, HELD),
           new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK),
           new Formation.Claim(2, 3, 5, 6, AIR, HELD, true),
-          new Formation.Claim(2, 3, 7, 9, AIR, HELD));
+          new Formation.Claim(2, 3, 7, 9, AIR, HELD),
+          new Formation.Claim(2, 3, 10, 10, LEAVES, OWED));
 
   private static byte[] fixture() throws IOException {
     var text = Files.readString(Path.of("tests/store/formation-v3.hex"));
@@ -129,7 +132,8 @@ final class FormationClaimsTest {
               .giveBack(2, 3, 4, 6, AIR)
               .hold(2, 3, 5, 7, AIR)
               .hold(-1, 4, -1, -1, STAIRS)
-              .hold(-1, 4, -3, -2, STAIRS);
+              .hold(-1, 4, -3, -2, STAIRS)
+              .owe(2, 3, 10, 10, LEAVES);
 
       assertArrayEquals(fixture(), written(formation));
     }
@@ -167,6 +171,38 @@ final class FormationClaimsTest {
               new Formation.Claim(0, 0, 4, 5, AIR, HELD),
               new Formation.Claim(0, 0, 6, 9, AIR, GIVING_BACK)),
           claims);
+    }
+
+    @Test
+    void anOwedCellYieldsToAHoldAndOutranksAGiveBack() throws IOException {
+      var owedFirst =
+          Formation.builder().owe(0, 0, 1, 9, AIR).hold(0, 0, 4, 5, AIR).giveBack(0, 0, 0, 9, AIR);
+      var owedLast =
+          Formation.builder().giveBack(0, 0, 0, 9, AIR).hold(0, 0, 4, 5, AIR).owe(0, 0, 1, 9, AIR);
+
+      var claims = decode(written(owedFirst)).claims();
+
+      assertEquals(
+          List.of(
+              new Formation.Claim(0, 0, 0, 0, AIR, GIVING_BACK),
+              new Formation.Claim(0, 0, 1, 3, AIR, OWED),
+              new Formation.Claim(0, 0, 4, 5, AIR, HELD),
+              new Formation.Claim(0, 0, 6, 9, AIR, OWED)),
+          claims);
+      assertArrayEquals(written(owedFirst), written(owedLast));
+    }
+
+    @Test
+    void anOwedCellWithAnotherOriginalIsRefusedInEitherOrder() {
+      var owedFirst = Formation.builder().owe(2, 3, 4, 4, LEAVES);
+      var owedLast = Formation.builder().hold(2, 3, 4, 4, AIR);
+
+      assertTrue(
+          refused(() -> owedFirst.hold(2, 3, 4, 4, AIR)).startsWith("formation claims disagree"));
+      assertTrue(
+          refused(() -> owedLast.owe(2, 3, 4, 4, LEAVES)).startsWith("formation claims disagree"));
+      assertTrue(
+          refused(() -> owedFirst.owe(2, 3, 4, 4, DIRT)).startsWith("formation claims disagree"));
     }
 
     @Test
@@ -270,9 +306,19 @@ final class FormationClaimsTest {
 
     @Test
     void unknownHolding() throws IOException {
-      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 3));
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 4));
 
-      assertEquals("formation claim at (2, 3), Y 4 has an unknown holding: 3", reason);
+      assertEquals("formation claim at (2, 3), Y 4 has an unknown holding: 4", reason);
+    }
+
+    @Test
+    void owedRunsReadBackAndEqualOnesThatTouchAreRefused() throws IOException {
+      var bytes = claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 3));
+      var split = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 3), new Run(2, 3, 5, 5, 0, 3));
+
+      assertEquals(List.of(new Formation.Claim(2, 3, 4, 4, AIR, OWED)), decode(bytes).claims());
+      assertArrayEquals(bytes, written(Formation.builder().owe(2, 3, 4, 4, AIR)));
+      assertTrue(split.contains("must be one claim"), split);
     }
 
     @Test
@@ -385,6 +431,11 @@ final class FormationClaimsTest {
       var reason = refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK, true));
 
       assertEquals("only a held claim can seal; got GIVING_BACK", reason);
+      assertEquals(
+          "only a held claim can seal; got OWED",
+          refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, OWED, true)));
+      var owed = Formation.builder().owe(2, 3, 4, 4, AIR).seal(2, 3, 4, 4);
+      assertTrue(refused(() -> written(owed)).contains("Y 4 has no hold"));
     }
 
     @Test

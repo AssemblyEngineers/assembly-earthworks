@@ -1,10 +1,13 @@
 package earthworks.authoring;
 
 import static earthworks.authoring.CapturedWorld.originalState;
+import static earthworks.authoring.Formation.Holding.GIVING_BACK;
 import static earthworks.authoring.Formation.Holding.HELD;
+import static earthworks.authoring.Formation.Holding.OWED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
+import java.util.Optional;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
 
@@ -70,5 +73,77 @@ final class ClaimColumnTest {
     column.seal(4, 6);
 
     assertRuns(run(2, 3, false), run(4, 6, true), run(7, 8, false));
+  }
+
+  private static final BlockState DIRT = originalState("minecraft:dirt");
+  private static final BlockState STONE = originalState("minecraft:stone");
+
+  /// The runs that two formations leave, claimed in either order, which has to make no difference.
+  private static List<Formation.Claim> fitted(Formation.Claim one, Formation.Claim other) {
+    var forward = fittedInOrder(one, other);
+    assertEquals(forward, fittedInOrder(other, one));
+    return forward;
+  }
+
+  private static List<Formation.Claim> fittedInOrder(
+      Formation.Claim first, Formation.Claim second) {
+    var column = new ClaimColumn();
+    for (var claim : List.of(first, second)) {
+      var conflict =
+          column.addFitted(
+              claim.fromY(), claim.toY(), claim.original(), claim.holding(), claim.sealing());
+      assertEquals(Optional.empty(), conflict);
+    }
+    return column.claims(0, 0);
+  }
+
+  private static Formation.Claim claim(BlockState original, Formation.Holding holding) {
+    return new Formation.Claim(0, 0, 4, 4, original, holding);
+  }
+
+  @Test
+  void anOwedClaimGivesWayToAHoldOrAGiveBackOfAnotherFormation() {
+    for (var holding : List.of(HELD, GIVING_BACK)) {
+      for (var original : List.of(DIRT, STONE)) {
+        var runs = fitted(claim(DIRT, OWED), claim(original, holding));
+
+        assertEquals(List.of(claim(original, holding)), runs);
+      }
+    }
+  }
+
+  @Test
+  void twoFormationsThatOweOneOriginalOweIt() {
+    assertEquals(List.of(claim(DIRT, OWED)), fitted(claim(DIRT, OWED), claim(DIRT, OWED)));
+  }
+
+  @Test
+  void twoFormationsThatOweDifferentOriginalsOweAir() {
+    assertEquals(List.of(claim(AIR, OWED)), fitted(claim(DIRT, OWED), claim(STONE, OWED)));
+  }
+
+  @Test
+  void anOwedRunKeepsItsOwnOriginalAroundTheClaimThatItGivesWayTo() {
+    var owed = new Formation.Claim(0, 0, 2, 8, DIRT, OWED);
+    var held = new Formation.Claim(0, 0, 4, 6, STONE, HELD);
+
+    var runs = fitted(owed, held);
+
+    assertEquals(
+        List.of(
+            new Formation.Claim(0, 0, 2, 3, DIRT, OWED),
+            held,
+            new Formation.Claim(0, 0, 7, 8, DIRT, OWED)),
+        runs);
+  }
+
+  @Test
+  void holdAndGiveBackOfDifferentOriginalsStillConflictAfterAnOwedClaim() {
+    column.addFitted(4, 4, AIR, OWED, false);
+    column.addFitted(4, 4, DIRT, HELD, false);
+
+    var conflict = column.addFitted(4, 4, STONE, GIVING_BACK, false);
+
+    assertEquals(Optional.of(new ClaimColumn.Conflict(4, DIRT)), conflict);
   }
 }

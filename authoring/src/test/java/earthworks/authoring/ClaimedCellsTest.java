@@ -27,6 +27,8 @@ import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Solves an earthwork around the cells that a fitted structure claims.
 ///
@@ -512,6 +514,182 @@ final class ClaimedCellsTest {
 
       assertEquals(6, version(solution));
       assertEquals(Optional.of(List.of("minecraft:water")), over(solution, FILLED));
+    }
+  }
+
+  /// A cell that a structure has let go and left empty, while its history still owes a block there.
+  @Nested
+  class Owed {
+    private static final BlockState LEAVES =
+        new BlockState(
+            "minecraft:oak_leaves",
+            Map.of("distance", "1", "persistent", "true", "waterlogged", "false"));
+    private static final String LEAF_BLOCK = "minecraft:oak_leaves";
+
+    @BeforeEach
+    void registerLeaves() {
+      world.setDefaultState(LEAVES);
+    }
+
+    /// Leaves, a plant and snow, which a survey would otherwise read in three different ways.
+    @ParameterizedTest
+    @ValueSource(strings = {LEAF_BLOCK, "minecraft:grass", "minecraft:snow"})
+    void plannedAsACellGivenBackAsAirAndSavedAsItsOriginal(String block) throws Exception {
+      var saved = block.equals(LEAF_BLOCK) ? LEAVES : originalState(block);
+      world.captureBlock(FILLED, BRICKS);
+      fit(platform(7).giveBack(5, 5, 6, 6, AIR));
+      var givenBack = solved(world.solve());
+
+      fit(platform(7).owe(5, 5, 6, 6, saved));
+      var owed = solved(world.solve());
+
+      assertArrayEquals(bytes(givenBack), bytes(owed));
+      assertEquals(AIR, savedOriginal(givenBack, FILLED));
+      assertEquals(saved, savedOriginal(owed, FILLED));
+    }
+
+    /// The structure's block has yet to go, so the Engine is asked what its going strands.
+    @Test
+    void cellThatTheEarthworkLeavesAloneCountsAsEmptiedForSupport() throws Exception {
+      fit(platform(3).owe(5, 5, 9, 9, LEAVES));
+      world.captureBlock(5, 9, 5, BRICKS);
+
+      solved(world.solve());
+
+      assertTrue(world.lastSupportQuery().removed().contains(new Position(5, 9, 5)));
+    }
+
+    @Test
+    void fillGivesTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
+      fit(platform(7).owe(5, 5, 6, 6, LEAVES));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.fitNothing();
+
+      var removed = solved(world.solve());
+
+      assertEquals(LEAF_BLOCK, world.apply(removed).get(FILLED));
+    }
+
+    /// The structure's record waits under the first fill, so the second earthwork gets no claim.
+    @Test
+    void cellThatASecondEarthworkFillsComesBackOnceBothLetGo() throws Exception {
+      fit(platform(7).owe(5, 5, 6, 6, LEAVES));
+      var first = solved(world.solve());
+      var firstFill = world.apply(first);
+      firstFill.forEach(world::captureBlock);
+      world.acceptProposal(first);
+      var second = new CapturedWorld();
+      second.allowSlopes(1);
+      second.setDefaultState(LEAVES);
+      firstFill.forEach(second::captureBlock);
+      second.fitFormations(second.registerFormation("pier", platform(8)));
+      var raised = solved(second.solve());
+      second.apply(raised).forEach(second::captureBlock);
+      second.acceptProposal(raised);
+
+      second.fitNothing();
+      var lowered = solved(second.solve());
+      var back = second.apply(lowered);
+      back.forEach(world::captureBlock);
+      world.fitNothing();
+      var removed = solved(world.solve());
+
+      assertEquals("minecraft:dirt", world.block(5, 6, 5));
+      assertEquals(LEAF_BLOCK, world.apply(removed).get(FILLED));
+    }
+
+    /// A claim that names the original of a record would release it, and the fill would stay.
+    @Test
+    void recordThatHoldsTheOwedBlockAlreadyIsRestoredAndKept() throws Exception {
+      var plant = originalState("minecraft:grass");
+      world.captureBlock(5, 6, 5, plant.block());
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      fit(Formation.builder().owe(5, 5, 6, 6, plant));
+
+      var retired = solved(world.solve());
+
+      assertEquals(plant.block(), world.apply(retired).get(FILLED));
+      assertEquals(plant, savedOriginal(retired, FILLED));
+    }
+
+    @Test
+    void recordOfItsOwnKeepsTheOriginalItHas() throws Exception {
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      fit(Formation.builder().owe(5, 5, 6, 6, LEAVES));
+
+      var retired = solved(world.solve());
+
+      assertEquals(Ground.AIR, world.apply(retired).get(FILLED));
+      assertEquals(AIR, savedOriginal(retired, FILLED));
+    }
+
+    /// What a solve plans at the cell and around it, apart from the digests of the fitted files.
+    private List<Object> answer(Solution solution) throws Exception {
+      var saved =
+          tracked(solution, FILLED)
+              ? Optional.of(savedOriginal(solution, FILLED))
+              : Optional.empty();
+      return List.of(world.apply(solution), over(solution, FILLED), saved);
+    }
+
+    private void assertCountsInEitherOrder(Formation.Holding holding) throws Exception {
+      world.captureBlock(FILLED, BRICKS);
+      var other = Formation.builder();
+      var both = platform(7);
+      if (holding == Formation.Holding.HELD) {
+        other.hold(5, 5, 6, 6, DIRT);
+        both.hold(5, 5, 6, 6, DIRT);
+      } else {
+        other.giveBack(5, 5, 6, 6, DIRT);
+        both.giveBack(5, 5, 6, 6, DIRT);
+      }
+      fit(both);
+      var alone = answer(solved(world.solve()));
+      var owing = world.registerFormation("owing", platform(7).owe(5, 5, 6, 6, LEAVES));
+      var counting = world.registerFormation("counting", other);
+
+      world.fitFormations(owing, counting);
+      var owedFirst = answer(solved(world.solve()));
+      world.fitFormations(counting, owing);
+      var owedLast = answer(solved(world.solve()));
+
+      assertEquals(alone, owedFirst);
+      assertEquals(alone, owedLast);
+    }
+
+    @Test
+    void holdOfAnotherFormationCountsInEitherOrder() throws Exception {
+      assertCountsInEitherOrder(Formation.Holding.HELD);
+    }
+
+    @Test
+    void giveBackOfAnotherFormationCountsInEitherOrder() throws Exception {
+      assertCountsInEitherOrder(Formation.Holding.GIVING_BACK);
+    }
+
+    @Test
+    void twoFormationsThatOweDifferentBlocksSaveAirInEitherOrder() throws Exception {
+      var one = platform(7).owe(5, 5, 6, 6, LEAVES);
+      var other = Formation.builder().owe(5, 5, 6, 6, DIRT);
+
+      world.fitFormations(
+          world.registerFormation("first", one), world.registerFormation("second", other));
+      var forward = solved(world.solve());
+      world.fitFormations(
+          world.registerFormation("second", other), world.registerFormation("first", one));
+      var backward = solved(world.solve());
+
+      assertArrayEquals(bytes(forward), bytes(backward));
+      assertEquals(AIR, savedOriginal(forward, FILLED));
+      assertEquals(AIR, savedOriginal(backward, FILLED));
     }
   }
 

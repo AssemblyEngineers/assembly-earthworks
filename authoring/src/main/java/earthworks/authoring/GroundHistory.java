@@ -342,9 +342,9 @@ public final class GroundHistory {
   /// saved from before the structure first wrote there.
   ///
   /// A vacated cell is not claimed once it has left the history or shows its original, or while its
-  /// record waits. A cell that [#finish()] left empty is given back as air, which is what the plan
-  /// leaves there. An earthwork whose own saved ground has the leaf then puts it back itself once
-  /// it lets the cell go.
+  /// record waits. A cell that [#finish()] left empty is claimed as owed
+  /// ([Formation.Holding#OWED]): the earthwork plans it as air, and saves the block as its own
+  /// original if it starts to track the cell.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
@@ -358,9 +358,11 @@ public final class GroundHistory {
       throw new IllegalStateException("Finish the ground history before claiming its cells.");
     }
     for (var cell : history.trackedCells()) {
-      var original = history.isOwed(cell) ? AIR : history.originalState(rules, cell);
+      var original = history.originalState(rules, cell);
       if (writes.containsKey(cell)) {
         formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
+      } else if (history.isOwed(cell)) {
+        formation.owe(cell.x(), cell.z(), cell.y(), cell.y(), original);
       } else {
         formation.giveBack(cell.x(), cell.z(), cell.y(), cell.y(), original);
       }

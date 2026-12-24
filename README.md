@@ -326,7 +326,8 @@ are uncovered.
 A leaf is not put back while nothing would hold it, as after the tree under it was felled: the
 game would let it decay, and the Engine refuses a plan that writes it. Snow or a plant on it,
 and a vine or glow lichen that holds on to nothing else, wait with it. The plan leaves those
-cells empty, their claims give air back and the history keeps the saved blocks. The first solve
+cells empty, their claims [owe them](#claim-the-cells-a-structure-holds) the saved blocks and
+the history keeps those. The first solve
 that finds a log, wood or stem within six steps through leaves puts the leaf back, whether that
 block stands in the world, is put back by the same solve or is written by the structure. An
 empty cell stays in the history until then. Any other block that comes into it is left alone,
@@ -341,7 +342,8 @@ misses one that could, `finish` stops at the missing block, since the Engine cou
 log. Capture that block and solve again.
 
 A dropped design gets the leaf back with its tree where the earthwork that felled the tree has
-the leaf in its own saved ground. Over a tree that somebody else felled, the cell stays empty.
+the leaf in its own saved ground, which it also has where it filled or cut the empty cell since.
+Over a tree that somebody else felled, the cell stays empty.
 
 A solver cannot ask which values a property takes, or whether a modded block can hold data. A
 target that is wrong in either way passes the solve and the plan refuses it. The Engine then
@@ -407,15 +409,21 @@ block that only the payload could show to be yours.
 A pier, wall or lining that an earthwork lists in `fits` builds blocks inside that
 earthwork's ground. For the earthwork to be solved again once they stand, the structure's
 formation has to claim them. A claim names a run of cells in one column, the block each cell
-held before the structure was built, and whether the structure holds the cells or is giving
-them back. Cells are given back when the structure has moved or shrunk and no longer writes
-them, while its blocks still stand there. Claims are new in 0.1.1.
+held before the structure was built, and whether the structure holds the cells, is giving
+them back or owes them that block. Cells are given back when the structure has moved or shrunk
+and no longer writes them, while its blocks still stand there. A cell is owed when the
+structure has let it go and the plan leaves air there, while the structure still means to put
+the block back, as for a leaf that nothing would hold. Claims are new in 0.1.1.
 
 The earthwork that fits the formation treats them as follows.
 
-- It surveys a claimed cell as its original block. Where its own saved ground already has an
-  original for the cell it uses that one, since the structure may have been solved over the
-  earthwork's fill.
+- It surveys a claimed cell as its original block, and an owed one as air. Where its own saved
+  ground already has an original for the cell it uses that one, since the structure may have
+  been solved over the earthwork's fill.
+- It plans an owed cell as one given back that held air. Where it starts to track the cell, it
+  saves the block that the claim names, so that it puts that block back once it lets the cell
+  go, since the structure cannot while another block is there. The claim releases nothing that
+  the saved ground already has.
 - It keeps its ordinary writes at held cells. Where the structure's blocks win them, the plan
   skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
 - At a cell being given back it guards its write against the block that stands there, even air
@@ -457,8 +465,12 @@ formation, since a claim alone does not keep earth out of it.
 
 A claim needs no column in the formation. In a column that no area covers, a claim has no
 effect on a cell unless the earthwork's saved ground writes that cell. Properties that a
-claim's original leaves out take the registry's defaults. Two claims that take effect on one
-cell must then name the same original, and a cell claimed both ways is held.
+claim's original leaves out take the registry's defaults. Two claims that hold or give back one
+cell must then name the same original, and a cell claimed both ways is held. In one formation
+a claim that owes the cell names that original too, and the cell is held if either claim holds
+it, or else owed. A claim of another formation that holds or gives back the cell counts instead
+of one that owes it, whatever block that one names, and where two formations owe a cell
+different blocks, it is owed air.
 
 A structure that keeps its ground in `GroundHistory` declares every claim at once, after
 `finish`. Its formation solver opens the history, tells it the same cells as the solver that
@@ -476,7 +488,8 @@ history.addClaimsTo(formation);
 ```
 
 A structure with another record of the ground calls `Formation.Builder.hold` for the cells
-it writes and `giveBack` for the cells it vacates.
+it writes, `giveBack` for the cells it vacates and `owe` for those that it leaves empty while
+it owes them a block.
 
 Restorations must be yielding. A cell given back is written twice in one plan: your
 restoration puts the original there and the earthwork puts its ground. Emit each restoration
@@ -1280,8 +1293,8 @@ where the opening count may be zero, and adds the claims.
    each property's name and value in name order. A token is a length byte followed by 1 to
    255 characters from `a` to `z`, `0` to `9` and `_./:-`.
 2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
-   and a palette index, then a byte that is 0 for held, 1 for given back and 2 for held and
-   sealing.
+   and a palette index, then a byte that is 0 for held, 1 for given back, 2 for held and
+   sealing and 3 for owed.
 
 Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
 state and holding are one claim. The palette holds each state once, in the order the claims
