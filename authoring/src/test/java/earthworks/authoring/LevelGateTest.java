@@ -47,6 +47,8 @@ final class LevelGateTest {
     private boolean hasSill;
     // One cell under the gate, which the structure seals first or keeps open.
     private String floor = "";
+    // Cells east of the gate that the structure builds solid.
+    private boolean hasEastWall;
 
     private Lock(String kind, int width) {
       this.kind = kind;
@@ -94,6 +96,12 @@ final class LevelGateTest {
           if (floor.equals("open")) {
             var original = originalState(CapturedWorld.intactBlock(3));
             formation.hold(x, z, 3, 3, original).spill(x, z, 3, 3);
+          }
+          if (hasEastWall && x == 5) {
+            for (int y = 4; y <= 5; y++) {
+              var original = originalState(CapturedWorld.intactBlock(y));
+              formation.hold(x + 1, z, y, y, original).seal(x + 1, z, y, y);
+            }
           }
           if (hasSill) {
             for (int y = 2; y <= 3; y++) {
@@ -337,6 +345,37 @@ final class LevelGateTest {
       lock.fill(WaterBodies.SOURCE);
 
       var changes = lock.design(5, 5);
+
+      assertCleared(changes, lock.gate());
+    }
+
+    /// The solve that takes the pools out puts their saved ground back, so their water is no side.
+    @Test
+    void removingBothPoolsLeavesNoSourceInTheGate() throws Exception {
+      var lock = built("raised bank", 1);
+      lock.letTheWaterIn();
+      lock.world.fitFormations(lock.structure());
+
+      var changes = lock.run(lock.solve());
+
+      assertCleared(changes, lock.gate());
+    }
+
+    /// The structure has yet to build its sealing cells, which hold water now.
+    @Test
+    void aSealedCellIsNoSideWhateverStandsInItNow() throws Exception {
+      var lock = new Lock("raised bank", 1);
+      lock.raiseTheBank();
+      for (var cell : lock.gate()) {
+        lock.show(new Position(cell.x() + 1, cell.y(), cell.z()), WATER);
+      }
+      lock.hasEastWall = true;
+      lock.world.fitFormations(lock.structure(), lock.pool("upper", 2, 4, 5));
+      lock.run(lock.solve());
+      lock.fill(WaterBodies.SOURCE);
+      lock.world.fitFormations(lock.structure(), lock.pool("upper", 2, 4, 5));
+
+      var changes = lock.run(lock.solve());
 
       assertCleared(changes, lock.gate());
     }
