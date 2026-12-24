@@ -7,10 +7,12 @@ import static earthworks.authoring.Formation.Holding.OWED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// Verifies that overlapping claims of one column keep each cell's seal, as two formations fitted
@@ -179,5 +181,42 @@ final class ClaimColumnTest {
         new Formation.Claim(0, 0, 2, 3, DIRT, OWED),
         new Formation.Claim(0, 0, 4, 6, STONE, HELD, false, true),
         new Formation.Claim(0, 0, 7, 8, DIRT, OWED));
+  }
+
+  private ClaimColumn.Span owed(String block, String half) {
+    var properties = half == null ? Map.<String, String>of() : Map.of("half", half);
+    column.add(0, 0, new BlockState(block, properties), OWED, false);
+    return column.at(0).orElseThrow();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "minecraft:tall_grass, lower",
+    "minecraft:tall_grass, upper",
+    "minecraft:large_fern, lower",
+    "minecraft:peony, upper",
+    "minecraft:sunflower, lower"
+  })
+  void anOwedHalfOfATwoBlockPlantCountsAsThePlant(String block, String half) {
+    var claim = owed(block, half);
+
+    assertEquals(claim.original(), claim.countsAs());
+    assertEquals(AIR, claim.leaves());
+  }
+
+  /// A plant of one block, a leaf, a door, the halves of blocks that stand by themselves, and a
+  /// plant that Earthworks does not know.
+  @ParameterizedTest
+  @CsvSource({
+    "minecraft:poppy,",
+    "minecraft:oak_leaves,",
+    "minecraft:oak_door, lower",
+    "minecraft:oak_door, upper",
+    "minecraft:oak_stairs, top",
+    "minecraft:oak_trapdoor, bottom",
+    "somemod:tall_grass, lower"
+  })
+  void anOwedCellOfAnythingElseCountsAsAir(String block, String half) {
+    assertEquals(AIR, owed(block, half).countsAs());
   }
 }

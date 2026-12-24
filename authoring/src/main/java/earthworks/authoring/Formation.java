@@ -75,7 +75,8 @@ public final class Formation {
     GIVING_BACK,
     /// The structure let these cells go and the plan leaves air in them, but its history still owes
     /// each the original, to put back later. The earthwork plans such a cell as air, and where it
-    /// starts to track the cell it saves air too, whatever the block is.
+    /// starts to track the cell it saves air too. Half of a two-block plant is the exception: the
+    /// earthwork surveys and saves the plant.
     OWED
   }
 
@@ -83,10 +84,10 @@ public final class Formation {
   /// builds over.
   ///
   /// The earthwork that fits the formation surveys each of these cells as `original`, whatever
-  /// stands there, except that it surveys an [Holding#OWED] one as air. A `sealing` run is a held
-  /// one that the structure fills with solid, stable blocks, which a water body takes as bank and
-  /// bed ([Builder#seal]). A `spill` run is a held one that the structure keeps open for water to
-  /// leave through ([Builder#spill]).
+  /// stands there, except that it surveys an [Holding#OWED] one as air, unless `original` is half
+  /// of a two-block plant. A `sealing` run is a held one that the structure fills with solid,
+  /// stable blocks, which a water body takes as bank and bed ([Builder#seal]). A `spill` run is a
+  /// held one that the structure keeps open for water to leave through ([Builder#spill]).
   public record Claim(
       int x,
       int z,

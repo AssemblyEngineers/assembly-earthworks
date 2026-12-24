@@ -589,7 +589,7 @@ final class SolveHistory {
     for (var at : claims.givingBack()) {
       var cell = Cell.fromWorldCoordinates((int) at.x(), (int) at.y(), (int) at.z());
       if (!tracks(cell)) {
-        var original = claims.at(cell.x(), cell.y(), cell.z()).orElseThrow().countsAs();
+        var original = claims.at(cell.x(), cell.y(), cell.z()).orElseThrow().leaves();
         untouched.put(at, new TerrainSupport.GivenBack(capturedState(cell), original));
       }
     }
@@ -973,7 +973,7 @@ final class SolveHistory {
     }
     return written
         .at(cell)
-        .or(() -> claim.map(ClaimColumn.Span::countsAs))
+        .or(() -> claim.map(ClaimColumn.Span::leaves))
         .or(() -> acceptedOriginals.saved(cell.x(), cell.y(), cell.z()))
         .orElseGet(() -> capturedOrAir(cell));
   }
@@ -1211,7 +1211,7 @@ final class SolveHistory {
   /// there.
   private static boolean isLeftEmpty(Optional<ClaimColumn.Span> claim, BlockState captured) {
     return Ground.air(captured.block())
-        && claim.map(span -> Ground.air(span.countsAs().block())).orElse(true);
+        && claim.map(span -> Ground.air(span.leaves().block())).orElse(true);
   }
 
   /// Checks each write once and saves the current exact state when it first enters the footprint.

@@ -23,8 +23,15 @@ final class ClaimColumn {
   record Span(
       int toY, BlockState original, Formation.Holding holding, boolean sealing, boolean spill) {
     /// The block that the cell counts as in the earthwork's solve: the original, but air where the
-    /// structure still owes it.
+    /// structure still owes it. Half of a two-block plant counts as the plant even then, so that
+    /// the earthwork takes the plant as its own original and can put it back whole.
     BlockState countsAs() {
+      return GroundCover.halfOfPlant(original) ? original : leaves();
+    }
+
+    /// The block that the structure's plan leaves in a cell that it does not build: the original,
+    /// but air where it still owes it.
+    BlockState leaves() {
       return holding == Formation.Holding.OWED ? AIR : original;
     }
 

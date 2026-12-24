@@ -39,6 +39,13 @@ final class GroundCover {
     return block.startsWith("minecraft:") && HANGING.contains(shortId(block));
   }
 
+  /// Whether the state is one half of a plant of two blocks, such as tall grass or a peony. A door
+  /// has halves too and is no plant.
+  static boolean halfOfPlant(BlockState state) {
+    var half = state.properties().getOrDefault("half", "");
+    return stands(state.block()) && ("lower".equals(half) || "upper".equals(half));
+  }
+
   /// Whether the block is a layer of snow, which marks the grass under it.
   static boolean snow(String block) {
     return SNOW.equals(block);
