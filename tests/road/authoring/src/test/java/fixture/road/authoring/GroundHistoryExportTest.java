@@ -430,6 +430,91 @@ final class GroundHistoryExportTest {
           claim(EAST, DIRT, Formation.Holding.HELD));
     }
 
+    /// The structure builds a log over the leaf, the tree is felled, and leaves stand by the log.
+    private void coverWithALog(Position leaf, BlockState standingByIt) {
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(TRUNK, covered), TRUNK);
+      fell();
+      world.put(leaf, standingByIt);
+    }
+
+    @Test
+    void savedLeafReplacesALogWhoseAirWouldStrandALeaf() {
+      coverWithALog(above, leaf(false));
+
+      var changes = movedOff().finish();
+
+      assertEquals(List.of(new Restoration(covered, TRUNK, leaf(false))), changes.restorations());
+    }
+
+    @Test
+    void leafStrandedBeyondAPersistentOneCounts() {
+      coverWithALog(above, leaf(true));
+      world.put(new Position(5, -57, 6), leaf(false));
+
+      assertEquals(leaf(false), givenBack(movedOff()).original());
+    }
+
+    @Test
+    void persistentLeafByTheLogNeedsNoneAndTheSavedLeafWaits() {
+      coverWithALog(above, leaf(true));
+
+      assertEquals(AIR, givenBack(movedOff()).original());
+    }
+
+    /// The log stands six steps from the leaf by the structure's log, so seven from the cell.
+    @Test
+    void savedLeafWaitsWhereTheLeafByTheLogHasALogOfItsOwn() {
+      coverWithALog(above, leaf(false));
+      for (int y = -57; y <= -53; y++) {
+        world.put(new Position(5, y, 6), leaf(false));
+      }
+      world.put(new Position(5, -52, 6), TRUNK);
+
+      assertEquals(AIR, givenBack(movedOff()).original());
+    }
+
+    /// The far leaf hangs on nothing today: the structure's bricks stand between it and the log.
+    @Test
+    void savedLeafWaitsWhereTheOnlyLeafItCouldReachHoldsNothingNow() {
+      world.put(covered, leaf(false));
+      world.put(beside, leaf(false));
+      buildTogether(TRUNK, beside);
+      world.put(trunk, leaf(false));
+
+      var restorations = movedOff().finish().restorations();
+
+      assertEquals(
+          List.of(new Restoration(covered, TRUNK, AIR), new Restoration(beside, BRICKS, AIR)),
+          restorations);
+    }
+
+    /// The leaf beside loses the structure's other log, and nothing by the bricks going.
+    @Test
+    void savedLeafWaitsWhereTheStructureBlockThereIsNoLog() {
+      var post = new Position(5, -58, 7);
+      world.put(covered, leaf(false));
+      buildTogether(BRICKS, post);
+      world.put(beside, leaf(false));
+
+      var restorations = movedOff().finish().restorations();
+
+      assertEquals(new Restoration(covered, BRICKS, AIR), restorations.getFirst());
+    }
+
+    /// One solve that puts `block` at the covered cell, and bricks at the other cell where the
+    /// covered one gets a log, or a log where it gets bricks.
+    private void buildTogether(BlockState block, Position other) {
+      var otherBlock = block.equals(TRUNK) ? BRICKS : TRUNK;
+      var history = open();
+      history.write(covered, block);
+      history.write(other, otherBlock);
+      accept(history);
+      world.put(covered, block);
+      world.put(other, otherBlock);
+    }
+
     @Test
     void leafThatNothingHoldsLeavesAirAndComesBackWithItsTree() {
       cover(leaf(false));
