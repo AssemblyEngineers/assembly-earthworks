@@ -554,6 +554,11 @@ judges each cell that the accepted solution only gave back by the block there:
 - At any other block, its record waits for a later solve. A write there is that of a new
   cell, so dropping the cell again puts that block back.
 
+A cell left empty for a
+[leaf that nothing would hold](#keep-the-ground-under-a-dependents-structure) is the
+exception. It stays while it shows air, and natural ground makes it wait like any other
+block.
+
 So an old block that changes before you apply, such as copper that oxidizes, is not
 removed, though an earthwork that fits the structure stops at it as at any unclaimed built
 block. A hole that a player digs there stays unless an earthwork fills it. Another
