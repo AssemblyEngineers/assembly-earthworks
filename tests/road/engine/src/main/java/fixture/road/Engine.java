@@ -76,6 +76,7 @@ public final class Engine implements Component, Lowerer {
                 Member.optional(new Name("openings"), Member.Type.POSITIONS),
                 Member.optional(new Name("opening_to"), Member.Type.INTEGER),
                 Member.optional(new Name("seals"), Member.Type.POSITIONS),
+                Member.optional(new Name("spills"), Member.Type.POSITIONS),
                 Member.solvedDataFile(new Name("formation")),
                 Member.solvedDataFile(new Name("solved"))),
             List.of(),
