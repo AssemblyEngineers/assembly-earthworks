@@ -638,7 +638,8 @@ The earthwork that fits the formation treats a spill cell as follows.
   source of a cell that has sources on two of its four sides and a source or a solid block under
   it, so a gate one column wide between two pools on one level fills by itself. The earthwork
   treats such a cell as a dry one. It judges this from what stands once it is applied: the water
-  of every body, natural water and any other source that it leaves. A block under the cell
+  of every body, natural water and any other source that it leaves. Seagrass, kelp, a bubble
+  column and a waterlogged block hold a source too. A block under the cell
   counts as solid unless it is air, a fluid, a vine or a plant that water washes away, and a
   sealed cell counts before it is built.
 - Any other source in a spill is old water. It goes where this solve writes the cell, and where

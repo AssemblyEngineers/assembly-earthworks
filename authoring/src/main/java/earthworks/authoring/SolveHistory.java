@@ -944,7 +944,7 @@ final class SolveHistory {
     }
     return RefilledSpills.among(
         doubtful,
-        cell -> WaterBodies.SOURCE.equals(leftBySolve(rules, written, cell)),
+        cell -> RefilledSpills.holdsSource(leftBySolve(rules, written, cell)),
         cell ->
             isSealing(rules, cell)
                 || RefilledSpills.solid(leftBySolve(rules, written, cell).block()));

@@ -60,6 +60,21 @@ final class RefilledSpills {
     return sides >= 2;
   }
 
+  /// Whether the block holds a water source: plain water at level 0, the plants and columns that
+  /// only grow in one, and any waterlogged block.
+  static boolean holdsSource(BlockState block) {
+    return switch (block.block()) {
+      case "minecraft:seagrass",
+          "minecraft:tall_seagrass",
+          "minecraft:kelp",
+          "minecraft:kelp_plant",
+          "minecraft:bubble_column" ->
+          true;
+      default ->
+          WaterBodies.SOURCE.equals(block) || "true".equals(block.properties().get("waterlogged"));
+    };
+  }
+
   /// Whether the game counts the block as solid under water. Air, fluids and the plants that water
   /// washes away are not. A block that none of the tables knows is, since a structure's floor is
   /// often one.
