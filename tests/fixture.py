@@ -1285,6 +1285,117 @@ def verify_support_left_to_the_plan(runtime, target, road_jar):
             print(f"claimed cells: {label} solves before and after the abutment is built")
 
 
+def running(level):
+    """Water that runs, at this level."""
+    return {"block": "minecraft:water", "properties": {"level": str(level)}}
+
+
+class SpillSite(AbutmentSite):
+    """A road fixture site with water, whose abutment marks spills beside a pool.
+
+    The ground's top dirt block is at Y -58. The pool runs from X 2 to 4 with its water at Y -59
+    and -58, and the abutment's column at X 5 marks the cells that were air before it was built.
+    All of them are over Z 6 to 8.
+    """
+
+    def __init__(self, ae, target, directory, road_jar):
+        self.ae = ae
+        self.site = road_site(ae, target, directory, road_jar)
+        self.registry, plain = world(
+            self.site, "stone", ground_y=-58, water=True, solids=(BRICKS["block"],)
+        )
+        self.plain = plain
+
+    def lay(self, *, cells=(), stations=(), spills, lower=False):
+        """Writes the design, and returns the capture with the spill cells open."""
+        bodies = [("upper", 2, 4, -58)] + ([("lower", 6, 9, -60)] if lower else [])
+        self.fits = ["abutment"] + [name for name, *_ in bodies]
+        (self.site / "water.ae").write_text(
+            "settings earthworks { shore_hold = 0 shore_blend = 0 }\n"
+            + "".join(
+                f"water_body {name} {{ shape = channel points = [[{west},0,7],[{east},0,7]]"
+                f' width = 3 level = {level} depth = 2 shore = "minecraft:sand" }}\n'
+                for name, west, east, level in bodies
+            )
+        )
+        self.dig(cells, stations, spills)
+        return changed_capture(self.site, self.plain, {tuple(at): AIR for at in spills})
+
+    def dig(self, cells, stations, spills):
+        (self.site / "grade.ae").write_text(
+            "earthwork grade {\n"
+            "  areas = [{ box = { min = [1,-63,4] max = [11,-52,10] } }]\n"
+            f"  cut_slope = 12\n  fill_slope = 12\n  replant = none\n"
+            f"  fits = [{', '.join(self.fits)}]\n}}\n"
+        )
+        sealed = f" seals = {json.dumps(cells)}" if cells else ""
+        (self.site / "abutment.ae").write_text(
+            f"fixture_abutment abutment {{ cells = {json.dumps(list(cells))}"
+            f" stations = {json.dumps(list(stations))} spills = {json.dumps(spills)}{sealed} }}\n"
+        )
+
+
+def verify_running_water(runtime, target, road_jar):
+    """An earthwork solves again while water from a spill runs through the cells that it dug.
+
+    The lock's gate stands open into a chamber that the earthwork dug. The weir spills over its
+    crest onto a lower pool, past the cells that the earthwork dug over that pool. The cut leaves
+    air in both, so the next solve of the same design writes nothing over the water.
+    """
+    rows = (6, 7, 8)
+    gate = [[5, y, z] for y in (-59, -58) for z in rows]
+    chamber = [[x, -60, z] for x in range(6, 10) for z in rows]
+    crest = [[5, -58, z] for z in rows]
+    wall = [[5, y, z] for y in (-61, -60, -59) for z in rows]
+    in_lock = {(x, y, z): running(x - 4) for x in range(5, 10) for y in (-59, -58) for z in rows}
+    over_weir = {
+        at: running(level)
+        for z in rows
+        for at, level in (((5, -58, z), 1), ((6, -58, z), 2), ((6, -59, z), 8))
+    }
+    cases = (
+        ("lock", {"stations": chamber, "spills": gate}, in_lock),
+        ("weir", {"cells": wall, "spills": crest, "lower": True}, over_weir),
+    )
+    for label, design, water in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = SpillSite(runtime / "ae", target, Path(tmp), road_jar)
+            dug = fixture.lay(**design)
+
+            fixture.solve_both(dug)
+            _, built = fixture.plan(dug, findings=[] if label == "weir" else STANDING[:1])
+            dry = fixture.solve_both(built)
+            again, unchanged = fixture.plan(built, findings=STANDING)
+            assert unchanged == built, again
+
+            wet = changed_capture(fixture.site, built, water)
+            assert fixture.solve_both(wet) == dry, "running water changed the earthwork's answer"
+            again, unchanged = fixture.plan(wet, findings=STANDING)
+            assert unchanged == wet, again
+            print(f"running water: {label} solves again while its water runs, and writes nothing")
+            if label == "lock":
+                verify_removed_lock(fixture, wet, gate, water)
+
+
+def verify_removed_lock(fixture, wet, gate, water):
+    """A source in a dug cell stops as before, and a dropped chamber gives its ground back.
+
+    The chamber's cells were dirt, and the plan puts the dirt back over the water that runs there.
+    """
+    sourced = changed_capture(fixture.site, wet, {(7, -59, 7): running(0)})
+    refused = fixture.solve("grade", "earthwork", "earthworks", sourced, expect=1)
+    stop = refused["report"]["stops"][0]["reason"]
+    assert stop.startswith("This block changed since"), stop
+
+    fixture.dig((), (), gate)
+    fixture.solve_both(wet)
+    changes, _ = fixture.plan(wet, findings=[STANDING[0], STANDING[2]])
+    chamber = [at for at in water if list(at) not in gate]
+    assert {at: changes.get(at) for at in chamber} == {at: DIRT for at in chamber}, changes
+    assert not [at for at in changes if list(at) in gate], changes
+    print("running water: dropping the chamber puts the first ground back over the water")
+
+
 def verify_built_and_moved_abutment(runtime, target, road_jar):
     """The abutment is built, moved, moved back and removed, and solves again after each plan."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -2847,6 +2958,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_dependent_history(runtime, site, road_jar)
             verify_staged_pier(runtime, site, road_jar)
             verify_claimed_cells(runtime, site, road_jar)
+            verify_running_water(runtime, site, road_jar)
             verify_raised_formation(runtime, site, road_jar)
             verify_opening_after_build(runtime, site, road_jar)
             verify_opening_through_cave_plants(runtime, site, road_jar)
