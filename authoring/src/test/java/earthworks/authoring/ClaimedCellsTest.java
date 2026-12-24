@@ -676,6 +676,56 @@ final class ClaimedCellsTest {
       assertEquals("minecraft:dirt", removed.getOrDefault(below, world.block(5, 5, 5)));
     }
 
+    /// The same half once more in the other cell is no whole plant.
+    @Test
+    void halfOfAPlantOverTheSameHalfIsSavedAsAir() throws Exception {
+      var upper = new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+      var below = new Position(5, 5, 5);
+      world.setDefaultState(upper);
+      world.captureState(below, upper);
+      world.captureBlock(FILLED, BRICKS);
+      fit(platform(8).hold(5, 5, 6, 6, upper));
+
+      var filled = solved(world.solve());
+
+      assertEquals(AIR, savedOriginal(filled, FILLED));
+    }
+
+    /// A tall plant under the top of the site has no other half to ask about.
+    @Test
+    void halfWhoseOtherHalfIsPastTheSiteKeepsItsOriginal() throws Exception {
+      var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+      var at = new Position(5, 12, 5);
+      world.setDefaultState(lower);
+      world.captureState(at, lower);
+      fit(Formation.builder().column(5, 5, 6, 6));
+
+      var cut = solved(world.solve());
+
+      assertEquals(lower, savedOriginal(cut, at));
+    }
+
+    /// Only a command leaves half a plant standing alone. It is what the earthwork found there, so
+    /// it is saved as it is, and stays saved when a later solve sees ground in its place.
+    @Test
+    void halfThatStandsInItsCellIsSavedAndKept() throws Exception {
+      var upper = new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+      world.setDefaultState(upper);
+      world.captureBlock(new Position(5, 5, 5), "minecraft:dirt");
+      world.captureState(FILLED, upper);
+      fit(platform(8));
+      var filled = solved(world.solve());
+      assertEquals(upper, savedOriginal(filled, FILLED));
+      var applied = world.apply(filled);
+      applied.forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.captureState(FILLED, originalState(applied.get(FILLED)));
+
+      var again = solved(world.solve());
+
+      assertEquals(upper, savedOriginal(again, FILLED));
+    }
+
     @Test
     void fillDoesNotGiveTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
       fit(platform(7).owe(5, 5, 6, 6, LEAVES));

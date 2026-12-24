@@ -1278,7 +1278,7 @@ final class SolveHistory {
     var cell = Cell.fromWorldCoordinates(x, y, z);
     var original = originalState(rules, cell, () -> found);
     if (previous == null) {
-      original = originalToSave(rules, cell, original);
+      original = originalToSave(rules, cell, original, found);
     }
     var captured = asRecorded(rules, cell, original, found, previous);
     verifyPredecessor(rules, x, y, z, original, captured, previous);
@@ -1326,13 +1326,16 @@ final class SolveHistory {
   }
 
   /// The original to save for a cell that enters the history. An earthwork saves air for half of a
-  /// plant whose other half it does not know: the plant could not be put back whole, and half of
-  /// one standing alone stops every plan.
-  private BlockState originalToSave(HistoryRules rules, Cell cell, BlockState original) {
-    if (!rules.dropsLoneHalves() || !GroundCover.halfOfPlant(original)) {
+  /// plant that only a claim names and whose other half it does not know: the plant could not be
+  /// put back whole, and half of one standing alone stops every plan. A half that stands in its
+  /// cell is saved as it is, or its own block would read as changed.
+  private BlockState originalToSave(
+      HistoryRules rules, Cell cell, BlockState original, BlockState found) {
+    if (!rules.dropsLoneHalves()
+        || !GroundCover.halfOfPlant(original)
+        || found.block().equals(original.block())) {
       return original;
     }
-
     var other = GroundHistory.otherHalf(cell, original).orElseThrow();
     if (other.y() < rules.minY() || other.y() > rules.maxY()) {
       return original;

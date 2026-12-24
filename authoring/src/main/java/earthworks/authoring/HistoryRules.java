@@ -33,8 +33,8 @@ interface HistoryRules {
     return Optional.empty();
   }
 
-  /// Whether a new column of originals leaves out half of a plant whose other half it does not
-  /// hold. An earthwork does, since what it saves is what it later puts back.
+  /// Whether a cell that enters the history leaves out a claimed half of a plant whose other half
+  /// is not known. An earthwork does, since what it saves is what it later puts back.
   default boolean dropsLoneHalves() {
     return false;
   }
