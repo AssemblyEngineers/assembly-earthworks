@@ -323,6 +323,18 @@ block, or would cover only one block of a standing plant. When the structure unc
 of a plant and still covers the other, the cell becomes air, and the plant comes back once both
 are uncovered.
 
+The history owes that cell its half of the plant, and its
+[claim](#claim-the-cells-a-structure-holds) says so. An earthwork may fill the cell. Your next
+solve leaves the ground there, and a write of yours over it still has the plant as the original.
+Where ground fills the cell, both halves come back once the structure and the earthwork that
+filled it have both let go. Natural here means what it means for a write, so dirt or stone that
+somebody places in the cell by hand is no longer noticed. Any other block there stops the solve
+while you still cover the other half, as it does at a cell you write:
+`This block changed since the Saved solution was accepted.` That includes what an earthwork can
+put there besides ground, which is the water of a water body and the plants and trees of
+replanting. Roll back the plan that put it there. A door is no plant: its uncovered half stays a
+write of air, and ground there stops the solve.
+
 A leaf is not put back while nothing would hold it, as after the tree under it was felled: the
 game would let it decay, and the Engine refuses a plan that writes it. Snow or a plant on it,
 and a vine or glow lichen that holds on to nothing else, wait with it. The plan leaves those
@@ -332,6 +344,8 @@ that finds a log, wood or stem within six steps through leaves puts the leaf bac
 block stands in the world, is put back by the same solve or is written by the structure. An
 empty cell stays in the history until then. Any other block that comes into it is left alone,
 natural ground included, and a write of yours over that block makes it the cell's original.
+Half of a two-block plant that is owed with no half covered waits the same way, except that a
+write over natural ground keeps the plant as the original.
 
 Such a block goes back all the same where air in its place would strand something that stands
 now: a leaf that the structure's log there holds, a vine or glow lichen that clings to the
@@ -456,17 +470,19 @@ held before the structure was built, and whether the structure holds the cells, 
 them back or owes them that block. Cells are given back when the structure has moved or shrunk
 and no longer writes them, while its blocks still stand there. A cell is owed when the
 structure has let it go and the plan leaves air there, while the structure still means to put
-the block back, as for a leaf that nothing would hold. Claims are new in 0.1.1.
+the block back, as for a leaf that nothing would hold, or for one half of a plant whose other
+half it covers. Claims are new in 0.1.1.
 
 The earthwork that fits the formation treats them as follows.
 
-- It surveys a claimed cell as its original block, and an owed one as air. Where its own saved
-  ground already has an original for the cell it uses that one, since the structure may have
-  been solved over the earthwork's fill.
-- It plans an owed cell as one given back that held air, and where it starts to track the cell
-  it saves air too. A block that is owed when the earthwork first covers its cell is therefore
-  not put back while the earthwork still tracks the cell, whether it is a leaf, a vine or snow,
-  and also where a log would hold the leaf. The claim releases nothing that the saved ground
+- It surveys a claimed cell as its original block, and an owed one as air. Half of a two-block
+  plant such as tall grass is the exception, which it surveys as the plant even where it is owed.
+  Where its own saved ground already has an original for the cell it uses that one, since the
+  structure may have been solved over the earthwork's fill.
+- It plans an owed cell as one given back that held air, or that held the half of a plant, and
+  where it starts to track the cell it saves that too. So a leaf, a vine or snow that is owed
+  when the earthwork first covers its cell is not put back while the earthwork still tracks the
+  cell, also where a log would hold the leaf. The claim releases nothing that the saved ground
   already has.
 - At a cell being given back whose block it has in its own saved ground, and where that block
   is a leaf that decays without a log, a vine, glow lichen, a plant or snow, it keeps its record
@@ -687,7 +703,8 @@ judges each cell that the accepted solution only gave back by the block there:
 A cell left empty for a
 [leaf that nothing would hold](#keep-the-ground-under-a-dependents-structure) is the
 exception. It stays while it shows air, and natural ground makes it wait like any other
-block.
+block. So is a cell left empty for one half of a two-block plant, except that
+[some blocks there stop the solve](#keep-the-ground-under-a-dependents-structure).
 
 So an old block that changes before you apply, such as copper that oxidizes, is not
 removed, though an earthwork that fits the structure stops at it as at any unclaimed built
@@ -697,10 +714,14 @@ this one draws over it, so either can outlast both structures. Apply only a plan
 after the last solve you accepted, since an older plan's blocks can stay for good in cells
 that the newer solution gives back.
 
-A changed block at a cell the accepted solution writes still stops the solve. The air that
-stands in for one half of a plant is such a write, so roll back a plan that puts ground
-there. A write of the original over the structure's own block, such as dirt over bricks,
-is judged as a cell given back.
+A changed block at a cell the accepted solution writes still stops the solve. A write of the
+original over the structure's own block, such as dirt over bricks, is judged as a cell given
+back.
+
+Earthworks 0.1.1 recorded the air for one half of a plant as a write. Where ground fills such a
+cell before you have solved the structure again with a later version, the solve still stops.
+Roll back the plan that put the ground there, then solve the structure before you apply it
+again.
 
 Where the ground put on a vacated cell is the block the structure had there, air included,
 the structure keeps giving the cell back, and puts its original there if the earthwork
@@ -1408,6 +1429,11 @@ where the opening count may be zero, and adds the claims.
 2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
    and a palette index, then a byte that is 0 for held, 1 for given back, 2 for held and
    sealing, 3 for owed and 4 for held and a spill. A reader refuses any other byte.
+
+An earthwork takes an owed cell, byte 3, as air. Where the claim's state is half of a two-block
+plant, which is a vanilla plant with `half` set to `lower` or `upper`, it takes the cell as that
+state instead. Earthworks 0.1.1 takes such a claim as air like any other. The bytes of the file
+are the same for both.
 
 Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
 state and holding are one claim. The palette holds each state once, in the order the claims
