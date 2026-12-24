@@ -291,6 +291,7 @@ final class Replant {
         || !surveyedGround.writable(column, y)
         || landscape.grade.hasPin[column]
         || y <= landscape.target[column] + landscape.grade.clearanceAbove[column]
+        || surveyedGround.keptOpen(column, y)
         || landscape.planted.containsKey(position)) {
       return false;
     }

@@ -961,58 +961,83 @@ final class CapturedWorld {
 
   private Element fitBasin(
       BasinShape shape, List<Position> points, long width, List<Long> radius, String shore) {
-    var body =
-        proxy(
-            Element.class,
-            (method, args) ->
-                switch (method) {
-                  case "name" -> shape.name;
-                  case "choice" -> {
-                    requireMember(args, "shape");
-                    yield shape.schemaChoice;
-                  }
-                  case "choiceOrDefault" -> {
-                    assertEquals(Member.choice(new Name("shape"), "lake", "channel"), args[0]);
-                    yield shape.schemaChoice;
-                  }
-                  case "positions" -> {
-                    requireMember(args, "points");
-                    yield points;
-                  }
-                  case "integer" ->
-                      switch (key(args)) {
-                        case "level" -> 5L;
-                        case "depth" -> 2L;
-                        case "width" -> {
-                          assertEquals(BasinShape.CHANNEL, shape);
-                          yield width;
-                        }
-                        default -> throw new AssertionError(key(args));
-                      };
-                  case "integers" -> {
-                    requireMember(args, "radius");
-                    yield Objects.requireNonNull(radius, "the water body has no radius");
-                  }
-                  case "has" ->
-                      switch (key(args)) {
-                        case "width" -> shape == BasinShape.CHANNEL;
-                        case "shore" -> true;
-                        case "radius" -> radius != null;
-                        default -> throw new AssertionError(key(args));
-                      };
-                  case "resourceId" -> {
-                    requireMember(args, "shore");
-                    yield shore;
-                  }
-                  case "dataFile" -> {
-                    requireMember(args, "formation");
-                    throw new IllegalArgumentException("not a formation");
-                  }
-                  default -> throw new AssertionError(method);
-                });
+    var body = waterBody(shape.name, shape, points, width, radius, 5, 2, shore);
     members.put("fits", List.of(shape.name));
     named.put(shape.name, body);
     return body;
+  }
+
+  /// Registers one of several water bodies, without fitting it.
+  Name registerBody(
+      String name,
+      BasinShape shape,
+      List<Position> points,
+      long width,
+      long level,
+      long depth,
+      String shore) {
+    var body = new Name(name);
+    named.put(body, waterBody(body, shape, points, width, null, level, depth, shore));
+    return body;
+  }
+
+  private Element waterBody(
+      Name name,
+      BasinShape shape,
+      List<Position> points,
+      long width,
+      List<Long> radius,
+      long level,
+      long depth,
+      String shore) {
+    return proxy(
+        Element.class,
+        (method, args) ->
+            switch (method) {
+              case "name" -> name;
+              case "choice" -> {
+                requireMember(args, "shape");
+                yield shape.schemaChoice;
+              }
+              case "choiceOrDefault" -> {
+                assertEquals(Member.choice(new Name("shape"), "lake", "channel"), args[0]);
+                yield shape.schemaChoice;
+              }
+              case "positions" -> {
+                requireMember(args, "points");
+                yield points;
+              }
+              case "integer" ->
+                  switch (key(args)) {
+                    case "level" -> level;
+                    case "depth" -> depth;
+                    case "width" -> {
+                      assertEquals(BasinShape.CHANNEL, shape);
+                      yield width;
+                    }
+                    default -> throw new AssertionError(key(args));
+                  };
+              case "integers" -> {
+                requireMember(args, "radius");
+                yield Objects.requireNonNull(radius, "the water body has no radius");
+              }
+              case "has" ->
+                  switch (key(args)) {
+                    case "width" -> shape == BasinShape.CHANNEL;
+                    case "shore" -> true;
+                    case "radius" -> radius != null;
+                    default -> throw new AssertionError(key(args));
+                  };
+              case "resourceId" -> {
+                requireMember(args, "shore");
+                yield shore;
+              }
+              case "dataFile" -> {
+                requireMember(args, "formation");
+                throw new IllegalArgumentException("not a formation");
+              }
+              default -> throw new AssertionError(method);
+            });
   }
 
   /// Replaces the sole raised road station while keeping the fitted member name unchanged.

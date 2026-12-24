@@ -752,6 +752,18 @@ final class Ground implements HistoryRules, Forest.Blocks {
     return areaNumberAt(column, y) > 0 && claims.seals(worldX[column], y, worldZ[column]);
   }
 
+  /// Whether a structure keeps this cell open. Such a cell is no bank and no bed and takes no
+  /// block, inside an Area or not.
+  boolean keptOpen(int column, int y) {
+    return claims.spills(worldX[column], y, worldZ[column]);
+  }
+
+  /// Whether water beside this cell may leave through it. A spill counts for that only inside an
+  /// Area, as a sealing cell counts as bank.
+  boolean spills(int column, int y) {
+    return areaNumberAt(column, y) > 0 && keptOpen(column, y);
+  }
+
   boolean withinAreas(int x, int y, int z) {
     int column = at(x, z);
     return column >= 0 && areaNumberAt(column, y) > 0;
