@@ -830,22 +830,35 @@ final class WaterBodies {
         if (bodyByBedColumn[adjacent] != body
             && !surveyedGround.spills(adjacent, y)
             && !stableSeal(reconstructedCells, adjacent, y)) {
-          String block = reconstructedCells[adjacent][yOffset];
-          throw surveyedGround
-              .stop(
-                  "There is a gap in bank containment for "
-                      + body.name.text()
-                      + " at Water level Y "
-                      + body.sourceTopY
-                      + ". The bank block here is "
-                      + block
-                      + ".",
-                  adjacent,
-                  y)
-              .at(body.subject("level"));
+          throw gapInBank(body, adjacent, y, reconstructedCells[adjacent][yOffset]);
         }
       }
     }
+  }
+
+  /// Over a spill a falling shore is left off, so the stop names both rather than a gap that
+  /// nothing else explains.
+  private Refusal gapInBank(Body body, int column, int y, String block) {
+    int x = surveyedGround.worldX[column];
+    int z = surveyedGround.worldZ[column];
+    if (surveyedGround.keptOpen(column, y - 1) && !surveyedGround.claims.holds(x, y, z)) {
+      var shore = shoreOverSpill(column, y, surveyedGround.claims.spillFormation(x, y - 1, z));
+      if (shore != null) {
+        return shore;
+      }
+    }
+    return surveyedGround
+        .stop(
+            "There is a gap in bank containment for "
+                + body.name.text()
+                + " at Water level Y "
+                + body.sourceTopY
+                + ". The bank block here is "
+                + block
+                + ".",
+            column,
+            y)
+        .at(body.subject("level"));
   }
 
   /// Says where water may leave: one sentence for each body and formation whose spill a source

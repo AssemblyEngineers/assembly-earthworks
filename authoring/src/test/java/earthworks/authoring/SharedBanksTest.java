@@ -638,10 +638,11 @@ final class SharedBanksTest {
       assertEquals(CLAY, applied().get(new Position(WALL_X, 5, 5)));
     }
 
-    /// Ground of sand or gravel cannot stay over the spill, and no falling shore can replace it.
+    /// Sand or gravel cannot stay over the spill and air holds no water, and no falling shore can
+    /// take their place.
     @ParameterizedTest
-    @ValueSource(strings = {SAND, "minecraft:gravel"})
-    void aFallingShoreStopsWhereTheGroundOverASpillFallsToo(String ground) throws Exception {
+    @ValueSource(strings = {SAND, "minecraft:gravel", "minecraft:air"})
+    void aFallingShoreStopsWhereTheGroundOverASpillCannotHoldWater(String ground) throws Exception {
       world.captureBlock(WALL_X, 5, 5, ground);
       var cell = List.of(new Position(WALL_X, 4, 5));
       fit(structure("outlet", spillAlso(Formation.builder(), cell)), upper());
