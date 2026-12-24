@@ -548,6 +548,59 @@ final class ClaimedCellsTest {
       assertEquals(AIR, savedOriginal(owed, FILLED));
     }
 
+    /// The fill over `plant` is in the saved ground, and a structure holds the cell under it.
+    private Solution solvedOverAHeldCell(Formation.Holding holding, BlockState above)
+        throws Exception {
+      var claims = Formation.builder().hold(5, 5, 5, 5, DIRT);
+      if (holding == Formation.Holding.OWED) {
+        claims.owe(5, 5, 6, 6, above);
+      } else {
+        claims.giveBack(5, 5, 6, 6, AIR);
+      }
+      fit(claims);
+      return solved(world.solve());
+    }
+
+    /// An owed plant is not there, so it is no cover of the structure's ground.
+    @Test
+    void owedPlantOverAHeldCellCountsAsAir() throws Exception {
+      fit(platform(7));
+      var filled = solved(world.solve());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.captureBlock(FILLED, Ground.AIR);
+      var givenBack = solvedOverAHeldCell(Formation.Holding.GIVING_BACK, AIR);
+
+      var owed = solvedOverAHeldCell(Formation.Holding.OWED, originalState("minecraft:grass"));
+
+      assertArrayEquals(bytes(givenBack), bytes(owed));
+      assertArrayEquals(storedBytes(givenBack), storedBytes(owed));
+    }
+
+    /// The upper half of a plant could not stand over the held lower one. Where it is owed, its
+    /// cell is empty and no structure is about to fill it, so no write empties it.
+    @Test
+    void owedHalfOfAPlantOverItsHeldHalfTakesNoWrite() throws Exception {
+      var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+      var upper = new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+      var top = new Position(5, 7, 5);
+      world.setDefaultState(lower);
+      world.captureState(FILLED, lower);
+      world.captureState(top, upper);
+      fit(platform(8));
+      var filled = solved(world.solve());
+      assertEquals(upper, savedOriginal(filled, top));
+      world.apply(filled).forEach(world::captureBlock);
+      world.captureState(FILLED, DIRT);
+      world.captureState(top, AIR);
+      world.acceptProposal(filled);
+      fit(Formation.builder().hold(5, 5, 6, 6, lower).owe(5, 5, 7, 7, upper));
+
+      var retired = solved(world.solve());
+
+      assertEquals(Optional.empty(), over(retired, top));
+    }
+
     /// The structure's block has yet to go, so the Engine is asked what its going strands.
     @Test
     void cellThatTheEarthworkLeavesAloneCountsAsEmptiedForSupport() throws Exception {
@@ -721,6 +774,29 @@ final class ClaimedCellsTest {
       world.captureState(FILLED, DECAYING);
 
       assertFalse(tracked(solved(world.solve()), FILLED));
+    }
+
+    /// The structure has seen its block come back and claims nothing, while the game has given the
+    /// leaf another distance, or somebody has put another block there.
+    @ParameterizedTest
+    @ValueSource(strings = {"minecraft:oak_leaves", "minecraft:stone"})
+    void recordThatOutlivedAGiveBackGoesOnceNoStructureClaimsTheCell(String found)
+        throws Exception {
+      fillOver(DECAYING);
+      world.acceptProposal(solved(world.solve()));
+      world.fitNothing();
+      world.captureState(
+          FILLED,
+          new BlockState(
+              found,
+              found.endsWith("_leaves")
+                  ? Map.of("distance", "3", "persistent", "false", "waterlogged", "false")
+                  : Map.of()));
+
+      var solution = solved(world.solve());
+
+      assertFalse(world.apply(solution).containsKey(FILLED));
+      assertFalse(tracked(solution, FILLED));
     }
 
     /// A block that is never owed needs no memory.

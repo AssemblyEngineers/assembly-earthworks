@@ -677,7 +677,7 @@ public final class GroundHistory {
   private boolean isUntouched(
       ForestCell at, Map<Cell, BlockState> planned, Predicate<String> kind) {
     var cell = new Cell(at.x(), at.z(), at.y());
-    if (planned.containsKey(cell) || removals.contains(cell)) {
+    if (planned.containsKey(cell)) {
       return false;
     }
     var block = standing(at, planned);

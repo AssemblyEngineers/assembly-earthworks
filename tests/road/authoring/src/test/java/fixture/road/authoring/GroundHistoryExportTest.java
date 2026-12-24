@@ -97,6 +97,12 @@ final class GroundHistoryExportTest {
           Map.of(
               "east", "true", "north", "false", "south", "false", "up", "false", "west", "false"));
   private static final BlockState TRUNK = new BlockState("minecraft:oak_log", Map.of("axis", "y"));
+
+  private static BlockState leafState(String block) {
+    return new BlockState(
+        block, Map.of("distance", "7", "persistent", "false", "waterlogged", "false"));
+  }
+
   private static final Map<String, BlockState> DEFAULTS =
       Map.of(
           WALL.block(),
@@ -112,7 +118,11 @@ final class GroundHistoryExportTest {
           "minecraft:vine",
           VINE,
           "minecraft:oak_log",
-          TRUNK);
+          TRUNK,
+          "minecraft:oak_leaves",
+          leafState("minecraft:oak_leaves"),
+          "minecraft:birch_leaves",
+          leafState("minecraft:birch_leaves"));
 
   private static final Position WEST = new Position(5, -61, 6);
   private static final Position MIDDLE = new Position(6, -61, 6);
@@ -448,6 +458,73 @@ final class GroundHistoryExportTest {
       assertEquals(List.of(new Restoration(covered, TRUNK, leaf(false))), changes.restorations());
     }
 
+    /// Only the sixth leaf up loses its hold: each of the others has a branch of its own to a log.
+    @Test
+    void leafSixStepsFromTheCellCounts() {
+      coverWithALog(above, leaf(false));
+      for (int y = -57; y <= -53; y++) {
+        world.put(new Position(5, y, 6), leaf(false));
+      }
+      for (int y = -58; y <= -54; y++) {
+        for (int x = 6; x <= 10; x++) {
+          world.put(new Position(x, y, 6), leaf(false));
+        }
+        world.put(new Position(11, y, 6), TRUNK);
+      }
+
+      assertEquals(leaf(false), givenBack(movedOff()).original());
+    }
+
+    /// The structure still writes the leaf by its log, so what the plan writes there is its own.
+    @Test
+    void leafThatTheStructureWritesIsNotStranded() {
+      world.put(covered, leaf(false));
+      grow();
+      var first = open();
+      first.write(covered, TRUNK);
+      first.write(above, leaf(false));
+      accept(first);
+      world.put(covered, TRUNK);
+      world.put(above, leaf(false));
+      fell();
+      var history = open();
+      history.write(above, leaf(false));
+
+      assertEquals(AIR, givenBack(history).original());
+    }
+
+    /// The leaf above hangs on a log that the plan clears, through the structure's own leaf.
+    @Test
+    void leafThatHangsOnALogThePlanRemovesIsNotStranded() {
+      world.put(covered, leaf(false));
+      grow();
+      var birch = new BlockState("minecraft:birch_leaves", leaf(false).properties());
+      apply(accept(birch, covered), birch);
+      world.put(above, leaf(false));
+      var history = movedOff();
+      history.noteRemoval(trunk);
+
+      assertEquals(AIR, givenBack(history).original());
+    }
+
+    /// The plan clears the log that holds a leaf now, and writes a leaf that would join it to the
+    /// cell. Air there takes no hold from it that the plan does not take anyway.
+    @Test
+    void leafHeldOnlyByALogThePlanRemovesIsNotStranded() {
+      var between = new Position(4, -59, 6);
+      var held = new Position(3, -59, 6);
+      var cleared = new Position(2, -59, 6);
+      world.put(covered, leaf(false));
+      apply(accept(TRUNK, covered), TRUNK);
+      world.put(held, leaf(false));
+      world.put(cleared, TRUNK);
+      var history = movedOff();
+      history.write(between, leaf(false));
+      history.noteRemoval(cleared);
+
+      assertEquals(AIR, givenBack(history).original());
+    }
+
     @Test
     void leafStrandedBeyondAPersistentOneCounts() {
       coverWithALog(above, leaf(true));
@@ -729,6 +806,15 @@ final class GroundHistoryExportTest {
       assertEquals(AIR, givenBack(movedOff()).original());
     }
 
+    /// Snow that hangs over an empty cell already has nothing that air there could take from it.
+    @Test
+    void owedLeafStaysOwedWhateverHangsOverItsEmptyCell() {
+      leaveOwed();
+      world.put(above, snow);
+
+      assertEquals(List.of(), movedOff().finish().restorations());
+    }
+
     @Test
     void savedLeafWaitsWhereThePlanRemovesTheVineBesideIt() {
       cover(leaf(false));
@@ -764,6 +850,22 @@ final class GroundHistoryExportTest {
       apply(accept(BRICKS, covered, above), BRICKS);
       fell();
       apply(accept(movedOff()), BRICKS);
+    }
+
+    /// The other face is on a cell past the capture, which may well hold the vine.
+    @Test
+    void vineWithAFacePastTheCaptureComesBack() {
+      var both = with(VINE, "west", "true");
+      world.put(vine, both);
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, vine, covered), BRICKS);
+      fell();
+      uncaptured.add(new Position(3, -59, 6));
+
+      assertEquals(
+          List.of(both, AIR),
+          movedOff().finish().restorations().stream().map(Restoration::original).toList());
     }
 
     /// Another element has built in the leaf's cell, and the snow must not come back onto that.
