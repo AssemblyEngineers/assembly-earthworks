@@ -348,14 +348,17 @@ misses one that could, `finish` stops at the missing block, since the Engine cou
 log. Capture that block and solve again.
 
 A dropped design gets the leaf back with its tree where the earthwork that felled the tree has
-the leaf in its own saved ground. A leaf, vine or snow that is owed when an earthwork first
-covers its cell [stays away](#claim-the-cells-a-structure-holds). Over a tree that somebody else
-felled, the cell stays empty.
+the leaf in its own saved ground. Where a leaf, vine or snow is owed when an earthwork first
+covers its cell, the earthwork [saves air for it](#claim-the-cells-a-structure-holds). Unless
+you move the earthwork off the cell before the structure lets go, the cell stays empty, and what
+the structure puts back on or beyond it can then [stay refused](#changes-that-stay-refused).
+Over a tree that somebody else felled, the cell stays empty.
 
 Each solve sees only what it removes itself. Where the log is still under another element's
-block when a leaf is judged, as when both are dropped in one round, the leaf stays air. Solve
-the site again and it comes back. It does not where the structure wrote a log of its own into a
-cell that the earthwork had felled: the structure saved air there, so it sees no log to come.
+block when a leaf is judged, as when both are dropped in one round, the leaf stays air. Apply
+the plan, solve the site again, and it comes back. It does not where the structure wrote a log
+of its own into a cell that the earthwork had felled: the structure saved air there, so it sees
+no log to come.
 
 A solver cannot ask which values a property takes, or whether a modded block can hold data. A
 target that is wrong in either way passes the solve and the plan refuses it. The Engine then
@@ -384,6 +387,31 @@ check that the blocks left in place stay supported.
 The road fixture's [pier](tests/road/authoring/src/main/java/fixture/road/authoring/Pier.java)
 and its [lowerer](tests/road/engine/src/main/java/fixture/road/PierLowerer.java) do this, and
 `planTest` moves the pier in the real runtime.
+
+#### Changes that stay refused
+
+Some changes to a site with trees end in a blocked plan or a refused solve that solving again
+does not clear. Go back to where the change started:
+[roll back](#move-or-remove-a-built-structure) any plan of it that you applied, and put back
+every solved file and store from then. Then make the change in smaller steps, solving and
+applying after each.
+
+- Two structures let go of one tree in the same round. A vine or snow needs one of the leaves,
+  while that leaf, or the one that holds it, waits for a log that only the other structure's
+  solve puts back. The plan is blocked (`AE4161` or `AE4090`). Change one structure and then the
+  other. Where that order is blocked too, take them the other way round.
+- An earthwork covered a cell while a structure owed it a leaf, vine or snow, and the
+  structure then lets go. The earthwork keeps the cell empty, so what the structure puts back
+  on or beyond it has nothing to hold it (`SUPPORT: Engine stranded`, or a blocked plan). Move
+  the earthwork off the cell first, then the structure. Where that is refused too, also roll
+  back the plan that covered the cell.
+- A leaf goes back at another distance from a log than the earthwork saved for it, after a
+  tree beside it was felled or a log that a structure wrote has gone. The earthwork's solve
+  says that the block changed since the solution was accepted. Move the earthwork off the leaf
+  first, then change the structures one at a time, and where that order is refused, the other
+  way round.
+- A tree is felled, or its leaves decay, while a solved change is still waiting to be applied.
+  The next solve says that a block changed. Once the files are back, solve again.
 
 #### When your payload cannot be read
 
@@ -433,9 +461,10 @@ The earthwork that fits the formation treats them as follows.
   ground already has an original for the cell it uses that one, since the structure may have
   been solved over the earthwork's fill.
 - It plans an owed cell as one given back that held air, and where it starts to track the cell
-  it saves air too. A block that is owed when the earthwork first covers its cell therefore
-  stays away, whether it is a leaf, a vine or snow, and also where a log would hold the leaf.
-  The claim releases nothing that the saved ground already has.
+  it saves air too. A block that is owed when the earthwork first covers its cell is therefore
+  not put back while the earthwork still tracks the cell, whether it is a leaf, a vine or snow,
+  and also where a log would hold the leaf. The claim releases nothing that the saved ground
+  already has.
 - At a cell being given back whose block it has in its own saved ground, and where that block
   is a leaf that decays without a log, a vine, glow lichen, a plant or snow, it keeps its record
   until the capture shows the block or no structure claims the cell, and neither writes nor
