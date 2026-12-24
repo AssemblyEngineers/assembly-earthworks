@@ -82,6 +82,9 @@ final class SolveHistory {
   // The spill cells whose sources the game makes again. History reads them as air, so that the
   // solve does for such a cell what it does for a dry one.
   private Set<Cell> refilled = Set.of();
+  // The cells left empty by an accepted write into which water now runs from a spill. History reads
+  // them as that air, so that the solve does for such a cell what it does for a dry one.
+  private Set<Cell> running = Set.of();
   // Cells that this solve empties, or leaves empty, in place of a part of a plant that could not
   // stand beside a structure.
   private final Set<Cell> heldBack = new HashSet<>();
@@ -137,6 +140,7 @@ final class SolveHistory {
   /// Opens an earthwork's history beside its own solved payload.
   static SolveHistory openForSolve(Problem problem, StoreJob job, List<Formation.Claim> claims) {
     var history = open(problem, job, name("solved"), SavedSolution.EARTHWORK, claims);
+    history.findRunningWater(claims);
     history.releaseChangesOfNature(claims);
     return history;
   }
@@ -353,15 +357,60 @@ final class SolveHistory {
     return previous.target().equals(original) && !isOriginal(rules, original, previous.witnessed());
   }
 
-  /// Takes out of the history each tracked cell that weather or growth alone has changed, so that
-  /// it is read like ground that no design has touched. A cell that a structure claims keeps its
-  /// record. This comes before the survey, which reads the saved original of every tracked cell.
-  private void releaseChangesOfNature(List<Formation.Claim> claims) {
+  /// Counts as this element's own result the flowing water in a cell that an accepted write left
+  /// empty, where its path leads back to a spill. This comes before every other read of the capture
+  /// at a tracked cell.
+  private void findRunningWater(List<Formation.Claim> claims) {
+    var spills = byColumn(claims.stream().filter(Formation.Claim::spill).toList());
+    if (spills.isEmpty()) {
+      return;
+    }
+    var flowing = new HashSet<Cell>();
+    acceptedWrites.forEach((cell, write) -> {
+      if (Ground.air(write.target().block()) && waterLevel(cell) > RunningWater.SOURCE) {
+        flowing.add(cell);
+      }
+    });
+    running =
+        RunningWater.fromSpills(
+            flowing,
+            cell -> isClaimed(spills.getOrDefault(key(cell.x(), cell.z()), List.of()), cell.y()),
+            this::waterLevel);
+  }
+
+  /// The water level that the capture shows at a cell, where a block that holds a source counts as
+  /// one. A cell that the capture misses is dry, so a path of water stays within the capture.
+  private int waterLevel(Cell cell) {
+    try {
+      // Only the block of a cell with air is read, which is no input of the solve.
+      if (Ground.air(job.block(cell.x(), cell.y(), cell.z()))) {
+        return RunningWater.DRY;
+      }
+      var state = job.state(cell.x(), cell.y(), cell.z());
+      if (RefilledSpills.holdsSource(state)) {
+        return RunningWater.SOURCE;
+      }
+      return WaterBodies.SOURCE.block().equals(state.block())
+          ? Integer.parseInt(state.properties().getOrDefault("level", "0"))
+          : RunningWater.DRY;
+    } catch (IllegalStateException unknown) {
+      return RunningWater.DRY;
+    }
+  }
+
+  private static Map<Long, List<Formation.Claim>> byColumn(List<Formation.Claim> claims) {
     var claimed = new HashMap<Long, List<Formation.Claim>>();
     for (var claim : claims) {
       claimed.computeIfAbsent(key(claim.x(), claim.z()), _ -> new ArrayList<>()).add(claim);
     }
+    return claimed;
+  }
 
+  /// Takes out of the history each tracked cell that weather or growth alone has changed, so that
+  /// it is read like ground that no design has touched. A cell that a structure claims keeps its
+  /// record. This comes before the survey, which reads the saved original of every tracked cell.
+  private void releaseChangesOfNature(List<Formation.Claim> claims) {
+    var claimed = byColumn(claims);
     var changed = new HashSet<Cell>();
     for (var cell : trackedCells()) {
       long columnKey = key(cell.x(), cell.z());
@@ -734,8 +783,47 @@ final class SolveHistory {
     recordClears(survey, clears);
     recordPlacements(survey, placements);
     var restorations = finishFootprint(survey);
+    guardRunningWater();
     return new HistoryEdits(
-        restorations, List.copyOf(clears), List.copyOf(sourceGuards), Set.copyOf(heldBack));
+        overRunningWater(restorations),
+        List.copyOf(clears),
+        List.copyOf(sourceGuards),
+        Set.copyOf(heldBack));
+  }
+
+  /// A plan replaces only the blocks that a write names. So where water runs into a cell that this
+  /// solve read as empty, a write of a block there takes a guard that names water, and so does any
+  /// guard that the cell already has. A cell that stays empty takes none: the plan leaves the
+  /// water.
+  private void guardRunningWater() {
+    var guarded = new HashSet<Cell>();
+    sourceGuards.replaceAll(guard -> {
+      guarded.add(guard.cell());
+      return running.contains(guard.cell())
+          ? new SourceGuard(guard.cell(), WaterBodies.SOURCE, guard.givenBack())
+          : guard;
+    });
+    for (var cell : running) {
+      long columnKey = key(cell.x(), cell.z());
+      if (guarded.contains(cell)
+          || !currentWriteYByColumn.getOrDefault(columnKey, Set.of()).contains(cell.y())) {
+        continue;
+      }
+      var target = acceptedOriginals.columns.get(columnKey).writes().get(cell.y()).target();
+      if (!Ground.air(target.block())) {
+        sourceGuards.add(new SourceGuard(cell, WaterBodies.SOURCE));
+      }
+    }
+  }
+
+  /// A restoration over running water names the water as what it replaces.
+  private List<Restoration> overRunningWater(List<Restoration> restorations) {
+    return restorations.stream()
+        .map(it ->
+            running.contains(it.cell())
+                ? new Restoration(it.cell(), WaterBodies.SOURCE, it.original())
+                : it)
+        .toList();
   }
 
   /// Retires the cells that no write of this solve claimed, then predicts the applied leaf states
@@ -1362,9 +1450,10 @@ final class SolveHistory {
   }
 
   /// Locates missing state evidence at the cell that could not be read. A spill cell that the game
-  /// refills reads as air.
+  /// refills reads as air, and so does a cell that water runs into from a spill.
   private BlockState state(int x, int y, int z) {
-    if (refilled.contains(Cell.fromWorldCoordinates(x, y, z))) {
+    var cell = Cell.fromWorldCoordinates(x, y, z);
+    if (refilled.contains(cell) || running.contains(cell)) {
       return CLEAR;
     }
     BlockState captured;
