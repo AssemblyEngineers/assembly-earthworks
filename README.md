@@ -438,8 +438,9 @@ The earthwork that fits the formation treats them as follows.
   The claim releases nothing that the saved ground already has.
 - At a cell being given back whose block it has in its own saved ground, and where that block
   is a leaf that decays without a log, a vine, glow lichen, a plant or snow, it keeps its record
-  until the capture shows the block, and neither writes nor restores the cell. A structure can
-  come to owe such a block before its plan has run, and the earthwork then puts it back.
+  until the capture shows the block or no structure claims the cell, and neither writes nor
+  restores the cell. A structure can come to owe such a block before its plan has run, and the
+  earthwork then puts it back.
 - It keeps its ordinary writes at held cells. Where the structure's blocks win them, the plan
   skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
 - At a cell being given back it guards its write against the block that stands there, even air

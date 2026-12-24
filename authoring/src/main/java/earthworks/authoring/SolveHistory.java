@@ -491,7 +491,7 @@ final class SolveHistory {
     var found =
         rules
             .claim(cell.x(), cell.y(), cell.z())
-            .map(span -> span.countsAs().block())
+            .map(span -> span.original().block())
             .orElseGet(() -> capturedBlock(cell));
     return coveredGround(rules, cell, found);
   }
@@ -1047,7 +1047,7 @@ final class SolveHistory {
         var claim = rules.claim(x, y, z);
         if (isReleased(rules, claim, original, captured)) {
           if (awaitsGiveBack(rules, claim, original, captured)) {
-            waiting.put(cell, new Waiting(column, previous.getValue()));
+            waiting.put(cell, new Waiting(column, new Write(original, original)));
           }
           writes.remove();
           continue;
@@ -1097,7 +1097,10 @@ final class SolveHistory {
   /// Whether a record that a give-back releases must be remembered for now. The structure's plan
   /// has yet to put the block back, and the structure may come to owe it instead, when this element
   /// is again the one that has to restore it. Such a record waits out of the history, as if it were
-  /// gone, until the capture shows the block. A block that is never owed needs no memory.
+  /// gone, until the capture shows the block. It is remembered with the original as what was
+  /// written and seen, so that [AcceptedFootprint] also drops it once no structure claims the cell:
+  /// the game may have given the block another distance by then, or somebody another block. A block
+  /// that is never owed needs no memory.
   private static boolean awaitsGiveBack(
       HistoryRules rules,
       Optional<ClaimColumn.Span> claim,
