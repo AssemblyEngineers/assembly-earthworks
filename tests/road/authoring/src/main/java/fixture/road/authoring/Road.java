@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
 import org.assemblyengine.authoring.api.Authoring;
 import org.assemblyengine.authoring.api.AuthoringRegistry;
 import org.assemblyengine.authoring.api.Outcome;
@@ -15,6 +16,7 @@ import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.SolverDeclaration;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
+import org.assemblyengine.extension.api.space.BlockState;
 
 /// Supplies frozen road constraints for the Earthworks formation fixture, and registers the
 /// stand-in structures that use the rest of Earthworks' authoring exports.
@@ -55,6 +57,18 @@ public final class Road implements Authoring {
         for (var cell : problem.element().positions(seals)) {
           int y = Math.toIntExact(cell.y());
           builder.seal(Math.toIntExact(cell.x()), Math.toIntExact(cell.z()), y, y);
+        }
+      }
+      var spills = new Name("spills");
+      if (problem.element().has(spills)) {
+        // A spill is left open, so the history writes nothing there and the claim names it. The
+        // abutment marks only cells that were air before it was built.
+        var air = new BlockState("minecraft:air", Map.of());
+        for (var cell : problem.element().positions(spills)) {
+          int x = Math.toIntExact(cell.x());
+          int y = Math.toIntExact(cell.y());
+          int z = Math.toIntExact(cell.z());
+          builder.hold(x, z, y, y, air).spill(x, z, y, y);
         }
       }
       return formation(problem.element(), builder, "Abutment platform and claimed cells");

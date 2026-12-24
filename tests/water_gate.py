@@ -1,9 +1,9 @@
 """Positive basins apply and roll back on hills; refusal cases must write nothing.
 
 Water stays where it was put in a chunk that does not tick, so the hills sandbox has to keep the
-chunks of the pond, canal and quay cases ticking. Run `/forceload add 4010 1528 4024 1543` on it
-once. Each of those cases first puts water into closed troughs at its place, and fails if the
-water does not flow.
+chunks of the pond, canal, quay, lock and weir cases ticking. Run
+`/forceload add 4010 1528 4024 1543` on it once. Each of those cases first puts water into closed
+troughs at its place, and fails if the water does not flow.
 """
 import argparse
 import json
@@ -25,7 +25,12 @@ LEVEL, DEPTH = 64, 2
 SOURCE = {'block':'minecraft:water','properties':{'level':'0'}}
 
 # The quay case is the pond with part of its eastern bank dug away, which a stand-in quay closes.
-ON_HILLS = ('pond','canal','quay')
+# The lock and weir cases are two channels in line with one column between them, which is dug away
+# and closed by a stand-in structure. The lower water is STEP below the upper.
+BETWEEN = ('lock','weir')
+WALL_X, STEP = 98, 2
+CHANNELS = {'upper':(95,97,0),'lower':(99,101,STEP)}
+ON_HILLS = ('pond','canal','quay',*BETWEEN)
 
 def location(case):
     return (3918,1448,83) if case in ON_HILLS else (0,0,65 if case=='bank-gap' else 64)
@@ -34,11 +39,14 @@ def grade_design(case, region):
     x1,z1,x2,z2=region
     floor=76 if case in ON_HILLS else 50
     work=f'{{ min = [{x1},{floor},{z1}] max = [{x2},99,{z2}] }}'
-    fits=('wall, ' if case=='quay' else '')+case.replace('-','_')
+    fits=', '.join(['wall',*CHANNELS]) if case in BETWEEN else ('wall, ' if case=='quay' else '')+case.replace('-','_')
     return 'earthwork grade { areas = [{ box = '+work+' }] cut_slope = 12 fill_slope = 12 replant = none fits = ['+fits+'] }\n'
 
 def design(case):
     dx,dz,level=location(case)
+    if case in BETWEEN:
+        return ''.join(f'water_body {name} {{ shape = channel points = '+json.dumps([(x1+dx,0,88+dz),(x2+dx,0,88+dz)])
+            +f' width = 3 level = {level-drop} depth = {DEPTH} shore = "minecraft:sand" }}\n' for name,(x1,x2,drop) in CHANNELS.items())
     if case=='canal':
         shape,points,width='channel',[(96,84),(96,91),(101,91)],'width = 3'
     else:
@@ -47,7 +55,9 @@ def design(case):
 
 def footprint(case):
     dx,dz,_=location(case)
-    if case=='canal':
+    if case in BETWEEN:
+        base={(x,z) for lo,hi,_ in CHANNELS.values() for x in range(lo,hi+1) for z in range(87,90)}
+    elif case=='canal':
         # The cells of the channel's Line at width 3, from the Engine's band of the walked path
         # through the points: no square end caps, so the canal ends at z 84 and at x 101.
         base={(x,z) for x in range(95,98) for z in range(84,93)} | {(x,z) for x in range(98,102) for z in range(90,93)}
@@ -191,9 +201,10 @@ def run_case(case):
             e.update(after_rollback=restored.path.stem,restored_content_sha256=restored.digest(),ticks_after_rollback=ticks)
     (OUT/(case+'.json')).write_text(json.dumps(e,sort_keys=True,indent=2)+'\n');return dest
 
-def publish_quay(sel, cells, seals):
-    """Accept the quay's blocks and then its formation, which seals the cells given."""
-    (SITE/'wall.ae').write_text(f'fixture_abutment wall {{ cells = {json.dumps(cells)} stations = [] seals = {json.dumps(seals)} }}\n')
+def publish_quay(sel, cells, seals, spills=()):
+    """Accept the quay's blocks and then its formation, which seals and spills the cells given."""
+    marks=f'seals = {json.dumps(seals)}'+(f' spills = {json.dumps(spills)}' if spills else '')
+    (SITE/'wall.ae').write_text(f'fixture_abutment wall {{ cells = {json.dumps(cells)} stations = [] {marks} }}\n')
     for solver,member in (('abutment','solved'),('abutment_formation','formation')):
         accept(solve('wall','roadfixture',solver,sel),'wall',member,'roadfixture')
 
@@ -250,13 +261,91 @@ def run_quay():
         pristine=snap(CAPTURE);assert not initial.diff(pristine);e['pristine_after_setup_rollback']=pristine.path.stem
     (OUT/'quay.json').write_text(json.dumps(e,sort_keys=True,indent=2)+'\n');return dest
 
+def run_between(case):
+    """Two channels at two levels with a stand-in lock or weir on the one column between them.
+
+    The weir's crest stops one block short of the upper water, so that block leaves over it and
+    falls onto the lower water. The structure claims the cells that the water reaches, which the
+    setup digs, so that the earthwork can be solved again over them.
+    """
+    dest=open_site(case,['roadfixture'])
+    dx,dz,_=location(case);g=WALL_X+dx;rows=range(87+dz,90+dz);low=LEVEL-STEP-DEPTH
+    weir=case=='weir';crest=LEVEL-1 if weir else LEVEL
+    wall=[[g,y,z] for z in rows for y in range(low+1,LEVEL+1)]
+    cells=[at for at in wall if at[1]<=crest]
+    over=[at for at in wall if at[1]>crest]
+    fall=[[g+1,y,z] for z in rows for y in range(LEVEL-STEP+1,LEVEL+1)] if weir else []
+    spills=over+fall;flowing={tuple(at) for at in spills}
+    reg=Path(ae('fetch','registry',*TARGET)['path']).stem
+    control=require_fluid_ticks(reg,case);initial=snap(CAPTURE)
+    e={'fluid_control':control,'case':case,'seed':SEED,'registry':reg,'initial_snapshot':initial.path.stem,'mode':'gate',
+       'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'work_box':REGION,
+       'sealing_cells':cells,'spill_cells':spills}
+    boxes=[(g,low+1)]+([(g+1,LEVEL-STEP+1)] if weir else [])
+    trench=SITE/'trench.ae'
+    trench.write_text(''.join(f'cells trench_{x} {{ box = {{ min = [{x},{y},{rows[0]}] max = [{x},99,{rows[-1]}] }} block = "minecraft:air" }}\n'
+        for x,y in boxes))
+    pid,path,_=plans(selectors(reg,initial));dug=writes(path)
+    assert dug and all(at[2] in rows and any(at[0]==x and y<=at[1]<=99 for x,y in boxes) for at in dug)
+    e['setup']=ae('apply',pid,*TARGET)
+    try:
+        b=snap(CAPTURE);assert initial.diff(b)==dug;trench.rename(SITE/'trench.input');sel=selectors(reg,b)
+        e.update(dug_cells=len(dug),dug_snapshot=b.path.stem,observed_biomes_at_water_level=observed_biomes(b,case))
+        (SITE/'grade.ae').write_text(grade_design(case,REGION))
+        (SITE/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design(case))
+        # Open air between the two bodies stops while no structure marks it.
+        publish_quay(sel,cells,[],fall)
+        e['unmarked_stop']=solve('grade','earthworks','earthwork',sel,'overlaps or shares a bank with')['report']['stops'][0]['reason']
+        if not weir:
+            # Gates that are bound to nothing leave every gate cell a spill.
+            publish_quay(sel,[],[],wall)
+            opened=solve('grade','earthworks','earthwork',sel)
+            told=json.dumps(opened['report'])
+            assert all(f'Water leaves {name} at a spill of wall' in told for name in CHANNELS),told
+            e['open_gate_report']=opened['report']
+        publish_quay(sel,cells,cells,spills)
+        first=solve('grade','earthworks','earthwork',sel);second=solve('grade','earthworks','earthwork',sel)
+        assert first['report']==second['report'] and (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes()
+        told=json.dumps(first['report'])
+        assert ('Water leaves upper at a spill of wall' in told)==weir and 'Water leaves lower' not in told,told
+        e.update(report=first['report'],outcome=first['outcome'],solution_sha256=accept(first))
+        pid,path,files=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=files,writes=len(delta))
+        assert all(delta[tuple(at)][1]['block']=='minecraft:stone_bricks' for at in cells)
+        assert not flowing&set(delta)
+        sources={(x+dx,y,z) for lo,hi,drop in CHANNELS.values() for x in range(lo,hi+1) for z in rows
+            for y in range(LEVEL-drop-DEPTH+1,LEVEL-drop+1)}
+        wet={p for p,(old,new) in delta.items() if contains_water(old) or contains_water(new)}
+        assert wet==sources and all(delta[p][1]==SOURCE and not contains_water(delta[p][0]) for p in wet)
+        e['apply']=ae('apply',pid,*TARGET)
+        try:
+            a,ticks=settled_capture(snap(CAPTURE));e.update(after_apply=a.path.stem,ticks_after_apply=ticks,after_content_sha256=a.digest())
+            changes=b.diff(a);assert {p:change for p,change in changes.items() if p not in flowing}==delta
+            ran={p:changes[p][1] for p in changes if p in flowing}
+            # Water runs over a weir's crest and down, and nowhere else.
+            assert set(ran)==flowing and all(new['block']=='minecraft:water' and new!=SOURCE for new in ran.values()),ran
+            assert all(a.block(x+dx,LEVEL-drop-DEPTH,z)=='minecraft:sand'
+                for lo,hi,drop in CHANNELS.values() for x in range(lo,hi+1) for z in rows)
+            e.update(new_source_cells=len(sources),flowing_cells=len(ran))
+            e['check']=ae('check',e['apply']['receipt_id'],'--snapshot',a.path.stem)
+            assert e['check']['verdict']=='landed' and not e['check']['not_checked'];render(e,OUT)
+            built=selectors(reg,a);publish_quay(built,cells,cells,spills);accept(solve('grade','earthworks','earthwork',built))
+            _,again,_=plans(built);assert not writes(again),writes(again);e['writes_after_solving_over_the_built_wall']=0
+        finally:
+            e['rollback']=ae('rollback',e['apply']['receipt_id'],*TARGET)
+            restored,ticks=settled_capture(snap(CAPTURE));assert not b.diff(restored),b.diff(restored)
+            e.update(after_rollback=restored.path.stem,restored_content_sha256=restored.digest(),ticks_after_rollback=ticks)
+    finally:
+        e['setup_rollback']=ae('rollback',e['setup']['receipt_id'],*TARGET)
+        pristine=snap(CAPTURE);assert not initial.diff(pristine);e['pristine_after_setup_rollback']=pristine.path.stem
+    (OUT/(case+'.json')).write_text(json.dumps(e,sort_keys=True,indent=2)+'\n');return dest
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('cases',nargs='*');args=parser.parse_args()
-    cases=['pond','canal','bank-gap','falling-bank','quay'];names=args.cases or cases;assert set(names)<=set(cases)
+    cases=['pond','canal','bank-gap','falling-bank','quay',*BETWEEN];names=args.cases or cases;assert set(names)<=set(cases)
     profile=json.loads(PROFILE.read_bytes());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['port']==28756
     OUT.mkdir(parents=True,exist_ok=True);(ROOT/'build/water-results').mkdir(exist_ok=True)
     for name in names:
-        try:dest=run_quay() if name=='quay' else run_case(name)
+        try:dest=run_between(name) if name in BETWEEN else run_quay() if name=='quay' else run_case(name)
         finally:archive_ledger()
         shutil.move(SITE,dest);print(dest.name,flush=True)
 
