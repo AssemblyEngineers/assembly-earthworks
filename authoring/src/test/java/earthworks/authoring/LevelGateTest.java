@@ -383,6 +383,40 @@ final class LevelGateTest {
     }
   }
 
+  /// Natural water east of a gate is a side of it, whatever grows in it.
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "minecraft:seagrass",
+        "minecraft:tall_seagrass",
+        "minecraft:kelp",
+        "minecraft:kelp_plant",
+        "minecraft:bubble_column",
+        "minecraft:oak_leaves"
+      })
+  void aGateBesideNaturalWaterWithPlantsSettles(String growth) throws Exception {
+    var lock = new Lock("raised bank", 1);
+    lock.raiseTheBank();
+    lock.world.allowShoreChange();
+    var properties =
+        growth.equals("minecraft:oak_leaves")
+            ? Map.of("waterlogged", "true")
+            : Map.<String, String>of();
+    for (var cell : lock.gate()) {
+      var east = new Position(cell.x() + 1, cell.y(), cell.z());
+      lock.blocks.put(east, growth);
+      lock.world.captureState(east, new BlockState(growth, properties));
+    }
+    lock.world.fitFormations(lock.structure(), lock.pool("upper", 2, 4, 5));
+    lock.run(lock.solve());
+    lock.fill(WaterBodies.SOURCE);
+
+    lock.world.fitFormations(lock.structure(), lock.pool("upper", 2, 4, 5));
+    var changes = lock.run(lock.solve());
+
+    assertLeft(changes, lock.gate());
+  }
+
   /// A gate in a bank that the earthwork raised, with sources that no pool feeds.
   @Nested
   class OutOfReach {

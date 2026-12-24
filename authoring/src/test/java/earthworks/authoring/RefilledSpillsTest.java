@@ -3,8 +3,10 @@ package earthworks.authoring;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import earthworks.authoring.SolvedWriter.Cell;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -61,6 +63,28 @@ final class RefilledSpillsTest {
     var refilled = RefilledSpills.among(ordered, sides::contains, _ -> true);
 
     assertEquals(Set.of(), refilled);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "minecraft:seagrass, , , true",
+    "minecraft:tall_seagrass, half, lower, true",
+    "minecraft:kelp, age, 3, true",
+    "minecraft:kelp_plant, , , true",
+    "minecraft:bubble_column, , , true",
+    "minecraft:sea_pickle, waterlogged, true, true",
+    "minecraft:oak_slab, waterlogged, true, true",
+    "minecraft:oak_slab, waterlogged, false, false",
+    "minecraft:water, level, 0, true",
+    "minecraft:water, level, 1, false",
+    "minecraft:lava, level, 0, false",
+    "minecraft:ice, , , false",
+    "minecraft:stone, , , false"
+  })
+  void whatHoldsAWaterSource(String block, String property, String value, boolean isSource) {
+    Map<String, String> properties = property == null ? Map.of() : Map.of(property, value);
+
+    assertEquals(isSource, RefilledSpills.holdsSource(new BlockState(block, properties)));
   }
 
   @ParameterizedTest
