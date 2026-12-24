@@ -1947,6 +1947,66 @@ def _plan_split_plant(road, cells, emptied, narrowed):
     assert changed_capture(road.site, dropped, changes) == road.pristine, changes
 
 
+def verify_structure_moved_over_a_plant(runtime, target, road_jar):
+    """A structure moves a block up or down off a plant of two blocks, and the earthwork fills the
+    cell that it frees.
+
+    The half that the structure still covers cannot let the other stand, so the plan empties the
+    freed cell. Ground put there stops no solve, a built block stops the structure's, and dropping
+    both designs gives the first ground back, both halves included. The pinned Engine refuses a
+    plan that leaves half of a two-block plant.
+    """
+    x, z = 7, 6
+    lower, upper = (x, -60, z), (x, -59, z)
+    # A leg beside the plant, so that the structure stands while the cell under it is empty.
+    leg = [(x + 1, y, z) for y in (-61, -60, -59)]
+    # The platform's level fills the cell that each move frees.
+    ways = (
+        ("up", -60, [upper, (x, -58, z)], lower),
+        ("down", -59, [(x, -61, z), lower], upper),
+    )
+    for plant in (TALL_GRASS, "minecraft:peony"):
+        for way, level, moved, freed in ways:
+            with tempfile.TemporaryDirectory() as tmp:
+                fixture = AbutmentSite(
+                    runtime / "ae", target, Path(tmp), road_jar, {plant: TALL_PLANT_FAMILY}
+                )
+                halves = {
+                    lower: {"block": plant, "properties": {"half": "lower"}},
+                    upper: {"block": plant, "properties": {"half": "upper"}},
+                }
+                pristine = changed_capture(fixture.site, fixture.pristine, halves)
+                platform = [[i, level, k] for i in range(x - 1, x + 2) for k in range(z - 1, z + 2)]
+                fixture.design([lower, upper, *leg], stations=platform)
+                fixture.solve_both(pristine)
+                _, built = fixture.plan(pristine)
+
+                fixture.design([*moved, *leg], stations=platform)
+                fixture.solve_both(built)
+                # AE5008 names the structure's cell that the earthwork leaves to the structure.
+                changes, filled = fixture.plan(built, findings=[("AE5008", "grade")])
+                assert changes[freed] == DIRT, changes
+                fixture.solve_both(filled)
+                again, unchanged = fixture.plan(filled, findings=STANDING)
+                assert unchanged == filled, again
+
+                obstructed = changed_capture(fixture.site, filled, {freed: PLANKS})
+                stopped = fixture.solve(
+                    "abutment", "abutment", "roadfixture", obstructed, expect=1
+                )
+                (stop,) = stopped["report"]["stops"]
+                assert stop["reason"].startswith(
+                    "This block changed since the Saved solution was accepted."
+                ), stop
+                assert stop["box"] == {"min": list(freed), "max": list(freed)}, stop
+
+                fixture.design([], stations=[])
+                fixture.solve_both(filled)
+                changes, restored = fixture.plan(filled)
+                assert restored == pristine, changes
+                print("plant under a structure moved", way, "comes back whole:", plant)
+
+
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
 CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
@@ -2729,6 +2789,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_opening_through_cave_plants(runtime, site, road_jar)
             verify_structure_where_a_plant_was_cleared(runtime, site, road_jar)
             verify_plant_a_structure_splits(runtime, site, road_jar)
+            verify_structure_moved_over_a_plant(runtime, site, road_jar)
             verify_long_road(runtime, site, road_jar)
             verify_given_up_end(runtime, site, road_jar)
         verify_presentation(ae, site)
