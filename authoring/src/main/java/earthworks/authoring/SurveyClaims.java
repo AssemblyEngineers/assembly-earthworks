@@ -165,6 +165,11 @@ final class SurveyClaims {
     return !spillFormations.isEmpty();
   }
 
+  /// Every cell that a formation keeps open, in no order.
+  Set<Position> spillCells() {
+    return spillFormations.keySet();
+  }
+
   /// Whether a structure keeps this cell open for water to leave through.
   boolean spills(int x, int y, int z) {
     var claim = at(x, y, z);

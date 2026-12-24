@@ -79,6 +79,9 @@ final class SolveHistory {
   // Job-local membership keeps the first captured-state check separate from persisted history.
   private final Map<Long, Set<Integer>> currentWriteYByColumn = new HashMap<>();
   private final List<SourceGuard> sourceGuards = new ArrayList<>();
+  // The spill cells whose sources the game makes again. History reads them as air, so that the
+  // solve does for such a cell what it does for a dry one.
+  private Set<Cell> refilled = Set.of();
   // Cells that this solve empties, or leaves empty, in place of a part of a plant that could not
   // stand beside a structure.
   private final Set<Cell> heldBack = new HashSet<>();
@@ -668,11 +671,12 @@ final class SolveHistory {
     for (var placement : placements) {
       placementCells.add(placement.cell());
     }
+    var clears = new ArrayList<>(plantClears);
+    clears.addAll(openingClears);
+    refilled = refilledSpills(survey, new RefilledSpills.Written(rows, clears, placements));
     recordLayeredWrites(survey, rows, placementCells);
 
     // An exact placement can replace a cell of a cut. Store its final block after the cut.
-    var clears = new ArrayList<>(plantClears);
-    clears.addAll(openingClears);
     clears.replaceAll(removal -> removalOfStandingBlock(survey, removal));
     recordClears(survey, clears);
     recordPlacements(survey, placements);
@@ -926,23 +930,79 @@ final class SolveHistory {
     return cutAllows(rules, block) || block.startsWith("minecraft:") && Forest.organism(block);
   }
 
-  /// Whether a source that is not this element's original stands in a spill. A held cell takes no
-  /// guard, yet nothing else clears this one: the structure keeps the cell open and writes nothing
-  /// there, so water that an earlier design left would stay.
-  private boolean holdsOldSource(HistoryRules rules, Cell cell, BlockState original) {
+  /// The spill cells that hold a source which this solve would clear and the game would make again.
+  /// Every other source that the solve leaves stands from the start, those that it may not write
+  /// included.
+  private Set<Cell> refilledSpills(HistoryRules rules, RefilledSpills.Written written) {
+    var doubtful = new TreeSet<>(SolvedWriter.CELL_ORDER);
+    for (var at : ((Ground) rules).claims.spillCells()) {
+      var cell = Cell.fromWorldCoordinates((int) at.x(), (int) at.y(), (int) at.z());
+      boolean isCleared = written.at(cell).isPresent() || isRestoredToAir(rules, cell);
+      if (isCleared && WaterBodies.SOURCE.equals(capturedOrAir(cell))) {
+        doubtful.add(cell);
+      }
+    }
+    return RefilledSpills.among(
+        doubtful,
+        cell -> WaterBodies.SOURCE.equals(leftBySolve(rules, written, cell)),
+        cell ->
+            isSealing(rules, cell)
+                || RefilledSpills.solid(leftBySolve(rules, written, cell).block()));
+  }
+
+  /// Whether [#planRestorations] would put air back at a cell, should it hold old water.
+  private boolean isRestoredToAir(HistoryRules rules, Cell cell) {
+    var original = acceptedOriginals.saved(cell.x(), cell.y(), cell.z());
+    return original.isPresent()
+        && Ground.air(original.get().block())
+        && rules.permits(cell.x(), cell.y(), cell.z());
+  }
+
+  /// What a cell holds once the solve is applied. A structure's block wins a held cell, and a
+  /// sealing one is solid before it is built.
+  private BlockState leftBySolve(HistoryRules rules, RefilledSpills.Written written, Cell cell) {
+    var claim = rules.claim(cell.x(), cell.y(), cell.z());
+    if (held(rules, cell.x(), cell.y(), cell.z())) {
+      return isSealing(rules, cell) ? CLEAR : capturedOrAir(cell);
+    }
+    return written
+        .at(cell)
+        .or(() -> claim.map(ClaimColumn.Span::countsAs))
+        .or(() -> acceptedOriginals.saved(cell.x(), cell.y(), cell.z()))
+        .orElseGet(() -> capturedOrAir(cell));
+  }
+
+  private static boolean isSealing(HistoryRules rules, Cell cell) {
+    return rules.claim(cell.x(), cell.y(), cell.z()).filter(ClaimColumn.Span::sealing).isPresent();
+  }
+
+  /// The captured state, or air where the capture does not reach.
+  private BlockState capturedOrAir(Cell cell) {
+    try {
+      return job.state(cell.x(), cell.y(), cell.z());
+    } catch (IllegalStateException unknown) {
+      return CLEAR;
+    }
+  }
+
+  /// Whether old water stands in a spill. A held cell takes no guard, yet nothing else clears this
+  /// one: the structure keeps the cell open and writes nothing there, so a source that an earlier
+  /// design left would stay. A source that the game makes again reads as air here.
+  private boolean holdsOldSource(HistoryRules rules, Cell cell) {
     return rules.claim(cell.x(), cell.y(), cell.z()).filter(ClaimColumn.Span::spill).isPresent()
-        && WaterBodies.SOURCE.equals(capturedState(cell))
-        && !isOriginal(rules, original, WaterBodies.SOURCE);
+        && WaterBodies.SOURCE.equals(capturedState(cell));
   }
 
   /// Puts the air back where old water stands in a spill that this solve does not write. Ground
-  /// that belongs there stays out, since it would fill the spill.
+  /// that belongs there stays out, since it would fill the spill. Water stays where the earthwork
+  /// may not write, and stops nothing.
   private Optional<Restoration> clearOldSource(
       HistoryRules rules, Cell cell, BlockState original, Map.Entry<Integer, Write> record) {
-    if (!Ground.air(original.block()) || !holdsOldSource(rules, cell, original)) {
+    if (!Ground.air(original.block())
+        || !rules.permits(cell.x(), cell.y(), cell.z())
+        || !holdsOldSource(rules, cell)) {
       return Optional.empty();
     }
-    rules.verifyPermission(cell.x(), cell.y(), cell.z());
     record.setValue(new Write(original, WaterBodies.SOURCE));
     return Optional.of(new Restoration(cell, WaterBodies.SOURCE, original));
   }
@@ -954,8 +1014,7 @@ final class SolveHistory {
   /// held cell takes no guard, apart from a spill that [#holdsOldSource].
   private boolean needsGuard(
       HistoryRules rules, Cell cell, BlockState captured, boolean ordinaryAdmits) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    if (holdsOldSource(rules, cell, column.original(cell.y()))) {
+    if (holdsOldSource(rules, cell)) {
       return true;
     }
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
@@ -989,7 +1048,7 @@ final class SolveHistory {
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, BlockState target) {
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
     if (held(rules, cell.x(), cell.y(), cell.z())) {
-      return holdsOldSource(rules, cell, original)
+      return holdsOldSource(rules, cell)
           ? Optional.of(new SourceGuard(cell, WaterBodies.SOURCE))
           : Optional.empty();
     }
@@ -1213,8 +1272,12 @@ final class SolveHistory {
     return new IntactGround.Column(runs, new TreeMap<>());
   }
 
-  /// Locates missing state evidence at the cell that could not be read.
+  /// Locates missing state evidence at the cell that could not be read. A spill cell that the game
+  /// refills reads as air.
   private BlockState state(int x, int y, int z) {
+    if (refilled.contains(Cell.fromWorldCoordinates(x, y, z))) {
+      return CLEAR;
+    }
     BlockState captured;
     try {
       captured = job.state(x, y, z);
