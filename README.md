@@ -343,7 +343,9 @@ log. Capture that block and solve again.
 
 A dropped design gets the leaf back with its tree where the earthwork that felled the tree has
 the leaf in its own saved ground, which it also has where it filled or cut the empty cell since.
-Over a tree that somebody else felled, the cell stays empty.
+Over a tree that somebody else felled, the cell stays empty, unless an earthwork has filled or
+cut it since. That earthwork then has the leaf in its saved ground with nothing to hold it, and
+its solve stops once it would put the leaf back.
 
 A solver cannot ask which values a property takes, or whether a modded block can hold data. A
 target that is wrong in either way passes the solve and the plan refuses it. The Engine then
