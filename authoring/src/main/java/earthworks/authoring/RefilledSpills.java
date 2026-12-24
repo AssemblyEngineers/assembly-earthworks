@@ -5,6 +5,7 @@ import static earthworks.authoring.Ground.key;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -22,8 +23,8 @@ final class RefilledSpills {
   private RefilledSpills() {}
 
   /// The cells of `doubtful` that the water around them refills, out of the sources that would be
-  /// cleared otherwise. Each pass adds what the one before made possible, so the order of the cells
-  /// has no part in the answer.
+  /// cleared otherwise. A cell that refills can let its four sides and the cell above it refill, so
+  /// only those are looked at again, and the order of the cells has no part in the answer.
   ///
   /// @param isSourceLeft whether a cell outside `doubtful` holds a source after the solve
   /// @param isSolidLeft whether a cell outside `doubtful` holds a solid block after the solve
@@ -32,17 +33,24 @@ final class RefilledSpills {
     var refilled = new HashSet<Cell>();
     Predicate<Cell> isSource =
         cell -> doubtful.contains(cell) ? refilled.contains(cell) : isSourceLeft.test(cell);
-    boolean isGrowing = true;
-    while (isGrowing) {
-      isGrowing = false;
-      for (var cell : doubtful) {
-        if (refilled.contains(cell) || !isBetweenSources(cell, isSource)) {
-          continue;
+    var pending = new ArrayDeque<>(doubtful);
+    while (!pending.isEmpty()) {
+      var cell = pending.removeFirst();
+      if (refilled.contains(cell) || !isBetweenSources(cell, isSource)) {
+        continue;
+      }
+      var below = new Cell(cell.x(), cell.z(), cell.y() - 1);
+      if (isSource.test(below) || !doubtful.contains(below) && isSolidLeft.test(below)) {
+        refilled.add(cell);
+        for (int i = 0; i < Ground.DX.length; i++) {
+          var side = new Cell(cell.x() + Ground.DX[i], cell.z() + Ground.DZ[i], cell.y());
+          if (doubtful.contains(side)) {
+            pending.add(side);
+          }
         }
-        var below = new Cell(cell.x(), cell.z(), cell.y() - 1);
-        if (isSource.test(below) || !doubtful.contains(below) && isSolidLeft.test(below)) {
-          refilled.add(cell);
-          isGrowing = true;
+        var above = new Cell(cell.x(), cell.z(), cell.y() + 1);
+        if (doubtful.contains(above)) {
+          pending.add(above);
         }
       }
     }
