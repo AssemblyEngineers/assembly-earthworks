@@ -82,8 +82,9 @@ final class SolveHistory {
   // The spill cells whose sources the game makes again. History reads them as air, so that the
   // solve does for such a cell what it does for a dry one.
   private Set<Cell> refilled = Set.of();
-  // The cells left empty by an accepted write into which water now runs from a spill. History reads
-  // them as that air, so that the solve does for such a cell what it does for a dry one.
+  // The cells that an accepted write left or found empty, into which water now runs from a spill.
+  // History reads them as that air, so that the solve does for such a cell what it does for a dry
+  // one.
   private Set<Cell> running = Set.of();
   // Cells that this solve empties, or leaves empty, in place of a part of a plant that could not
   // stand beside a structure.
@@ -357,9 +358,10 @@ final class SolveHistory {
     return previous.target().equals(original) && !isOriginal(rules, original, previous.witnessed());
   }
 
-  /// Counts as this element's own result the flowing water in a cell that an accepted write left
-  /// empty, where its path leads back to a spill. This comes before every other read of the capture
-  /// at a tracked cell.
+  /// Counts as this element's own result the flowing water in a cell that an accepted write left or
+  /// found empty, where its path leads back to a spill. A write that no plan has applied still
+  /// records the air that its solve found, and water may run there since. This comes before every
+  /// other read of the capture at a tracked cell.
   private void findRunningWater(List<Formation.Claim> claims) {
     var spills = byColumn(claims.stream().filter(Formation.Claim::spill).toList());
     if (spills.isEmpty()) {
@@ -367,7 +369,9 @@ final class SolveHistory {
     }
     var flowing = new HashSet<Cell>();
     acceptedWrites.forEach((cell, write) -> {
-      if (Ground.air(write.target().block()) && waterLevel(cell) > RunningWater.SOURCE) {
+      boolean wasEmpty =
+          Ground.air(write.target().block()) || Ground.air(write.witnessed().block());
+      if (wasEmpty && waterLevel(cell) > RunningWater.SOURCE) {
         flowing.add(cell);
       }
     });
