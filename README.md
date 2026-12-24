@@ -323,21 +323,21 @@ block, or would cover only one block of a standing plant. When the structure unc
 of a plant and still covers the other, the cell becomes air, and the plant comes back once both
 are uncovered.
 
-A leaf is not put back where nothing would hold it. A structure can cover a leaf and move off it
-after the tree has been felled, by the earthwork that fits the structure or by anyone else. The
-game would let that leaf decay, and the Engine refuses a plan that writes it. So its cell gets
-air, and air takes the leaf's place as the original: the history keeps it, and the claim on the
-cell gives air back. The leaf comes back as before where it is persistent, or where a log, wood
-or stem holds it within six steps through leaves. That block may stand in the world, be put back
-by the same solve or be written by the structure. Where no captured block holds the leaf and the
-capture misses one that could, `finish` stops at the missing block. The Engine counts it as no
-log, and dropping the leaf could lose one that a log there holds. Capture that block and solve
-again.
+A leaf is not put back while nothing would hold it, as after the tree under it was felled: the
+game would let it decay, and the Engine refuses a plan that writes it. Snow or a plant on it,
+and a vine or glow lichen that holds on to nothing else, wait with it. The plan leaves those
+cells empty, their claims give air back and the history keeps the saved blocks. The first solve
+that finds a log, wood or stem within six steps through leaves puts the leaf back, whether that
+block stands in the world, is put back by the same solve or is written by the structure. An
+empty cell stays in the history until then. Any other block that comes into it is left alone,
+natural ground included, and a write of yours over that block makes it the cell's original.
 
-A person who drops the design still gets the leaf back with its tree, since the earthwork that
-felled the tree keeps both in its own saved ground. A structure with no such earthwork, over a
-tree that somebody else felled, leaves air. A vine that hung on that leaf and on nothing else
-then has no support, and the plan says so. Remove the vine in the world and capture again.
+Where a leaf would replace a block of the structure, no captured block holds it and the capture
+misses one that could, `finish` stops at the missing block, since the Engine counts it as no
+log. Capture that block and solve again.
+
+A dropped design gets the leaf back with its tree where the earthwork that felled the tree has
+the leaf in its own saved ground. Over a tree that somebody else felled, the cell stays empty.
 
 A solver cannot ask which values a property takes, or whether a modded block can hold data. A
 target that is wrong in either way passes the solve and the plan refuses it. The Engine then
@@ -685,8 +685,8 @@ it:
   clear, it gives that cell air. Not told, it puts the leaf back and the Engine refuses the
   plan. The call records nothing else, and the history does not restore a cleared block.
 - Moving your structure does not bring a felled tree back. Where you wrote a block over a log
-  or leaf, the history puts that one block back, unless it is a leaf that
-  [nothing would hold](#keep-the-ground-under-a-dependents-structure).
+  or leaf, the history puts that one block back. A leaf that
+  [nothing would hold](#keep-the-ground-under-a-dependents-structure) waits.
 - The block that the history puts back can land in a cell that has to stay clear. On every
   solve, where `originalBlock` at such a cell is vegetation and differs from the captured block,
   write air there through the history. That holds while your block stands in the cell, and

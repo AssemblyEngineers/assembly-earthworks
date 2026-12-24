@@ -36,6 +36,10 @@ import org.assemblyengine.extension.api.space.Position;
 /// structure never wrote: a write there takes the captured block as the original and replaces the
 /// record.
 ///
+/// A cell whose original would not stand is left empty, as [#finish()] describes. It stays tracked
+/// until a capture shows the original there or a later solve can put it back. While it waits for
+/// that, a block that comes into it is left alone.
+///
 /// A solver opens one per solve, tells it every cell it will write, and calls [#finish()] once. It
 /// then writes the returned restorations and source guards into its own payload, and returns
 /// [#encode(ByteBuffer)] of that payload as a store file of the same solution. The payload and the
@@ -81,6 +85,13 @@ public final class GroundHistory {
   }
 
   private static final BlockState AIR = new BlockState(Ground.AIR, Map.of());
+
+  // The plants that hold on to the faces of blocks, each face a property that is true where they
+  // do.
+  private static final String VINE = "minecraft:vine";
+  private static final Set<String> CLINGING = Set.of(VINE, "minecraft:glow_lichen");
+  // In the order of ForestCell#step.
+  private static final List<String> FACES = List.of("west", "east", "north", "south", "down", "up");
 
   /// Properties that the plan or the game sets on a standing block: how it joins its neighbors, the
   /// snow on it, its distance from a log, its redstone power, and whether a door or gate is open.
@@ -296,10 +307,12 @@ public final class GroundHistory {
   /// Records the writes and plans a restoration for every tracked cell that none of them claimed. A
   /// cell that already shows its original is released instead.
   ///
-  /// A leaf that would decay is not put back, since the Engine refuses a plan that writes one. That
-  /// is a leaf that is not persistent, with no log, wood or stem within six steps through leaves in
-  /// what the plan leaves standing, as where its tree was felled while the structure covered it.
-  /// Air becomes the original of its cell, for this solve and every later one.
+  /// A leaf that would decay is not put back yet, since the Engine refuses a plan that writes one.
+  /// That is a leaf that is not persistent, with no log, wood or stem within six steps through
+  /// leaves in what the plan leaves standing, as where its tree was felled while the structure
+  /// covered it. Snow or a plant on such a cell waits with it, as does a vine or lichen that holds
+  /// on to nothing else. Each cell is left empty and keeps its saved original, and the first solve
+  /// that finds something to hold the block puts it back.
   ///
   /// One half of a two-block plant cannot stand while the structure still covers the other. Its
   /// cell becomes air and stays tracked, and both halves come back once neither is covered.
@@ -307,8 +320,8 @@ public final class GroundHistory {
   /// @return the restorations and source guards for the solved payload
   /// @throws Refusal if a vacated cell may not be restored, or changed since the saved solution was
   ///   accepted, if a write places one half of a two-block block, or if one would leave half of a
-  ///   standing one. Also if no captured log holds up a leaf to put back and the capture misses a
-  ///   cell where one could be, with that cell as the box
+  ///   standing one. Also if a leaf would replace a block of this structure, no captured log holds
+  ///   it up and the capture misses a cell where one could be, with that cell as the box
   /// @throws IllegalStateException if called twice
   public Changes finish() {
     requireOpen();
@@ -324,7 +337,9 @@ public final class GroundHistory {
   /// saved from before the structure first wrote there.
   ///
   /// A vacated cell is not claimed once it has left the history or shows its original, or while its
-  /// record waits.
+  /// record waits. A cell that [#finish()] left empty is given back as air, which is what the plan
+  /// leaves there. An earthwork whose own saved ground has the leaf then puts it back itself once
+  /// it lets the cell go.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
@@ -338,7 +353,7 @@ public final class GroundHistory {
       throw new IllegalStateException("Finish the ground history before claiming its cells.");
     }
     for (var cell : history.trackedCells()) {
-      var original = history.originalState(rules, cell);
+      var original = history.isOwed(cell) ? AIR : history.originalState(rules, cell);
       if (writes.containsKey(cell)) {
         formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
       } else {
@@ -414,19 +429,20 @@ public final class GroundHistory {
     }
   }
 
-  /// Turns the restoration of a leaf that would decay, or of a lone half, into a removal. The leaf
-  /// is forgotten. The half keeps its cell in the history, so that the saved one is still there to
-  /// put back with the other one.
+  /// Turns the restoration of what would not stand, or of a lone half, into a removal. Either cell
+  /// stays in the history, so that the saved block is still there to put back later.
   private List<Restoration> restorations(
       List<SolvedWriter.Restoration> retired, Map<Cell, BlockState> planned) {
+    var unheld = unheld(retired, planned);
     var restorations = new ArrayList<Restoration>();
     for (var cell : retired) {
       var original = cell.original();
-      if (wouldDecay(cell.cell(), original, planned)) {
-        if (!history.forgetOriginal(rules, cell.cell())) {
+      if (unheld.contains(cell.cell())) {
+        history.owe(cell.cell());
+        original = AIR;
+        if (Ground.air(cell.predecessor().block())) {
           continue;
         }
-        original = AIR;
       } else if (isLoneHalf(cell.cell(), original, planned)) {
         history.record(rules, cell.cell(), AIR);
         original = AIR;
@@ -439,6 +455,70 @@ public final class GroundHistory {
     return restorations;
   }
 
+  /// The given-back cells that stay empty for now, for which `planned` takes air: leaves that would
+  /// decay, then what only those held. A cell that is empty already and may no longer be written
+  /// stays so too, since a plan owes it nothing that has to stop the solve.
+  private Set<Cell> unheld(List<SolvedWriter.Restoration> retired, Map<Cell, BlockState> planned) {
+    var unheld = new HashSet<Cell>();
+    // These first, so that no leaf counts on one of them to hold it.
+    for (var cell : retired) {
+      if (Ground.air(cell.predecessor().block()) && !rules.permits(position(cell.cell()))) {
+        unheld.add(cell.cell());
+        planned.put(cell.cell(), AIR);
+      }
+    }
+    for (var cell : retired) {
+      if (!unheld.contains(cell.cell()) && wouldDecay(cell.cell(), cell.original(), planned)) {
+        unheld.add(cell.cell());
+        planned.put(cell.cell(), AIR);
+      }
+    }
+    // A vine hangs from the vine above it, so one that goes can take more with it.
+    for (boolean grew = !unheld.isEmpty(); grew; ) {
+      grew = false;
+      for (var cell : retired) {
+        if (!unheld.contains(cell.cell())
+            && losesItsHold(cell.cell(), cell.original(), unheld, planned)) {
+          unheld.add(cell.cell());
+          planned.put(cell.cell(), AIR);
+          grew = true;
+        }
+      }
+    }
+    return unheld;
+  }
+
+  /// Whether what held a block up is among the cells that stay empty: the cell below snow or a
+  /// plant, or every face that a vine or lichen holds on to.
+  private boolean losesItsHold(
+      Cell at, BlockState original, Set<Cell> unheld, Map<Cell, BlockState> planned) {
+    if (!CLINGING.contains(original.block())) {
+      return GroundCover.stands(original.block())
+          && unheld.contains(new Cell(at.x(), at.z(), at.y() - 1));
+    }
+
+    boolean isVine = VINE.equals(original.block());
+    var from = new ForestCell(at.x(), at.y(), at.z());
+    boolean lost = false;
+    for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
+      boolean isFace = "true".equals(original.properties().get(FACES.get(direction)));
+      // A vine also hangs from a vine above it, whatever its faces.
+      if (!isFace && !(isVine && direction == Forest.UP)) {
+        continue;
+      }
+      var next = from.step(direction);
+      if (unheld.contains(new Cell(next.x(), next.z(), next.y()))) {
+        lost = true;
+        continue;
+      }
+      var there = standing(next, planned);
+      if (there == null || (isFace ? !Ground.air(there) : VINE.equals(there))) {
+        return false;
+      }
+    }
+    return lost;
+  }
+
   /// Whether a leaf to put back would decay in what the plan leaves standing.
   private boolean wouldDecay(Cell at, BlockState original, Map<Cell, BlockState> planned) {
     if (!Forest.vanillaLeaf(original.block())
@@ -447,9 +527,10 @@ public final class GroundHistory {
     }
     var support =
         Forest.support(new ForestCell(at.x(), at.y(), at.z()), next -> standing(next, planned));
-    // The Engine counts an unknown cell as no log, so putting the leaf back could leave a plan that
-    // it refuses. Forgetting it could lose a leaf whose log stands just past the capture.
-    if (support.missed().isPresent()) {
+    // The Engine counts an unknown cell as no log, so the plan that takes the structure's block
+    // away cannot write the leaf, and a log there would hold it once captured. An empty cell
+    // changes nothing by staying so, and stops nothing.
+    if (support.missed().isPresent() && !Ground.air(history.capturedState(at).block())) {
       var missed = support.missed().get();
       throw new Refusal(
           "The leaves to put back at X "
@@ -561,6 +642,11 @@ public final class GroundHistory {
     @Override
     public void verifyPermission(int x, int y, int z) {
       verifyPermission(new Position(x, y, z));
+    }
+
+    boolean permits(Position at) {
+      return Ground.contains(bounds, at.x(), at.y(), at.z())
+          && protectedBoxes.stream().noneMatch(box -> Ground.contains(box, at.x(), at.y(), at.z()));
     }
 
     void verifyPermission(Position at) {

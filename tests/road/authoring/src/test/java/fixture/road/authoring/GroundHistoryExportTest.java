@@ -373,9 +373,13 @@ final class GroundHistoryExportTest {
   @Nested
   class Leaves {
     private final Position covered = new Position(5, -59, 6);
-    // Off the structure's row, so that no write reads the column of the trunk.
+    // Off the structure's row, so that a write does not reach the trunk's column.
     private final Position beside = new Position(5, -59, 7);
     private final Position trunk = new Position(5, -59, 8);
+    private final Position above = new Position(5, -58, 6);
+    // VINE holds on to the block east of it.
+    private final Position vine = new Position(4, -59, 6);
+    private final BlockState snow = new BlockState("minecraft:snow", Map.of("layers", "1"));
 
     private BlockState leaf(boolean persistent) {
       return new BlockState(
@@ -388,9 +392,13 @@ final class GroundHistoryExportTest {
 
     private void cover(BlockState original) {
       world.put(covered, original);
+      grow();
+      apply(accept(BRICKS, covered), BRICKS);
+    }
+
+    private void grow() {
       world.put(beside, leaf(false));
       world.put(trunk, TRUNK);
-      apply(accept(BRICKS, covered), BRICKS);
     }
 
     private void fell() {
@@ -409,41 +417,170 @@ final class GroundHistoryExportTest {
       return history.finish().restorations().getFirst();
     }
 
-    @Test
-    void leafWhoseTreeIsGoneIsGivenBackAsAirUntilTheCellIsEmpty() {
+    /// The structure has moved off a leaf whose tree is gone, and the plan has run.
+    private void leaveOwed() {
       cover(leaf(false));
       fell();
-      var air = new Restoration(covered, BRICKS, AIR);
+      apply(accept(movedOff()), BRICKS);
+    }
+
+    private List<Formation.Claim> claimsAfter(Position owed) {
+      return List.of(
+          claim(owed, AIR, Formation.Holding.GIVING_BACK),
+          claim(EAST, DIRT, Formation.Holding.HELD));
+    }
+
+    @Test
+    void leafThatNothingHoldsLeavesAirAndComesBackWithItsTree() {
+      cover(leaf(false));
+      fell();
 
       var history = movedOff();
       var changes = history.finish();
 
-      assertEquals(List.of(air), changes.restorations());
-      assertEquals(
-          List.of(
-              claim(covered, AIR, Formation.Holding.GIVING_BACK),
-              claim(EAST, DIRT, Formation.Holding.HELD)),
-          claims(history));
+      assertEquals(List.of(new Restoration(covered, BRICKS, AIR)), changes.restorations());
+      assertEquals(claimsAfter(covered), claims(history));
       assertEquals(changes, accept(movedOff()));
-      assertEquals(changes.restorations(), accept(movedOff()).restorations());
 
       apply(changes, BRICKS);
-      assertEquals(List.of(), accept(movedOff()).restorations());
+      for (int solve = 0; solve < 3; solve++) {
+        var waiting = movedOff();
+        assertEquals(List.of(), accept(waiting).restorations());
+        assertEquals(claimsAfter(covered), claims(waiting));
+      }
+
+      grow();
+      var back = accept(movedOff());
+      assertEquals(List.of(new Restoration(covered, AIR, leaf(false))), back.restorations());
+      apply(back, BRICKS);
       assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(finished(EAST)));
     }
 
-    /// An earthwork that fits the structure fills the cell before it is solved again.
+    /// An earthwork's fill, a player's block, weather, a plant and another tree's leaf.
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+          "minecraft:dirt",
+          "minecraft:oak_planks",
+          "minecraft:snow",
+          "minecraft:grass",
+          "minecraft:birch_leaves"
+        })
+    void blockThatComesToAnOwedCellIsLeftAloneAndTheLeafStaysOwed(String block) {
+      leaveOwed();
+      world.put(covered, state(block));
+
+      var history = movedOff();
+
+      assertEquals(List.of(), accept(history).restorations());
+      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
+
+      world.put(covered, AIR);
+      grow();
+      assertEquals(leaf(false), givenBack(movedOff()).original());
+    }
+
+    /// The plan that emptied the cell filled it in the same run, so no solve saw it empty.
     @Test
-    void groundPutWhereALeafWasForgottenIsNoChangeOfTheStructures() {
+    void structureBlockThatReplacesAFillOnAnOwedCellIsLeftAlone() {
       cover(leaf(false));
       fell();
-      apply(accept(movedOff()), BRICKS);
+      accept(movedOff());
       world.put(covered, DIRT);
+      accept(movedOff());
+      world.put(covered, BRICKS);
+
+      assertEquals(List.of(), movedOff().finish().restorations());
+    }
+
+    @Test
+    void structureCanBuildOverAnOwedCellAndStillOwesItsLeaf() {
+      leaveOwed();
+      apply(accept(BRICKS, covered), BRICKS);
+      grow();
+
+      assertEquals(new Restoration(covered, BRICKS, leaf(false)), givenBack(movedOff()));
+    }
+
+    /// A draft that was accepted and never planned loses nothing.
+    @Test
+    void leafThatNeverMovedComesBackAfterASolveThatWasNotPlanned() {
+      cover(leaf(false));
+      var draft = movedOff();
+      draft.write(trunk, BRICKS);
+      draft.write(beside, BRICKS);
+      assertEquals(AIR, accept(draft).restorations().getFirst().original());
+
+      assertEquals(leaf(false), givenBack(movedOff()).original());
+    }
+
+    /// The structure steps from the first leaf to the second, which alone holds the first.
+    @Test
+    void leafHeldThroughACoveredLeafComesBackWithThatOne() {
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, covered), BRICKS);
+      var step = accept(BRICKS, beside);
+      assertEquals(List.of(new Restoration(covered, BRICKS, AIR)), step.restorations());
+      apply(step, BRICKS);
+
+      var changes = movedOff().finish();
+
+      assertEquals(
+          List.of(
+              new Restoration(covered, AIR, leaf(false)),
+              new Restoration(beside, BRICKS, leaf(false))),
+          changes.restorations());
+    }
+
+    @Test
+    void owedCellThatMayNoLongerBeWrittenStopsNothing() {
+      leaveOwed();
+      grow();
+      protections.add(new Box(covered, covered));
 
       var history = movedOff();
 
       assertEquals(List.of(), history.finish().restorations());
-      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
+      assertEquals(claimsAfter(covered), claims(history));
+    }
+
+    @Test
+    void snowAndVinesThatOnlyTheLeafHeldWaitForItToo() {
+      var below = new Position(4, -60, 6);
+      world.put(above, snow);
+      world.put(vine, VINE);
+      world.put(below, VINE);
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, below, vine, covered, above), BRICKS);
+      fell();
+
+      var gone = accept(movedOff());
+
+      assertEquals(
+          List.of(AIR, AIR, AIR, AIR),
+          gone.restorations().stream().map(Restoration::original).toList());
+      apply(gone, BRICKS);
+      grow();
+      assertEquals(
+          List.of(VINE, VINE, leaf(false), snow),
+          movedOff().finish().restorations().stream().map(Restoration::original).toList());
+    }
+
+    @Test
+    void vineThatAnotherBlockHoldsComesBack() {
+      var both = with(VINE, "west", "true");
+      world.put(vine, both);
+      world.put(new Position(3, -59, 6), STONE);
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, vine, covered), BRICKS);
+      fell();
+
+      assertEquals(
+          List.of(both, AIR),
+          movedOff().finish().restorations().stream().map(Restoration::original).toList());
     }
 
     @Test
@@ -467,7 +604,6 @@ final class GroundHistoryExportTest {
       world.put(trunk, state(log));
 
       assertEquals(leaf(false), givenBack(movedOff()).original());
-      assertTrue(trackedReads.contains(trunk), "the log is an input of the solve");
     }
 
     /// The Engine lets a leaf decay seven steps from a log.
@@ -528,18 +664,26 @@ final class GroundHistoryExportTest {
       assertThrows(IllegalStateException.class, () -> history.noteRemoval(beside));
     }
 
-    /// A structure that wrote air to keep the cell clear leaves nothing to restore.
     @Test
-    void forgottenLeafInAnEmptyCellNeedsNoRestoration() {
+    void writeCountsOverARemovalNotedAtItsCell() {
       cover(leaf(false));
-      apply(accept(AIR, covered), AIR);
-      world.put(covered, AIR);
       fell();
-
       var history = movedOff();
+      history.noteRemoval(beside);
+      history.write(beside, TRUNK);
 
-      assertEquals(List.of(), history.finish().restorations());
-      assertEquals(List.of(claim(EAST, DIRT, Formation.Holding.HELD)), claims(history));
+      assertEquals(leaf(false), givenBack(history).original());
+    }
+
+    @Test
+    void restorationCountsOverARemovalNotedAtItsCell() {
+      world.put(covered, leaf(false));
+      world.put(beside, TRUNK);
+      apply(accept(BRICKS, covered, beside), BRICKS);
+      var history = movedOff();
+      history.noteRemoval(beside);
+
+      assertEquals(leaf(false), givenBack(history).original());
     }
 
     @Test
@@ -562,9 +706,17 @@ final class GroundHistoryExportTest {
     }
 
     @Test
+    void captureThatMissesACellNearAnOwedCellStopsNothing() {
+      leaveOwed();
+      uncaptured.add(above);
+
+      assertEquals(List.of(), movedOff().finish().restorations());
+    }
+
+    @Test
     void cellThatTheCaptureMissesStopsNothingWhereALogHoldsTheLeaf() {
       cover(leaf(false));
-      uncaptured.add(new Position(5, -58, 6));
+      uncaptured.add(above);
 
       assertEquals(leaf(false), givenBack(movedOff()).original());
     }
