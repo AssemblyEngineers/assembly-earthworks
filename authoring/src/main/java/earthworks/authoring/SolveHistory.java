@@ -299,18 +299,10 @@ final class SolveHistory {
         if (!isOriginal(rules, original, captured)) {
           if (isOriginal(rules, record.witnessed(), captured)
               || isMeltedOff(original, captured, record)
-              || owed && Ground.air(captured.block())) {
+              || owed
+                  && (Ground.air(captured.block())
+                      || keepsOwedHalf(rules, column, previous, cell, captured))) {
             continue;
-          }
-          if (owed && GroundCover.halfOfPlant(original)) {
-            if (cutAllows(rules, captured.block())) {
-              previous.setValue(owedRecord(CLEAR));
-              filled.add(cell);
-              continue;
-            }
-            if (isOtherHalfWritten(column, cell, original)) {
-              continue;
-            }
           }
           if (owed || !cutAllows(rules, captured.block())) {
             waiting.put(cell, new Waiting(column, owed ? owedRecord(CLEAR) : record));
@@ -324,13 +316,28 @@ final class SolveHistory {
     }
   }
 
-  /// Whether the accepted solution wrote over the other half of a plant, which the structure then
-  /// still covers. A half that it let go along with this one is owed too, since neither half stands
-  /// alone.
-  private static boolean isOtherHalfWritten(
-      IntactGround.Column column, Cell cell, BlockState half) {
-    var record = column.writes().get(GroundHistory.otherHalf(cell, half).orElseThrow().y());
-    return record != null && !isMarkedOwed(record);
+  /// Whether the record of an owed cell stays where it is for being half of a plant, over a block
+  /// that is neither air nor its original. Natural ground marks the cell filled. Any other block
+  /// keeps the record while the accepted solution wrote over the other half, which the structure
+  /// then still covers: a half that it let go along with this one is owed too, since neither half
+  /// stands alone.
+  private boolean keepsOwedHalf(
+      HistoryRules rules,
+      IntactGround.Column column,
+      Map.Entry<Integer, Write> previous,
+      Cell cell,
+      BlockState captured) {
+    var half = column.original(cell.y());
+    if (!GroundCover.halfOfPlant(half)) {
+      return false;
+    }
+    if (cutAllows(rules, captured.block())) {
+      previous.setValue(owedRecord(CLEAR));
+      filled.add(cell);
+      return true;
+    }
+    var other = column.writes().get(GroundHistory.otherHalf(cell, half).orElseThrow().y());
+    return other != null && !isMarkedOwed(other);
   }
 
   /// Whether [#judgePendingRestorations] found natural ground over an owed plant here.
@@ -1154,14 +1161,11 @@ final class SolveHistory {
       while (writes.hasNext()) {
         var previous = writes.next();
         int y = previous.getKey();
-        if (currentWrites != null && currentWrites.contains(y)) {
+        var cell = Cell.fromWorldCoordinates(x, y, z);
+        if (isLeftAlone(currentWrites, cell)) {
           continue;
         }
         var original = column.original(y);
-        var cell = Cell.fromWorldCoordinates(x, y, z);
-        if (filled.contains(cell)) {
-          continue;
-        }
         // A structure holds this cell, so putting the original back would take its block. The entry
         // stays as it is, which keeps the saved original until the structure gives the cell back or
         // the block is gone without a claim. Old water in a spill still goes, where air is what
@@ -1209,6 +1213,11 @@ final class SolveHistory {
       }
     }
     return List.copyOf(restorations);
+  }
+
+  /// Whether this solve writes the cell, or leaves the ground that fills its owed plant.
+  private boolean isLeftAlone(Set<Integer> currentWrites, Cell cell) {
+    return filled.contains(cell) || currentWrites != null && currentWrites.contains(cell.y());
   }
 
   /// Whether a record that this solve does not write is done. A claim that holds or gives back the
