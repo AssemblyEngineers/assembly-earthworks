@@ -22,6 +22,9 @@ final class GroundCover {
           "lily_pad",
           "spore_blossom");
 
+  private static final Set<String> HANGING =
+      Set.of("cave_vines", "cave_vines_plant", "hanging_roots", "spore_blossom");
+
   private GroundCover() {}
 
   /// Whether the block is a plant or snow that the game breaks without the block below it.
@@ -29,6 +32,11 @@ final class GroundCover {
     return block.startsWith("minecraft:")
         && Forest.foliage(block)
         && !NOT_STANDING.contains(shortId(block));
+  }
+
+  /// Whether the block is a plant that hangs from the block above it.
+  static boolean hangs(String block) {
+    return block.startsWith("minecraft:") && HANGING.contains(shortId(block));
   }
 
   /// Whether the block is a layer of snow, which marks the grass under it.

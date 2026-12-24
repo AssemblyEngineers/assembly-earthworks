@@ -682,6 +682,143 @@ final class GroundHistoryExportTest {
           movedOff().finish().restorations().stream().map(Restoration::original).toList());
     }
 
+    /// What rests on the structure's block, or clings to it, apart from the plan.
+    private void standByTheCell(String thing) {
+      var lichen = new BlockState("minecraft:glow_lichen", VINE.properties());
+      switch (thing) {
+        case "snow above" -> world.put(above, snow);
+        case "vine beside" -> world.put(vine, VINE);
+        case "lichen beside" -> world.put(vine, lichen);
+        case "vine below, on its top face" ->
+            world.put(new Position(5, -60, 6), with(with(VINE, "east", "false"), "up", "true"));
+        default -> world.put(new Position(5, -60, 6), state("minecraft:hanging_roots"));
+      }
+    }
+
+    /// Air there would strand it, and the Engine refuses such a plan.
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+          "snow above",
+          "vine beside",
+          "lichen beside",
+          "vine below, on its top face",
+          "roots below"
+        })
+    void savedLeafGoesBackWhereAirWouldStrandWhatStandsByTheCell(String thing) {
+      cover(leaf(false));
+      standByTheCell(thing);
+      fell();
+
+      assertEquals(new Restoration(covered, BRICKS, leaf(false)), givenBack(movedOff()));
+    }
+
+    /// A vine on another face as well, one that faces the other way and one that hangs on nothing.
+    @ParameterizedTest
+    @ValueSource(strings = {"east west", "west", "north"})
+    void savedLeafWaitsBesideAVineThatItsAirDoesNotStrand(String faces) {
+      cover(leaf(false));
+      var hung = with(with(VINE, "east", "false"), "north", "false");
+      for (var face : faces.split(" ")) {
+        hung = with(hung, face, "true");
+      }
+      world.put(vine, hung);
+      world.put(new Position(3, -59, 6), STONE);
+      fell();
+
+      assertEquals(AIR, givenBack(movedOff()).original());
+    }
+
+    @Test
+    void savedLeafWaitsWhereThePlanRemovesTheVineBesideIt() {
+      cover(leaf(false));
+      world.put(vine, VINE);
+      fell();
+      var history = movedOff();
+      history.noteRemoval(vine);
+
+      assertEquals(AIR, givenBack(history).original());
+    }
+
+    /// The snow cell waits with the leaf under it, unless its own air would strand the vine on it.
+    @Test
+    void snowThatWouldWaitGoesBackWhereAirWouldStrandAVine() {
+      var hung = new Position(4, -58, 6);
+      world.put(above, snow);
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, covered, above), BRICKS);
+      world.put(hung, VINE);
+      fell();
+
+      var restorations = movedOff().finish().restorations();
+
+      assertEquals(List.of(AIR, snow), restorations.stream().map(Restoration::original).toList());
+    }
+
+    /// Snow on the covered leaf, which is felled and left owed with it.
+    private void leaveOwedWithSnow() {
+      world.put(above, snow);
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, covered, above), BRICKS);
+      fell();
+      apply(accept(movedOff()), BRICKS);
+    }
+
+    /// Another element has built in the leaf's cell, and the snow must not come back onto that.
+    @Test
+    void owedSnowStaysOwedWhileAnotherBlockHasTheCellUnderIt() {
+      leaveOwedWithSnow();
+      world.put(covered, PLANKS);
+      grow();
+
+      var history = movedOff();
+
+      assertEquals(List.of(), accept(history).restorations());
+      assertEquals(
+          List.of(
+              claim(above, snow, Formation.Holding.OWED),
+              claim(EAST, DIRT, Formation.Holding.HELD)),
+          claims(history));
+
+      world.put(covered, AIR);
+      assertEquals(
+          List.of(leaf(false), snow),
+          movedOff().finish().restorations().stream().map(Restoration::original).toList());
+    }
+
+    @Test
+    void owedSnowStaysOwedOverTheStructuresOwnBlock() {
+      leaveOwedWithSnow();
+      grow();
+      apply(accept(BRICKS, covered), BRICKS);
+
+      var history = open();
+      history.write(covered, BRICKS);
+
+      assertEquals(List.of(), history.finish().restorations());
+    }
+
+    @Test
+    void owedVineComesBackOnlyOntoABlockThatItHungOn() {
+      world.put(vine, VINE);
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, vine, covered), BRICKS);
+      fell();
+      apply(accept(movedOff()), BRICKS);
+      world.put(covered, PLANKS);
+
+      assertEquals(List.of(), accept(movedOff()).restorations());
+
+      world.put(covered, AIR);
+      grow();
+      assertEquals(
+          List.of(VINE, leaf(false)),
+          movedOff().finish().restorations().stream().map(Restoration::original).toList());
+    }
+
     @Test
     void persistentLeafComesBackWithoutATree() {
       cover(leaf(true));

@@ -333,23 +333,29 @@ block stands in the world, is put back by the same solve or is written by the st
 empty cell stays in the history until then. Any other block that comes into it is left alone,
 natural ground included, and a write of yours over that block makes it the cell's original.
 
-Where the structure's block at the cell is itself a log, wood or stem, and air in its place
-would strand another leaf that it holds now, the leaf goes back all the same. The Engine refuses
-that plan too, unless another element of the site puts a log back in it, which then holds both.
+Such a block goes back all the same where air in its place would strand something that stands
+now: a leaf that the structure's log there holds, a vine or glow lichen that clings to the
+structure's block, or a plant or snow that stands on it or hangs from it. The Engine refuses a
+plan that strands one. It may refuse the leaf that goes back too, unless another element of the
+site puts a log back in the same plan.
+
+A plant, snow or vine that waited comes back only onto a block that it stood on. Where another
+block has taken the cell of the leaf under it, such as another structure's, it stays owed until
+the leaf is back.
 
 Where a leaf would replace a block of the structure, no captured block holds it and the capture
 misses one that could, `finish` stops at the missing block, since the Engine counts it as no
 log. Capture that block and solve again.
 
 A dropped design gets the leaf back with its tree where the earthwork that felled the tree has
-the leaf in its own saved ground, which it also has where it filled or cut the empty cell while
-a log [would still hold it](#claim-the-cells-a-structure-holds). A leaf whose log comes back
-only after the earthwork filled the cell stays away. Over a tree that somebody else felled, the
-cell stays empty.
+the leaf in its own saved ground. A leaf, vine or snow that is owed when an earthwork first
+covers its cell [stays away](#claim-the-cells-a-structure-holds). Over a tree that somebody else
+felled, the cell stays empty.
 
 Each solve sees only what it removes itself. Where the log is still under another element's
 block when a leaf is judged, as when both are dropped in one round, the leaf stays air. Solve
-the site again and it comes back.
+the site again and it comes back. It does not where the structure wrote a log of its own into a
+cell that the earthwork had felled: the structure saved air there, so it sees no log to come.
 
 A solver cannot ask which values a property takes, or whether a modded block can hold data. A
 target that is wrong in either way passes the solve and the plan refuses it. The Engine then
@@ -426,12 +432,14 @@ The earthwork that fits the formation treats them as follows.
 - It surveys a claimed cell as its original block, and an owed one as air. Where its own saved
   ground already has an original for the cell it uses that one, since the structure may have
   been solved over the earthwork's fill.
-- It plans an owed cell as one given back that held air. Where it starts to track the cell, it
-  saves the block that the claim names, so that it puts that block back once it lets the cell
-  go, since the structure cannot while another block is there. A leaf it saves only if that
-  leaf would hold at that moment, with every other claimed cell counted as its original and
-  every cell of its saved ground as saved. Otherwise it saves air, and the leaf is not put
-  back. The claim releases nothing that the saved ground already has.
+- It plans an owed cell as one given back that held air, and where it starts to track the cell
+  it saves air too. A block that is owed when the earthwork first covers its cell therefore
+  stays away, whether it is a leaf, a vine or snow, and also where a log would hold the leaf.
+  The claim releases nothing that the saved ground already has.
+- At a cell being given back whose block it has in its own saved ground, and where that block
+  is a leaf that decays without a log, a vine, glow lichen, a plant or snow, it keeps its record
+  until the capture shows the block, and neither writes nor restores the cell. A structure can
+  come to owe such a block before its plan has run, and the earthwork then puts it back.
 - It keeps its ordinary writes at held cells. Where the structure's blocks win them, the plan
   skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
 - At a cell being given back it guards its write against the block that stands there, even air

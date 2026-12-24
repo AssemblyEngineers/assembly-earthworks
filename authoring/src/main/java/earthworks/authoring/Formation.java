@@ -74,9 +74,8 @@ public final class Formation {
     /// replaces them.
     GIVING_BACK,
     /// The structure let these cells go and the plan leaves air in them, but its history still owes
-    /// each the original, to put back later. The earthwork plans such a cell as air. Only where it
-    /// starts to track the cell does it save the original, and not a leaf that nothing would hold
-    /// then.
+    /// each the original, to put back later. The earthwork plans such a cell as air, and where it
+    /// starts to track the cell it saves air too, whatever the block is.
     OWED
   }
 
@@ -193,8 +192,7 @@ public final class Formation {
     ///
     /// The arguments are those of `hold`. A cell that is also held is held, and one that is also
     /// given back is owed. Where another formation that the earthwork fits holds or gives back the
-    /// cell, its claim counts instead, whatever original it names. Where another owes the cell
-    /// another original, the earthwork saves air there.
+    /// cell, its claim counts instead, whatever original it names.
     ///
     /// @throws IllegalArgumentException as `hold` does
     public Builder owe(int x, int z, int fromY, int toY, BlockState original) {

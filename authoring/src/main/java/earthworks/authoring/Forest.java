@@ -13,12 +13,12 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import org.assemblyengine.extension.api.space.BlockState;
 
 /// Collects captured vegetation, then partitions it once into trunks and their assigned crowns.
 final class Forest {
   static final int FACE_NEIGHBOURS = 6;
   static final int LEAF_SUPPORT_DISTANCE = 6;
+  static final int DOWN = 4;
   static final int UP = 5;
   static final int MAX_TREE_CELLS = 2_500;
   static final int MAX_CLEAR_REACH = 24;
@@ -60,7 +60,7 @@ final class Forest {
         case 1 -> new ForestCell(x + 1, y, z);
         case 2 -> new ForestCell(x, y, z - 1);
         case 3 -> new ForestCell(x, y, z + 1);
-        case 4 -> new ForestCell(x, y - 1, z);
+        case DOWN -> new ForestCell(x, y - 1, z);
         case UP -> new ForestCell(x, y + 1, z);
         default ->
             throw new IllegalArgumentException("unknown vegetation face direction " + direction);
@@ -126,11 +126,6 @@ final class Forest {
   /// Whether a block holds leaves up as a log does, which wood, stripped logs and stems do too.
   static boolean supportsLeaves(String block) {
     return block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block));
-  }
-
-  /// Whether a state is a leaf that decays without a log.
-  static boolean needsALog(BlockState state) {
-    return vanillaLeaf(state.block()) && !"true".equals(state.properties().get("persistent"));
   }
 
   /// The leaves within the support distance of a cell, counted through leaves. A change at the cell

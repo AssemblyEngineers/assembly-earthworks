@@ -534,7 +534,7 @@ final class ClaimedCellsTest {
     /// Leaves, a plant and snow, which a survey would otherwise read in three different ways.
     @ParameterizedTest
     @ValueSource(strings = {LEAF_BLOCK, "minecraft:grass", "minecraft:snow"})
-    void plannedAsACellGivenBackAsAirAndSavedAsItsOriginal(String block) throws Exception {
+    void plannedAndSavedAsACellGivenBackAsAir(String block) throws Exception {
       var saved = block.equals(LEAF_BLOCK) ? LEAVES : originalState(block);
       world.captureBlock(FILLED, BRICKS);
       fit(platform(7).giveBack(5, 5, 6, 6, AIR));
@@ -545,7 +545,7 @@ final class ClaimedCellsTest {
 
       assertArrayEquals(bytes(givenBack), bytes(owed));
       assertEquals(AIR, savedOriginal(givenBack, FILLED));
-      assertEquals(saved, savedOriginal(owed, FILLED));
+      assertEquals(AIR, savedOriginal(owed, FILLED));
     }
 
     /// The structure's block has yet to go, so the Engine is asked what its going strands.
@@ -560,7 +560,7 @@ final class ClaimedCellsTest {
     }
 
     @Test
-    void fillGivesTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
+    void fillDoesNotGiveTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
       fit(platform(7).owe(5, 5, 6, 6, LEAVES));
       var filled = solved(world.solve());
       world.apply(filled).forEach(world::captureBlock);
@@ -569,12 +569,12 @@ final class ClaimedCellsTest {
 
       var removed = solved(world.solve());
 
-      assertEquals(LEAF_BLOCK, world.apply(removed).get(FILLED));
+      assertEquals(Ground.AIR, world.apply(removed).get(FILLED));
     }
 
     /// The structure's record waits under the first fill, so the second earthwork gets no claim.
     @Test
-    void cellThatASecondEarthworkFillsComesBackOnceBothLetGo() throws Exception {
+    void cellThatASecondEarthworkFillsIsLeftEmptyOnceBothLetGo() throws Exception {
       fit(platform(7).owe(5, 5, 6, 6, LEAVES));
       var first = solved(world.solve());
       var firstFill = world.apply(first);
@@ -597,7 +597,7 @@ final class ClaimedCellsTest {
       var removed = solved(world.solve());
 
       assertEquals("minecraft:dirt", world.block(5, 6, 5));
-      assertEquals(LEAF_BLOCK, world.apply(removed).get(FILLED));
+      assertEquals(Ground.AIR, world.apply(removed).get(FILLED));
     }
 
     /// A claim that names the original of a record would release it, and the fill would stay.
@@ -637,99 +637,99 @@ final class ClaimedCellsTest {
             "minecraft:oak_leaves",
             Map.of("distance", "1", "persistent", "false", "waterlogged", "false"));
 
-    private static final String LOG = "minecraft:oak_log";
-
-    private void assertComesBackOnceTheEarthworkLetsGo(Solution filled) throws Exception {
-      assertEquals(DECAYING, savedOriginal(filled, FILLED));
-      world.apply(filled).forEach(world::captureBlock);
-      world.acceptProposal(filled);
-      world.fitNothing();
-
-      var removed = solved(world.solve());
-
-      assertEquals(LEAF_BLOCK, world.apply(removed).get(FILLED));
-    }
-
-    @Test
-    void leafThatALogHoldsIsSavedAndComesBack() throws Exception {
-      world.captureBlock(6, 6, 5, LOG);
-      fit(Formation.builder().column(5, 5, 6, 3).owe(5, 5, 6, 6, DECAYING));
-
-      var filled = solved(world.solve());
-
-      assertFalse(tracked(filled, new Position(6, 6, 5)));
-      assertComesBackOnceTheEarthworkLetsGo(filled);
-    }
-
-    /// The tree was felled under the structure, so the earthwork has nothing to put the leaf back
-    /// beside. The Engine would refuse a plan that wrote it.
-    @Test
-    void leafThatNothingHoldsIsSavedAsAirAndIsNotPutBack() throws Exception {
-      fit(platform(7).owe(5, 5, 6, 6, DECAYING));
-      var filled = solved(world.solve());
-      assertEquals(AIR, savedOriginal(filled, FILLED));
-      world.apply(filled).forEach(world::captureBlock);
-      world.acceptProposal(filled);
-      world.fitNothing();
-
-      var removed = solved(world.solve());
-
-      assertEquals(Ground.AIR, world.apply(removed).get(FILLED));
-    }
-
-    /// The walk goes on through the owed leaf beside it and reaches a column that the capture
-    /// misses. That says nothing about a log there, and is no reason to stop.
-    @Test
-    void leafThatOnlyACellPastTheCaptureCouldHoldIsSavedAsAir() throws Exception {
-      world.omitCapturedColumn(11, 5);
-      fit(
-          Formation.builder()
-              .column(9, 5, 6, 3)
-              .owe(9, 5, 6, 6, DECAYING)
-              .owe(10, 5, 6, 6, DECAYING));
-
-      var filled = solved(world.solve());
-
-      assertEquals(AIR, savedOriginal(filled, new Position(9, 6, 5)));
-    }
-
-    /// The log that holds the leaf stands in the world only once another claimed cell is put back.
+    /// The first solve has the claim and a later one its own saved ground, and both find air, also
+    /// where a log beside the cell would hold the leaf.
     @ParameterizedTest
-    @ValueSource(strings = {"owed", "given back", "held", "owed beyond an owed leaf"})
-    void leafThatOnlyAnotherClaimedCellHoldsIsSaved(String claim) throws Exception {
-      var log = originalState(LOG);
-      var formation = platform(7).owe(5, 5, 6, 6, DECAYING);
-      switch (claim) {
-        case "owed" -> formation.owe(6, 5, 6, 6, log);
-        case "given back" -> {
-          formation.giveBack(6, 5, 6, 6, log);
-          world.captureBlock(6, 6, 5, BRICKS);
-        }
-        case "held" -> {
-          formation.hold(6, 5, 6, 6, log);
-          world.captureBlock(6, 6, 5, BRICKS);
-        }
-        default -> formation.owe(6, 5, 6, 6, DECAYING).owe(6, 6, 6, 6, log);
-      }
-      fit(formation);
-
-      assertEquals(DECAYING, savedOriginal(solved(world.solve()), FILLED));
-    }
-
-    /// The first solve buries a log, which the saved ground keeps and puts back with the leaf.
-    @Test
-    void leafThatALogInTheSavedGroundHoldsIsSaved() throws Exception {
-      world.captureBlock(6, 6, 5, LOG);
-      var buried = Formation.builder().column(6, 5, 6, 3);
-      fit(buried);
+    @ValueSource(
+        strings = {LEAF_BLOCK, "minecraft:vine", "minecraft:grass", "minecraft:snow", "decaying"})
+    void solvingAgainOverTheFillAgreesWithTheFirstSolve(String block) throws Exception {
+      var owed =
+          block.equals("decaying")
+              ? DECAYING
+              : block.equals(LEAF_BLOCK) ? LEAVES : originalState(block);
+      world.captureBlock(6, 6, 5, "minecraft:oak_log");
+      fit(Formation.builder().column(5, 5, 7, 3).owe(5, 5, 6, 6, owed));
       var first = solved(world.solve());
-      assertEquals(originalState(LOG), savedOriginal(first, new Position(6, 6, 5)));
-      assertFalse(tracked(first, FILLED));
       world.apply(first).forEach(world::captureBlock);
       world.acceptProposal(first);
-      fit(Formation.builder().column(6, 5, 6, 3).column(5, 5, 7, 3).owe(5, 5, 6, 6, DECAYING));
 
-      assertComesBackOnceTheEarthworkLetsGo(solved(world.solve()));
+      var again = solved(world.solve());
+
+      assertEquals(AIR, savedOriginal(first, FILLED));
+      assertEquals(AIR, savedOriginal(again, FILLED));
+      assertEquals("minecraft:dirt", world.apply(again).getOrDefault(FILLED, world.block(5, 6, 5)));
+      world.acceptProposal(again);
+      world.fitNothing();
+      assertEquals(Ground.AIR, world.apply(solved(world.solve())).get(FILLED));
+    }
+
+    /// The earthwork's fill stands in the cell while the structure gives its block back.
+    private void fillOver(BlockState original) throws Exception {
+      if (original.block().endsWith("_leaves") || original.block().equals("minecraft:vine")) {
+        world.captureBlock(6, 6, 5, "minecraft:oak_log");
+      }
+      world.captureState(FILLED, original);
+      fit(platform(7));
+      var filled = solved(world.solve());
+      assertEquals(original, savedOriginal(filled, FILLED));
+      world.apply(filled).forEach(world::captureBlock);
+      world.captureState(FILLED, DIRT);
+      world.acceptProposal(filled);
+      fit(Formation.builder().giveBack(5, 5, 6, 6, original));
+    }
+
+    private BlockState named(String block) {
+      return switch (block) {
+        case LEAF_BLOCK -> LEAVES;
+        case "decaying" -> DECAYING;
+        default -> originalState(block);
+      };
+    }
+
+    /// The structure's plan puts the block back. Until the capture shows it, the structure may come
+    /// to owe it, and then this element has to restore it, such as where the give-back was solved
+    /// and withdrawn.
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+          "decaying",
+          "minecraft:vine",
+          "minecraft:glow_lichen",
+          "minecraft:snow",
+          "minecraft:grass"
+        })
+    void recordOfABlockThatMayBeOwedOutlivesTheGiveBack(String block) throws Exception {
+      var original = named(block);
+      fillOver(original);
+
+      var givenBack = solved(world.solve());
+
+      assertFalse(world.apply(givenBack).containsKey(FILLED));
+      assertEquals(original, savedOriginal(givenBack, FILLED));
+      // The Engine is asked about the structure's restoration, as if the record were gone.
+      assertEquals(original, world.lastSupportQuery().replaced().get(FILLED));
+      world.acceptProposal(givenBack);
+      fit(Formation.builder().owe(5, 5, 6, 6, original));
+      assertEquals(original.block(), world.apply(solved(world.solve())).get(FILLED));
+    }
+
+    @Test
+    void recordThatOutlivedAGiveBackGoesOnceTheCaptureShowsItsBlock() throws Exception {
+      fillOver(DECAYING);
+      var givenBack = solved(world.solve());
+      world.acceptProposal(givenBack);
+      world.captureState(FILLED, DECAYING);
+
+      assertFalse(tracked(solved(world.solve()), FILLED));
+    }
+
+    /// A block that is never owed needs no memory.
+    @ParameterizedTest
+    @ValueSource(strings = {LEAF_BLOCK, "minecraft:oak_log"})
+    void recordOfAnotherBlockGoesWithTheGiveBack(String block) throws Exception {
+      fillOver(named(block));
+
+      assertFalse(tracked(solved(world.solve()), FILLED));
     }
 
     /// What a solve plans at the cell and around it, apart from the digests of the fitted files.
