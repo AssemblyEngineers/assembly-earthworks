@@ -322,6 +322,8 @@ final class SolveHistory {
       }
     }
 
+    changed.addAll(emptyUpperHalves(changed, claimed));
+
     for (var cell : changed) {
       if (partsPlant(changed, cell)) {
         continue;
@@ -334,6 +336,30 @@ final class SolveHistory {
         acceptedOriginals.columns.remove(columnKey);
       }
     }
+  }
+
+  /// The empty upper cells over tall plants in whose lower cell a new plant now stands. No
+  /// structure claims such a cell and the design gives it back, so it is released with the lower
+  /// one, as the cell of a plant of one block is when another plant takes its place.
+  private List<Cell> emptyUpperHalves(Set<Cell> changed, Map<Long, List<Formation.Claim>> claimed) {
+    var upperHalves = new ArrayList<Cell>();
+    for (var cell : changed) {
+      long columnKey = key(cell.x(), cell.z());
+      var column = acceptedOriginals.columns.get(columnKey);
+      var inColumn = claimed.getOrDefault(columnKey, List.of());
+      GroundHistory.otherHalf(cell, column.original(cell.y()))
+          .filter(other -> other.y() > cell.y() && !isClaimed(inColumn, other.y()))
+          .filter(other -> isGivenBackAndEmpty(column, other))
+          .ifPresent(upperHalves::add);
+    }
+    return upperHalves;
+  }
+
+  private boolean isGivenBackAndEmpty(IntactGround.Column column, Cell cell) {
+    var previous = column.writes().get(cell.y());
+    return previous != null
+        && previous.target().equals(column.original(cell.y()))
+        && Ground.air(capturedState(cell).block());
   }
 
   /// Whether releasing the cell alone would part the halves of a plant that the saved ground holds.
