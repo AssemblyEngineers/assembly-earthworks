@@ -609,6 +609,43 @@ where the original would not hold the water. Where a structure was cut into a wh
 originals are ground, and the solve passes with or without its seals. A structure that puts a
 fence, a slab or the like in a bank of water has to leave ground or a sealed cell behind it.
 
+### Let water leave through a spill
+
+The crest of a weir, or a lock gate that stands open, is a place where water is meant to leave a
+[water body](#water-bodies). The structure's formation marks those cells as a spill. Spills are
+new in 0.1.1.
+
+```java
+formation.hold(x, z, fromY, toY, original).spill(x, z, fromY, toY);
+```
+
+A spill cell has to be held, as a sealed cell does. A cell cannot be both sealed and a spill, and
+the solve stops where one formation seals a cell that another marks as a spill.
+
+The earthwork that fits the formation treats a spill cell as follows.
+
+- Inside its `areas`, a source of a water body may stand beside it. Outside them it lets no
+  water through, like any other gap.
+- It counts it as neither bank nor bed. A spill in the bed or under it stops the solve, and so
+  does one where the water body would put a source. Sand or gravel cannot rest on it.
+- It never fills it. It writes no soil, shore or plant there, and a fill that would reach it
+  stops the solve. It still cuts the cell where its grading does.
+- It does not follow the water past the cell and checks nothing there.
+
+The summary names each spill that a body's water stands beside, once for each body and formation,
+as in `Water leaves canal at a spill of weir, at 5 64 4.`
+
+The structure's author owes that
+
+- every spill cell is left open,
+- the water that leaves is contained, and
+- every cell inside the earthwork's `areas` that the water reaches is claimed, as the spill
+  cells are. An earthwork reads a claimed cell as its original block. Without the claim, water
+  flowing there stops the next solve.
+
+`GroundHistory` does not accept water in a cell that it wrote. A structure that digs a spill
+and keeps that ground there cannot be solved again while water flows through it.
+
 ### Move or remove a built structure
 
 After a plan, solve the structure and the earthwork again as before. `GroundHistory.open`
@@ -1579,8 +1616,16 @@ Name a `water_body` in the earthwork's `fits` list. A `lake` takes a simple X/Z
 outline. A `channel` takes a center line and a positive full `width`. Set `level` to
 the Y of the top source block. The bed sits at `level - depth`, and `shore` defaults
 to clay. Include a complete ring of banks inside `areas`: captured ground, cells that a
-fitted structure [seals](#seal-the-cells-that-hold-water-back), or both. A channel can
+fitted structure [seals](#seal-the-cells-that-hold-water-back), or both. A structure can also
+leave a side open on purpose with a [spill](#let-water-leave-through-a-spill). A channel can
 cross a fitted road only where an opening in the formation holds it.
+
+Two bodies can stand on the two sides of one wall, at the same level or not, as at a lock gate or
+a weir. They may share a column of bank only where structures seal or spill every cell of it that
+is above either body's bed and no higher than that body's water. The other cells of the column may
+stay ground, and where the linings of both bodies reach one, the body that comes first in `fits`
+lines it. A bank of ground is never shared. Without a structure between them, two bodies need at
+least two columns of ground.
 
 The solver checks captured biome evidence for freezing risk. It refuses bank gaps,
 excavations that would temporarily unseat falling terrain, and connections to
