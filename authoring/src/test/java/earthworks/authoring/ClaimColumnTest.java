@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Verifies that overlapping claims of one column keep each cell's seal, as two formations fitted
 /// to one earthwork make them overlap.
@@ -158,5 +160,24 @@ final class ClaimColumnTest {
         run(1, 2, false),
         new Formation.Claim(0, 0, 3, 4, AIR, HELD, false, true),
         run(5, 6, false));
+  }
+
+  /// A spill is a held cell, so it wins over another formation's owed claim in either order.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aSpillOfOneFormationWinsOverACellThatAnotherOwes(boolean isOwedFirst) {
+    if (isOwedFirst) {
+      column.addFitted(2, 8, DIRT, OWED, false);
+    }
+    column.addFitted(4, 6, STONE, HELD, false);
+    column.spill(4, 6);
+    if (!isOwedFirst) {
+      column.addFitted(2, 8, DIRT, OWED, false);
+    }
+
+    assertRuns(
+        new Formation.Claim(0, 0, 2, 3, DIRT, OWED),
+        new Formation.Claim(0, 0, 4, 6, STONE, HELD, false, true),
+        new Formation.Claim(0, 0, 7, 8, DIRT, OWED));
   }
 }

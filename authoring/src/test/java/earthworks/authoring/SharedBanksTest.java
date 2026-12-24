@@ -740,6 +740,72 @@ final class SharedBanksTest {
     }
   }
 
+  /// A structure owes a cell where it has left air and still means to put a block back. For water
+  /// that is air.
+  @Nested
+  class Owed {
+    private Formation.Builder owe(List<Position> cells) {
+      var formation = Formation.builder();
+      for (var cell : cells) {
+        int y = (int) cell.y();
+        formation.owe((int) cell.x(), (int) cell.z(), y, y, original(y));
+      }
+      return formation;
+    }
+
+    @Test
+    void anOwedCellIsAGapInABank() throws Exception {
+      world.allowSlopes(2);
+      fit(structure("leaves", owe(wall(4, 5))), upper());
+
+      assertStops("gap in bank", WALL_X, 4, 4);
+    }
+
+    @Test
+    void anOwedCellIsNoSealInASharedWall() throws Exception {
+      var cells = wall(2, 5);
+      var owed = cells.stream().filter(cell -> cell.y() == 3 && cell.z() == 5).toList();
+      cells.removeAll(owed);
+      fit(structure("gate", sealed(cells)), structure("leaves", owe(owed)), upper(), lower());
+
+      assertStops("points for lower overlaps or shares a bank with upper", WALL_X, 3, 5);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSpillOfAnotherStructureWinsOverAnOwedCell(boolean isOwedFirst) throws Exception {
+      var leaves = structure("leaves", owe(wall(2, 5)));
+      var lock = structure("lock", spillAlso(Formation.builder(), wall(2, 5)));
+      fit(isOwedFirst ? leaves : lock, isOwedFirst ? lock : leaves, upper(), lower());
+
+      assertEquals(
+          List.of(
+              "Water leaves upper at a spill of lock, at 5 4 4.",
+              "Water leaves lower at a spill of lock, at 5 2 4."),
+          spillReports(solution()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSealOfAnotherStructureWinsOverAnOwedCell(boolean isOwedFirst) throws Exception {
+      var leaves = structure("leaves", owe(wall(2, 5)));
+      var gate = structure("gate", sealed(wall(2, 5)));
+      fit(isOwedFirst ? leaves : gate, isOwedFirst ? gate : leaves, upper(), lower());
+
+      assertEquals(List.of(), spillReports(solution()));
+    }
+
+    @Test
+    void sandOverASpillIsJudgedWhereTheCellAboveIsOnlyOwed() throws Exception {
+      world.captureBlock(8, 5, 5, SAND);
+      var formation = Formation.builder().hold(8, 5, 4, 4, original(4)).spill(8, 5, 4, 4);
+      formation.owe(8, 5, 5, 5, originalState(SAND));
+      fit(structure("outlet", formation));
+
+      solution();
+    }
+  }
+
   /// A spill holds nothing up, whether or not water stands beside it.
   @Nested
   class Support {
