@@ -136,6 +136,7 @@ final class RunningSpillsTest {
     private final Map<Position, BlockState> held = new LinkedHashMap<>();
     private final List<Position> spills = new ArrayList<>();
     private final List<Position> givenBack = new ArrayList<>();
+    private final Map<Position, BlockState> owed = new LinkedHashMap<>();
 
     private Lock() {
       world.allowSlopes(12);
@@ -192,6 +193,10 @@ final class RunningSpillsTest {
         int y = (int) cell.y();
         formation.giveBack((int) cell.x(), (int) cell.z(), y, y, intact(y));
       }
+      owed.forEach((cell, original) -> {
+        int y = (int) cell.y();
+        formation.owe((int) cell.x(), (int) cell.z(), y, y, original);
+      });
       return formation;
     }
 
@@ -537,6 +542,21 @@ final class RunningSpillsTest {
       assertEquals("minecraft:grass_block", changes.get(vacated));
     }
 
+    @Test
+    void aBlockInACellThatTheStructureOwesReplacesTheWater() throws Exception {
+      var lock = new Lock();
+      lock.built();
+      lock.letWaterRun();
+      var vacated = new Position(7, 4, 5);
+      lock.owed.put(vacated, intact(4));
+      lock.chamberTop = 4;
+      lock.fit();
+
+      var changes = run(solve());
+
+      assertEquals("minecraft:grass_block", changes.get(vacated));
+    }
+
     /// The first ground here was a hollow. The chamber's floor was solved to fill it and never
     /// applied, and then the structure gave the cell back for another block. The first ground goes
     /// back, which is air, so the plan takes the water.
@@ -574,6 +594,59 @@ final class RunningSpillsTest {
 
       assertEquals(Map.of(vacated, Ground.AIR), changes);
     }
+  }
+
+  /// The structure owes the upper half of a plant whose lower half its post stands in. The chamber
+  /// keeps the owed cell empty, so the water over the post stays.
+  @Test
+  void theOwedHalfOfAPlantKeepsItsWater() throws Exception {
+    var lock = new Lock();
+    var post = new Position(7, 4, 5);
+    var vacated = new Position(7, 5, 5);
+    var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+    var upper = new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+    world.setDefaultState(lower);
+    world.captureState(post, lower);
+    world.captureState(vacated, upper);
+    lock.held.put(post, lower);
+    lock.owed.put(vacated, upper);
+    lock.fit();
+    run(solve());
+    world.captureState(post, originalState(BRICKS));
+    run(solve());
+
+    assertSameAsDry(lock, post);
+  }
+
+  /// The structure comes to owe a cell of the chamber for a leaf.
+  @Test
+  void anOwedCellOfTheChamberKeepsItsWater() throws Exception {
+    var lock = new Lock();
+    lock.built();
+    lock.owed.put(
+        new Position(7, 5, 5),
+        new BlockState(
+            "minecraft:oak_leaves",
+            Map.of("distance", "1", "persistent", "false", "waterlogged", "false")));
+    lock.fit();
+    run(solve());
+
+    assertSameAsDry(lock, null);
+  }
+
+  /// Lets the water run everywhere but at the post, and asserts the solve of the dry site.
+  private void assertSameAsDry(Lock lock, Position post) throws Exception {
+    var dry = solve();
+    assertEquals(Map.of(), run(dry));
+    lock.letWaterRun();
+    if (post != null) {
+      world.captureState(post, originalState(BRICKS));
+    }
+
+    var wet = solve();
+
+    assertSameBytes(dry, wet);
+    assertEquals(Map.of(), run(wet));
   }
 
   /// A door of the structure stands where the chamber that was given up had been dug. Without

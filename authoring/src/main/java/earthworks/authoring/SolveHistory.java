@@ -796,7 +796,7 @@ final class SolveHistory {
     recordClears(survey, clears);
     recordPlacements(survey, placements);
     var restorations = finishFootprint(survey);
-    guardRunningWater();
+    guardRunningWater(survey);
     return new HistoryEdits(
         overRunningWater(restorations),
         List.copyOf(clears),
@@ -807,26 +807,36 @@ final class SolveHistory {
   /// A plan replaces only the blocks that a write names. So where water runs into a cell that this
   /// solve read as empty, a write of a block there takes a guard that names water, and so does any
   /// guard that the cell already has. A cell that stays empty takes none: the plan leaves the
-  /// water.
-  private void guardRunningWater() {
+  /// water. So does the guard of a cell that a structure owes and this solve leaves empty, since no
+  /// plan puts a block there. A cell being given back is different: its guard takes the water, so
+  /// that the structure's restoration does not take the cell.
+  private void guardRunningWater(HistoryRules rules) {
     var guarded = new HashSet<Cell>();
     sourceGuards.replaceAll(guard -> {
       guarded.add(guard.cell());
-      return running.contains(guard.cell())
-          ? new SourceGuard(guard.cell(), WaterBodies.SOURCE, guard.givenBack())
+      var cell = guard.cell();
+      return running.contains(cell) && !(isOwedByStructure(rules, cell) && staysEmpty(cell))
+          ? new SourceGuard(cell, WaterBodies.SOURCE, guard.givenBack())
           : guard;
     });
     for (var cell : running) {
-      long columnKey = key(cell.x(), cell.z());
-      if (guarded.contains(cell)
-          || !currentWriteYByColumn.getOrDefault(columnKey, Set.of()).contains(cell.y())) {
-        continue;
-      }
-      var target = acceptedOriginals.columns.get(columnKey).writes().get(cell.y()).target();
-      if (!Ground.air(target.block())) {
+      boolean isWritten =
+          currentWriteYByColumn.getOrDefault(key(cell.x(), cell.z()), Set.of()).contains(cell.y());
+      if (isWritten && !guarded.contains(cell) && !staysEmpty(cell)) {
         sourceGuards.add(new SourceGuard(cell, WaterBodies.SOURCE));
       }
     }
+  }
+
+  /// Whether what this solve wrote at the cell is air.
+  private boolean staysEmpty(Cell cell) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return Ground.air(column.writes().get(cell.y()).target().block());
+  }
+
+  private static boolean isOwedByStructure(HistoryRules rules, Cell cell) {
+    var claim = rules.claim(cell.x(), cell.y(), cell.z());
+    return claim.isPresent() && claim.get().holding() == Formation.Holding.OWED;
   }
 
   /// A restoration over running water names the water as what it replaces.
