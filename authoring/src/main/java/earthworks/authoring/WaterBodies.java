@@ -11,7 +11,9 @@ import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Placement;
 import earthworks.authoring.SolvedWriter.Run;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.authoring.api.SnapshotWorld;
@@ -21,6 +23,9 @@ import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
 
 /// Excavates and lines water bodies without synthesizing missing banks.
+///
+/// Two bodies may stand on the two sides of one bank column, as at a lock gate or a weir, where
+/// structures seal or spill every cell there that either holds water against.
 final class WaterBodies {
   /// Classifies whether the captured surface biome can hold liquid water.
   enum Climate {
@@ -119,15 +124,17 @@ final class WaterBodies {
 
   static final BlockState SOURCE = new BlockState("minecraft:water", Map.of("level", "0"));
   private final Ground surveyedGround;
-  // Both arrays use Ground's survey index. A bed and its banks share the same Body instance.
+  // Both arrays use Ground's survey index. A bed and its banks share the same Body instance. A bank
+  // column holds its bodies in Landforms to fit order, and null where it is no bank.
   private final Body[] bodyByBedColumn;
-  private final Body[] bodyByBankColumn;
+  private final Body[][] bodiesByBankColumn;
+  private final List<Body> bodies = new ArrayList<>();
   private boolean footprintsFrozen;
 
   WaterBodies(Ground ground) {
     this.surveyedGround = ground;
     bodyByBedColumn = new Body[ground.columnCount];
-    bodyByBankColumn = new Body[ground.columnCount];
+    bodiesByBankColumn = new Body[ground.columnCount][];
   }
 
   /// Checks a body's full footprint before pinning its bed and severing bed-to-bank edges.
@@ -185,6 +192,7 @@ final class WaterBodies {
     }
 
     var body = new Body(element.name(), bedTopY, (int) level, new BlockState(shore, Map.of()));
+    bodies.add(body);
     surveyFootprint(footprint, body, shape, rules);
     pinFootprint(footprint, body, rules, candidate);
   }
@@ -236,7 +244,7 @@ final class WaterBodies {
   }
 
   boolean isBankColumn(int column) {
-    return bodyByBankColumn[column] != null;
+    return bodiesByBankColumn[column] != null;
   }
 
   /// Claims each bed and bank, refusing fluid displacement, crossings and unsurveyed sides.
@@ -244,8 +252,8 @@ final class WaterBodies {
     int sourceTopY = body.sourceTopY;
     int bedTopY = body.bedTopY;
     for (int i = footprint.nextSetBit(0); i >= 0; i = footprint.nextSetBit(i + 1)) {
-      Body other = isBedColumn(i) ? bodyByBedColumn[i] : bodyByBankColumn[i];
-      if (other != null) {
+      if (isBedColumn(i) || isBankColumn(i)) {
+        Body other = isBedColumn(i) ? bodyByBedColumn[i] : bodiesByBankColumn[i][0];
         throw overlap(body, other, i);
       }
       if (rules.isFittedFormation[i]) {
@@ -256,6 +264,9 @@ final class WaterBodies {
       for (int y = bedTopY; y <= Math.max(sourceTopY, surveyedGround.intactTopY[i]); y++) {
         if (y > bedTopY && y <= sourceTopY && surveyedGround.sealed(i, y)) {
           throw floodedSeal(body, i, y);
+        }
+        if (y > bedTopY && y <= sourceTopY && surveyedGround.keptOpen(i, y)) {
+          throw floodedSpill(body, i, y);
         }
         if (surveyedGround.waterAt(surveyedGround.worldX[i], y, surveyedGround.worldZ[i])) {
           throw surveyedGround.stop(
@@ -278,8 +289,9 @@ final class WaterBodies {
   private void requireBed(Body body, int column) {
     int bedTopY = body.bedTopY;
     for (int y = bedTopY; y >= bedTopY - 1; y--) {
-      if (!surveyedGround.sealed(column, y)
-          && !isKnownSealingBlock(surveyedGround.block(column, y))) {
+      if (surveyedGround.keptOpen(column, y)
+          || !surveyedGround.sealed(column, y)
+              && !isKnownSealingBlock(surveyedGround.block(column, y))) {
         throw gapUnderBed(body, column, y);
       }
     }
@@ -299,6 +311,20 @@ final class WaterBodies {
                 + " would put water at Y "
                 + y
                 + " in a cell that a structure fills to seal water.",
+            column,
+            y)
+        .at(body.subject("points"));
+  }
+
+  /// A spill is a way out of a body, so no source may go in it.
+  private Refusal floodedSpill(Body body, int column, int y) {
+    return surveyedGround
+        .stop(
+            "Water body points for "
+                + body.name.text()
+                + " would put water at Y "
+                + y
+                + " in a spill that a structure keeps open.",
             column,
             y)
         .at(body.subject("points"));
@@ -397,10 +423,11 @@ final class WaterBodies {
       if (footprint.get(adjacent)) {
         continue;
       }
-      Body adjacentBank = bodyByBankColumn[adjacent];
-      if (isBedColumn(adjacent) || adjacentBank != null && adjacentBank != body) {
-        Body other = isBedColumn(adjacent) ? bodyByBedColumn[adjacent] : adjacentBank;
-        throw overlap(body, other, adjacent);
+      if (isBedColumn(adjacent)) {
+        throw overlap(body, bodyByBedColumn[adjacent], adjacent);
+      }
+      if (!isBankOf(adjacent, body)) {
+        addBank(adjacent, body);
       }
       for (int y = body.bedTopY + 1; y <= body.sourceTopY; y++) {
         if (surveyedGround.waterAt(
@@ -415,22 +442,53 @@ final class WaterBodies {
               y);
         }
       }
-      bodyByBankColumn[adjacent] = body;
     }
+  }
+
+  private boolean isBankOf(int column, Body body) {
+    return isBankColumn(column) && Arrays.asList(bodiesByBankColumn[column]).contains(body);
+  }
+
+  /// Makes a column the body's bank. A second body shares it only where a structure seals or spills
+  /// each cell that any of its bodies holds water against, so no bank of ground is shared.
+  private void addBank(int column, Body body) {
+    if (!isBankColumn(column)) {
+      bodiesByBankColumn[column] = new Body[] {body};
+      return;
+    }
+
+    Body[] sharing =
+        Arrays.copyOf(bodiesByBankColumn[column], bodiesByBankColumn[column].length + 1);
+    sharing[sharing.length - 1] = body;
+    for (Body beside : sharing) {
+      for (int y = beside.bedTopY + 1; y <= beside.sourceTopY; y++) {
+        if (!surveyedGround.sealed(column, y) && !surveyedGround.spills(column, y)) {
+          throw overlap(body, sharing[0], column, y)
+              .withReason(
+                  overlapReason(body, sharing[0])
+                      + " They may share a bank only where a structure seals or spills each block"
+                      + " beside their water.");
+        }
+      }
+    }
+    bodiesByBankColumn[column] = sharing;
   }
 
   /// Names the water bodies whose beds or banks conflict.
   private Refusal overlap(Body body, Body other, int column) {
-    return surveyedGround
-        .stop(
-            "The footprint defined by Water body points for "
-                + body.name.text()
-                + " overlaps or shares a bank with "
-                + other.name.text()
-                + ".",
-            column,
-            body.sourceTopY)
-        .at(body.subject("points"));
+    return overlap(body, other, column, body.sourceTopY);
+  }
+
+  private Refusal overlap(Body body, Body other, int column, int y) {
+    return surveyedGround.stop(overlapReason(body, other), column, y).at(body.subject("points"));
+  }
+
+  private static String overlapReason(Body body, Body other) {
+    return "The footprint defined by Water body points for "
+        + body.name.text()
+        + " overlaps or shares a bank with "
+        + other.name.text()
+        + ".";
   }
 
   /// Pins only after the full survey so a shore-hold conflict cannot hide a crossing.
@@ -518,48 +576,73 @@ final class WaterBodies {
 
   /// Lines only natural bank faces that survive grading and are not already the shore material.
   boolean replacesSurface(int column, Grade grade, int target) {
-    var body = bodyByBankColumn[column];
-    if (body == null
-        || !usesStandaloneLining(column, target, grade.isFittedFormation[column])
-        || target <= body.bedTopY
-        || target > body.sourceTopY + 1) {
-      return false;
-    }
-    String existing = surveyedGround.block(column, target);
-    return isKnownSealingBlock(existing) && !body.shore.block().equals(existing);
+    return isBankColumn(column)
+        && usesStandaloneLining(column, target, grade.isFittedFormation[column])
+        && liningAt(column, target) != null;
   }
 
   /// Joins contiguous natural faces whose material differs from the specified shore material.
   ///
   /// Gaps and cells already lined end a run. Gaps are left open for containment to reject: lining
-  /// may replace an existing face but may not build a missing bank.
+  /// may replace an existing face but may not build a missing bank. A spill cell is left as it is.
   ///
   /// A bed on a structure's footing is the exception. The shore goes into its sealing cells, from
   /// the ground up to the bed, as into any cell that a structure holds, and its blocks win there.
   List<Run> lining(int column, int target) {
-    Body bed = bodyByBedColumn[column];
-    boolean isBed = bed != null;
-    Body body = isBed ? bed : bodyByBankColumn[column];
-    int low = isBed ? Math.min(target, surveyedGround.intactTopY[column] + 1) : body.bedTopY + 1;
-    int high = isBed ? target : Math.min(target, body.sourceTopY + 1);
+    int low;
+    int high;
+    if (isBedColumn(column)) {
+      low = Math.min(target, surveyedGround.intactTopY[column] + 1);
+      high = target;
+    } else {
+      low = Integer.MAX_VALUE;
+      high = Integer.MIN_VALUE;
+      for (Body body : bodiesByBankColumn[column]) {
+        low = Math.min(low, body.bedTopY + 1);
+        high = Math.max(high, Math.min(target, body.sourceTopY + 1));
+      }
+    }
+
     var runs = new ArrayList<Run>();
-    int start = low;
     for (int y = low; y <= high; y++) {
-      String block = surveyedGround.block(column, y);
-      boolean natural = isKnownSealingBlock(block);
-      boolean footing = isBed && !natural && surveyedGround.sealed(column, y);
-      if (footing || natural && !block.equals(body.shore.block())) {
+      BlockState shore = liningAt(column, y);
+      if (shore == null) {
         continue;
       }
-      if (y > start) {
-        runs.add(new Run(start, y - 1, body.shore));
+      var below = runs.isEmpty() ? null : runs.getLast();
+      if (below != null && below.high() == y - 1 && below.material().equals(shore)) {
+        runs.set(runs.size() - 1, new Run(below.low(), y, shore));
+      } else {
+        runs.add(new Run(y, y, shore));
       }
-      start = y + 1;
-    }
-    if (start <= high) {
-      runs.add(new Run(start, high, body.shore));
     }
     return runs;
+  }
+
+  /// The shore that lines a cell of a bed or bank column, or null where the cell stays as it is.
+  private BlockState liningAt(int column, int y) {
+    boolean isBed = isBedColumn(column);
+    Body body = isBed ? bodyByBedColumn[column] : bankLining(column, y);
+    if (body == null || surveyedGround.keptOpen(column, y)) {
+      return null;
+    }
+    String block = surveyedGround.block(column, y);
+    boolean isLined =
+        isKnownSealingBlock(block)
+            ? !block.equals(body.shore.block())
+            : isBed && surveyedGround.sealed(column, y);
+    return isLined ? body.shore : null;
+  }
+
+  /// The first body in Landforms to fit whose bank lining reaches this cell: from just above its
+  /// bed to one block over its water. Null between the levels of two bodies, and above them.
+  private Body bankLining(int column, int y) {
+    for (Body body : bodiesByBankColumn[column]) {
+      if (y > body.bedTopY && y <= body.sourceTopY + 1) {
+        return body;
+      }
+    }
+    return null;
   }
 
   /// Lists every source as an exact write above the bed, never as a soil run.
@@ -583,6 +666,9 @@ final class WaterBodies {
   /// is for the block it builds there, so a planned one and a built one answer alike.
   private boolean stableSeal(String[][] reconstructedCells, int column, int y) {
     for (int i = y - surveyedGround.minY; i >= 0; i--) {
+      if (surveyedGround.keptOpen(column, surveyedGround.minY + i)) {
+        return false;
+      }
       if (surveyedGround.sealed(column, surveyedGround.minY + i)) {
         return true;
       }
@@ -653,8 +739,8 @@ final class WaterBodies {
           || !surveyedGround.writable(column, y)
           || !SOURCE.equals(source.material())) {
         Body body = column < 0 ? null : bodyByBedColumn[column];
-        if (body == null && column >= 0) {
-          body = bodyByBankColumn[column];
+        if (body == null && column >= 0 && isBankColumn(column)) {
+          body = bodiesByBankColumn[column][0];
         }
         String reason =
             body == null
@@ -685,7 +771,8 @@ final class WaterBodies {
 
   /// Tests each source's actual final backing and every exposed bank face at its elevation.
   ///
-  /// The footprint survey requires a complete cardinal ring, so every bed neighbour is present.
+  /// The footprint survey requires a complete cardinal ring, so every bed neighbour is present. A
+  /// source may stand beside a spill, which is the one side where nothing holds it.
   private void verifyContainment(String[][] reconstructedCells, int column, Body body) {
     String[] bedColumn = reconstructedCells[column];
     int bedYOffset = body.bedTopY - surveyedGround.minY;
@@ -719,7 +806,9 @@ final class WaterBodies {
             y);
       }
       for (int adjacent : surveyedGround.neighbour[column]) {
-        if (bodyByBedColumn[adjacent] != body && !stableSeal(reconstructedCells, adjacent, y)) {
+        if (bodyByBedColumn[adjacent] != body
+            && !surveyedGround.spills(adjacent, y)
+            && !stableSeal(reconstructedCells, adjacent, y)) {
           String block = reconstructedCells[adjacent][yOffset];
           throw surveyedGround
               .stop(
@@ -736,6 +825,46 @@ final class WaterBodies {
         }
       }
     }
+  }
+
+  /// Says where water may leave: one sentence for each body and formation whose spill a source
+  /// stands beside, naming the first such cell by X, Z and Y. Bodies come in Landforms to fit
+  /// order.
+  List<String> spillReports() {
+    var reports = new ArrayList<String>();
+    for (Body body : bodies) {
+      var named = new HashSet<Name>();
+      for (int i = 0; i < surveyedGround.columnCount; i++) {
+        if (bodyByBedColumn[i] != body) {
+          continue;
+        }
+        for (int y = body.bedTopY + 1; y <= body.sourceTopY; y++) {
+          for (int adjacent : surveyedGround.neighbour[i]) {
+            if (bodyByBedColumn[adjacent] == body || !surveyedGround.spills(adjacent, y)) {
+              continue;
+            }
+            int x = surveyedGround.worldX[adjacent];
+            int z = surveyedGround.worldZ[adjacent];
+            Name formation = surveyedGround.claims.spillFormation(x, y, z);
+            if (named.add(formation)) {
+              reports.add(
+                  "Water leaves "
+                      + body.name.text()
+                      + " at a spill of "
+                      + formation.text()
+                      + ", at "
+                      + x
+                      + " "
+                      + y
+                      + " "
+                      + z
+                      + ".");
+            }
+          }
+        }
+      }
+    }
+    return reports;
   }
 
   /// Requires non-freezing captured biome evidence at every surface column, not a site default.

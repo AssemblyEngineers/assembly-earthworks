@@ -455,6 +455,16 @@ final class TerrainCheck {
     int offset = y - surveyedGround.minY;
     String existing = blocks[offset];
     String material = run.material().block();
+    if (surveyedGround.keptOpen(column, y)) {
+      throw surveyedGround
+          .stop(
+              "The terrain change would write "
+                  + material
+                  + " into a spill that a structure keeps open.",
+              column,
+              y)
+          .at(surveyedGround.subject("fits"));
+    }
     verifyReplaceableGround(column, y, existing);
 
     if (!surveyedGround.natural.contains(material) || fluid(material)) {

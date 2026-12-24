@@ -96,6 +96,10 @@ final class EarthworkSolver implements Solver {
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
 
       history.recordSurvey(ground, candidate, rules.terracePins);
+      var reports = new ArrayList<>(fitted.outsideReports());
+      if (rules.water != null) {
+        reports.addAll(rules.water.spillReports());
+      }
       var bytes = new ByteArrayOutputStream();
       SolvedWriter.layered(
           bytes,
@@ -106,7 +110,7 @@ final class EarthworkSolver implements Solver {
           historyEdits.restorations(),
           historyEdits.sourceGuards());
       var frozen = ByteBuffer.wrap(bytes.toByteArray());
-      return freeze(element, ground, edits, history, job, frozen, fitted.outsideReports());
+      return freeze(element, ground, edits, history, job, frozen, reports);
     } catch (Refusal refused) {
       return refused.stopped();
     } catch (IOException impossible) {
@@ -218,7 +222,8 @@ final class EarthworkSolver implements Solver {
   }
 
   /// Pairs the checked payload with its proposed history for review. The Engine sets no length on a
-  /// summary, so it names every fit that has rows outside the Areas.
+  /// summary, so it names every fit that has rows outside the Areas and every spill that water
+  /// uses.
   private static Solution freeze(
       Element element,
       Ground ground,
@@ -226,7 +231,7 @@ final class EarthworkSolver implements Solver {
       SolveHistory history,
       Job job,
       ByteBuffer payload,
-      List<String> outsideReports)
+      List<String> reports)
       throws IOException {
     long cutVolume = 0;
     long fillVolume = 0;
@@ -250,7 +255,7 @@ final class EarthworkSolver implements Solver {
             + ", retained trees "
             + edits.vegetation().stops().size()
             + ".";
-    for (String report : outsideReports) {
+    for (String report : reports) {
       summary += " " + report;
     }
     var storeFile =
