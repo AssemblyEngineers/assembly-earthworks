@@ -344,7 +344,7 @@ public final class GroundHistory {
   /// A vacated cell is not claimed once it has left the history or shows its original, or while its
   /// record waits. A cell that [#finish()] left empty is claimed as owed
   /// ([Formation.Holding#OWED]): the earthwork plans it as air, and saves the block as its own
-  /// original if it starts to track the cell.
+  /// original if it starts to track the cell, unless that is a leaf that nothing would hold.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
@@ -531,7 +531,7 @@ public final class GroundHistory {
 
   /// Whether a leaf to put back would decay in what the plan leaves standing.
   private boolean wouldDecay(Cell at, BlockState original, Map<Cell, BlockState> planned) {
-    if (!needsALog(original)) {
+    if (!Forest.needsALog(original)) {
       return false;
     }
     var support =
@@ -574,14 +574,8 @@ public final class GroundHistory {
 
   /// Whether a captured leaf needs a log and has one, apart from one that the plan clears.
   private boolean isHeldNow(ForestCell leaf) {
-    return needsALog(problem.world().blockState(leaf.x(), leaf.y(), leaf.z()))
+    return Forest.needsALog(problem.world().blockState(leaf.x(), leaf.y(), leaf.z()))
         && Forest.support(leaf, next -> standing(next, Map.of())).isHeld();
-  }
-
-  /// Whether a state is a leaf that decays without a log.
-  private static boolean needsALog(BlockState state) {
-    return Forest.vanillaLeaf(state.block())
-        && !"true".equals(state.properties().get("persistent"));
   }
 
   /// The block at a cell once the plan is written, or null where the capture misses it. A read of

@@ -75,7 +75,8 @@ public final class Formation {
     GIVING_BACK,
     /// The structure let these cells go and the plan leaves air in them, but its history still owes
     /// each the original, to put back later. The earthwork plans such a cell as air. Only where it
-    /// starts to track the cell does it save the original.
+    /// starts to track the cell does it save the original, and not a leaf that nothing would hold
+    /// then.
     OWED
   }
 

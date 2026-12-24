@@ -342,10 +342,14 @@ misses one that could, `finish` stops at the missing block, since the Engine cou
 log. Capture that block and solve again.
 
 A dropped design gets the leaf back with its tree where the earthwork that felled the tree has
-the leaf in its own saved ground, which it also has where it filled or cut the empty cell since.
-Over a tree that somebody else felled, the cell stays empty, unless an earthwork has filled or
-cut it since. That earthwork then has the leaf in its saved ground with nothing to hold it, and
-its solve stops once it would put the leaf back.
+the leaf in its own saved ground, which it also has where it filled or cut the empty cell while
+a log [would still hold it](#claim-the-cells-a-structure-holds). A leaf whose log comes back
+only after the earthwork filled the cell stays away. Over a tree that somebody else felled, the
+cell stays empty.
+
+Each solve sees only what it removes itself. Where the log is still under another element's
+block when a leaf is judged, as when both are dropped in one round, the leaf stays air. Solve
+the site again and it comes back.
 
 A solver cannot ask which values a property takes, or whether a modded block can hold data. A
 target that is wrong in either way passes the solve and the plan refuses it. The Engine then
@@ -424,8 +428,10 @@ The earthwork that fits the formation treats them as follows.
   been solved over the earthwork's fill.
 - It plans an owed cell as one given back that held air. Where it starts to track the cell, it
   saves the block that the claim names, so that it puts that block back once it lets the cell
-  go, since the structure cannot while another block is there. The claim releases nothing that
-  the saved ground already has.
+  go, since the structure cannot while another block is there. A leaf it saves only if that
+  leaf would hold at that moment, with every other claimed cell counted as its original and
+  every cell of its saved ground as saved. Otherwise it saves air, and the leaf is not put
+  back. The claim releases nothing that the saved ground already has.
 - It keeps its ordinary writes at held cells. Where the structure's blocks win them, the plan
   skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
 - At a cell being given back it guards its write against the block that stands there, even air

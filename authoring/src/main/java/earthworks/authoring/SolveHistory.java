@@ -1119,14 +1119,41 @@ final class SolveHistory {
     return witnessed;
   }
 
-  /// The block that a structure still owes a cell. The cell counts as air, but what comes into it
-  /// keeps the structure from putting that block back, so an element that starts to track the cell
-  /// saves it as the original.
-  private static Optional<BlockState> owedTo(HistoryRules rules, Cell cell) {
+  /// The block that a structure still owes a cell, for an element that starts to track the cell to
+  /// save as its original: what comes into the cell keeps the structure from putting that block
+  /// back. A leaf that nothing would hold at this moment is left out. The element would have to
+  /// write it back once it lets the cell go, and the Engine refuses a leaf that decays.
+  private Optional<BlockState> owedTo(HistoryRules rules, Cell cell) {
     return rules
         .claim(cell.x(), cell.y(), cell.z())
         .filter(span -> span.holding() == Formation.Holding.OWED)
-        .map(ClaimColumn.Span::original);
+        .map(ClaimColumn.Span::original)
+        .filter(owed -> !Forest.needsALog(owed) || wouldHoldALeaf(rules, cell));
+  }
+
+  /// Whether a log would hold a leaf at this cell among the originals: each tracked cell as saved,
+  /// each other claimed one as its claim names it, owed or not, and the rest as captured.
+  private boolean wouldHoldALeaf(HistoryRules rules, Cell cell) {
+    return Forest.support(
+            new Forest.ForestCell(cell.x(), cell.y(), cell.z()),
+            next -> blockAmongOriginals(rules, next))
+        .isHeld();
+  }
+
+  /// Null where the capture misses the cell, which says nothing about a log there.
+  private String blockAmongOriginals(HistoryRules rules, Forest.ForestCell at) {
+    var original =
+        acceptedOriginals
+            .saved(at.x(), at.y(), at.z())
+            .or(() -> rules.claim(at.x(), at.y(), at.z()).map(ClaimColumn.Span::original));
+    if (original.isPresent()) {
+      return original.get().block();
+    }
+    try {
+      return job.block(at.x(), at.y(), at.z());
+    } catch (IllegalStateException unknown) {
+      return null;
+    }
   }
 
   /// What stood in a held cell before the structure's block. The claim's original is what the

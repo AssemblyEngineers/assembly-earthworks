@@ -631,6 +631,107 @@ final class ClaimedCellsTest {
       assertEquals(AIR, savedOriginal(retired, FILLED));
     }
 
+    /// A leaf that decays without a log, unlike the persistent one of the cases above.
+    private static final BlockState DECAYING =
+        new BlockState(
+            "minecraft:oak_leaves",
+            Map.of("distance", "1", "persistent", "false", "waterlogged", "false"));
+
+    private static final String LOG = "minecraft:oak_log";
+
+    private void assertComesBackOnceTheEarthworkLetsGo(Solution filled) throws Exception {
+      assertEquals(DECAYING, savedOriginal(filled, FILLED));
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.fitNothing();
+
+      var removed = solved(world.solve());
+
+      assertEquals(LEAF_BLOCK, world.apply(removed).get(FILLED));
+    }
+
+    @Test
+    void leafThatALogHoldsIsSavedAndComesBack() throws Exception {
+      world.captureBlock(6, 6, 5, LOG);
+      fit(Formation.builder().column(5, 5, 6, 3).owe(5, 5, 6, 6, DECAYING));
+
+      var filled = solved(world.solve());
+
+      assertFalse(tracked(filled, new Position(6, 6, 5)));
+      assertComesBackOnceTheEarthworkLetsGo(filled);
+    }
+
+    /// The tree was felled under the structure, so the earthwork has nothing to put the leaf back
+    /// beside. The Engine would refuse a plan that wrote it.
+    @Test
+    void leafThatNothingHoldsIsSavedAsAirAndIsNotPutBack() throws Exception {
+      fit(platform(7).owe(5, 5, 6, 6, DECAYING));
+      var filled = solved(world.solve());
+      assertEquals(AIR, savedOriginal(filled, FILLED));
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.fitNothing();
+
+      var removed = solved(world.solve());
+
+      assertEquals(Ground.AIR, world.apply(removed).get(FILLED));
+    }
+
+    /// The walk goes on through the owed leaf beside it and reaches a column that the capture
+    /// misses. That says nothing about a log there, and is no reason to stop.
+    @Test
+    void leafThatOnlyACellPastTheCaptureCouldHoldIsSavedAsAir() throws Exception {
+      world.omitCapturedColumn(11, 5);
+      fit(
+          Formation.builder()
+              .column(9, 5, 6, 3)
+              .owe(9, 5, 6, 6, DECAYING)
+              .owe(10, 5, 6, 6, DECAYING));
+
+      var filled = solved(world.solve());
+
+      assertEquals(AIR, savedOriginal(filled, new Position(9, 6, 5)));
+    }
+
+    /// The log that holds the leaf stands in the world only once another claimed cell is put back.
+    @ParameterizedTest
+    @ValueSource(strings = {"owed", "given back", "held", "owed beyond an owed leaf"})
+    void leafThatOnlyAnotherClaimedCellHoldsIsSaved(String claim) throws Exception {
+      var log = originalState(LOG);
+      var formation = platform(7).owe(5, 5, 6, 6, DECAYING);
+      switch (claim) {
+        case "owed" -> formation.owe(6, 5, 6, 6, log);
+        case "given back" -> {
+          formation.giveBack(6, 5, 6, 6, log);
+          world.captureBlock(6, 6, 5, BRICKS);
+        }
+        case "held" -> {
+          formation.hold(6, 5, 6, 6, log);
+          world.captureBlock(6, 6, 5, BRICKS);
+        }
+        default -> formation.owe(6, 5, 6, 6, DECAYING).owe(6, 6, 6, 6, log);
+      }
+      fit(formation);
+
+      assertEquals(DECAYING, savedOriginal(solved(world.solve()), FILLED));
+    }
+
+    /// The first solve buries a log, which the saved ground keeps and puts back with the leaf.
+    @Test
+    void leafThatALogInTheSavedGroundHoldsIsSaved() throws Exception {
+      world.captureBlock(6, 6, 5, LOG);
+      var buried = Formation.builder().column(6, 5, 6, 3);
+      fit(buried);
+      var first = solved(world.solve());
+      assertEquals(originalState(LOG), savedOriginal(first, new Position(6, 6, 5)));
+      assertFalse(tracked(first, FILLED));
+      world.apply(first).forEach(world::captureBlock);
+      world.acceptProposal(first);
+      fit(Formation.builder().column(6, 5, 6, 3).column(5, 5, 7, 3).owe(5, 5, 6, 6, DECAYING));
+
+      assertComesBackOnceTheEarthworkLetsGo(solved(world.solve()));
+    }
+
     /// What a solve plans at the cell and around it, apart from the digests of the fitted files.
     private List<Object> answer(Solution solution) throws Exception {
       var saved =

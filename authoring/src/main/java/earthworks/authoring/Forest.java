@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import org.assemblyengine.extension.api.space.BlockState;
 
 /// Collects captured vegetation, then partitions it once into trunks and their assigned crowns.
 final class Forest {
@@ -125,6 +126,11 @@ final class Forest {
   /// Whether a block holds leaves up as a log does, which wood, stripped logs and stems do too.
   static boolean supportsLeaves(String block) {
     return block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block));
+  }
+
+  /// Whether a state is a leaf that decays without a log.
+  static boolean needsALog(BlockState state) {
+    return vanillaLeaf(state.block()) && !"true".equals(state.properties().get("persistent"));
   }
 
   /// The leaves within the support distance of a cell, counted through leaves. A change at the cell
