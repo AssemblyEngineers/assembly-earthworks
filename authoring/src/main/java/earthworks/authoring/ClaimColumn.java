@@ -9,16 +9,19 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeMap;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import org.assemblyengine.extension.api.space.BlockState;
 
 /// The claimed runs of one column, kept disjoint. A cell claimed twice keeps one claim, by one rule
 /// for the claims of one formation ([#add]) and another for those of the formations that one
-/// earthwork fits ([#addFitted]).
+/// earthwork fits ([#addFitted]). It seals if either claim seals and spills if either claim spills.
+/// A caller keeps a cell from doing both.
 final class ClaimColumn {
   private static final BlockState AIR = new BlockState(Ground.AIR, Map.of());
 
   /// One run, keyed in the column by its lowest Y.
-  record Span(int toY, BlockState original, Formation.Holding holding, boolean sealing) {
+  record Span(
+      int toY, BlockState original, Formation.Holding holding, boolean sealing, boolean spill) {
     /// The block that the cell counts as in the earthwork's solve: the original, but air where the
     /// structure still owes it.
     BlockState countsAs() {
@@ -26,7 +29,7 @@ final class ClaimColumn {
     }
 
     private Span endingAt(int y) {
-      return new Span(y, original, holding, sealing);
+      return new Span(y, original, holding, sealing, spill);
     }
   }
 
@@ -40,7 +43,7 @@ final class ClaimColumn {
   /// if either claim seals. A conflict leaves the column as it was.
   Optional<Conflict> add(
       int fromY, int toY, BlockState original, Formation.Holding holding, boolean sealing) {
-    var added = new Span(toY, original, holding, sealing);
+    var added = new Span(toY, original, holding, sealing, false);
     return merge(fromY, added, ClaimColumn::inOneFormation);
   }
 
@@ -50,7 +53,7 @@ final class ClaimColumn {
   /// of the formations decides nothing.
   Optional<Conflict> addFitted(
       int fromY, int toY, BlockState original, Formation.Holding holding, boolean sealing) {
-    var added = new Span(toY, original, holding, sealing);
+    var added = new Span(toY, original, holding, sealing, false);
     return merge(fromY, added, ClaimColumn::betweenFormations);
   }
 
@@ -60,7 +63,12 @@ final class ClaimColumn {
     }
     var holding = rank(one.holding()) >= rank(other.holding()) ? one.holding() : other.holding();
     return Optional.of(
-        new Span(one.toY(), one.original(), holding, one.sealing() || other.sealing()));
+        new Span(
+            one.toY(),
+            one.original(),
+            holding,
+            one.sealing() || other.sealing(),
+            one.spill() || other.spill()));
   }
 
   private static Optional<Span> betweenFormations(Span one, Span other) {
@@ -68,7 +76,8 @@ final class ClaimColumn {
     boolean isOtherOwed = other.holding() == Formation.Holding.OWED;
     if (isOneOwed && isOtherOwed) {
       var same = one.original().equals(other.original());
-      return Optional.of(same ? one : new Span(one.toY(), AIR, Formation.Holding.OWED, false));
+      var air = new Span(one.toY(), AIR, Formation.Holding.OWED, false, false);
+      return Optional.of(same ? one : air);
     }
     if (isOneOwed || isOtherOwed) {
       return Optional.of(isOneOwed ? other : one);
@@ -127,6 +136,36 @@ final class ClaimColumn {
   /// Marks `fromY` through `toY`, both inclusive, as sealing. Returns the lowest of those cells
   /// that no claim holds, and then marks nothing.
   OptionalInt seal(int fromY, int toY) {
+    return mark(fromY, toY, true, false);
+  }
+
+  /// Marks cells as a spill, as [#seal] marks them as sealing.
+  OptionalInt spill(int fromY, int toY) {
+    return mark(fromY, toY, false, true);
+  }
+
+  /// The lowest of the cells `fromY` through `toY` that seals.
+  OptionalInt lowestSeal(int fromY, int toY) {
+    return lowest(fromY, toY, Span::sealing);
+  }
+
+  /// The lowest of the cells `fromY` through `toY` that spills.
+  OptionalInt lowestSpill(int fromY, int toY) {
+    return lowest(fromY, toY, Span::spill);
+  }
+
+  private OptionalInt lowest(int fromY, int toY, Predicate<Span> marked) {
+    var floor = spans.floorKey(fromY);
+    int start = floor == null ? fromY : floor;
+    for (var entry : spans.subMap(start, true, toY, true).entrySet()) {
+      if (entry.getValue().toY() >= fromY && marked.test(entry.getValue())) {
+        return OptionalInt.of(Math.max(entry.getKey(), fromY));
+      }
+    }
+    return OptionalInt.empty();
+  }
+
+  private OptionalInt mark(int fromY, int toY, boolean sealing, boolean spill) {
     long next = fromY;
     while (next <= toY) {
       var span = at((int) next);
@@ -142,11 +181,18 @@ final class ClaimColumn {
       int from = Math.max(low, fromY);
       int to = Math.min(span.toY(), toY);
       if (low < from) {
-        spans.put(low, new Span(from - 1, span.original(), span.holding(), span.sealing()));
+        spans.put(low, span.endingAt(from - 1));
       }
-      spans.put(from, new Span(to, span.original(), span.holding(), true));
+      spans.put(
+          from,
+          new Span(
+              to,
+              span.original(),
+              span.holding(),
+              sealing || span.sealing(),
+              spill || span.spill()));
       if (span.toY() > to) {
-        spans.put(to + 1, new Span(span.toY(), span.original(), span.holding(), span.sealing()));
+        spans.put(to + 1, span);
       }
     }
     return OptionalInt.empty();
@@ -167,7 +213,14 @@ final class ClaimColumn {
       var span = entry.getValue();
       var claim =
           new Formation.Claim(
-              x, z, entry.getKey(), span.toY(), span.original(), span.holding(), span.sealing());
+              x,
+              z,
+              entry.getKey(),
+              span.toY(),
+              span.original(),
+              span.holding(),
+              span.sealing(),
+              span.spill());
       if (!claims.isEmpty() && continues(claims.getLast(), claim)) {
         var below = claims.removeLast();
         claim =
@@ -178,7 +231,8 @@ final class ClaimColumn {
                 claim.toY(),
                 claim.original(),
                 claim.holding(),
-                claim.sealing());
+                claim.sealing(),
+                claim.spill());
       }
       claims.add(claim);
     }
@@ -190,6 +244,7 @@ final class ClaimColumn {
     return (long) below.toY() + 1 == above.fromY()
         && below.original().equals(above.original())
         && below.holding() == above.holding()
-        && below.sealing() == above.sealing();
+        && below.sealing() == above.sealing()
+        && below.spill() == above.spill();
   }
 }

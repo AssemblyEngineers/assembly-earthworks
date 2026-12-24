@@ -25,6 +25,7 @@ final class ClaimSection {
   private static final int GIVING_BACK = 1;
   private static final int SEALING = 2;
   private static final int OWED = 3;
+  private static final int SPILL = 4;
 
   private ClaimSection() {}
 
@@ -61,6 +62,9 @@ final class ClaimSection {
     if (claim.sealing()) {
       return SEALING;
     }
+    if (claim.spill()) {
+      return SPILL;
+    }
     return switch (claim.holding()) {
       case HELD -> HELD;
       case GIVING_BACK -> GIVING_BACK;
@@ -70,7 +74,7 @@ final class ClaimSection {
 
   private static Formation.Holding holding(int code) {
     return switch (code) {
-      case HELD, SEALING -> Formation.Holding.HELD;
+      case HELD, SEALING, SPILL -> Formation.Holding.HELD;
       case GIVING_BACK -> Formation.Holding.GIVING_BACK;
       case OWED -> Formation.Holding.OWED;
       default -> throw new IllegalArgumentException("unknown holding: " + code);
@@ -152,14 +156,14 @@ final class ClaimSection {
       throw new IllegalArgumentException(
           "formation claim at " + at(x, z, fromY) + " uses palette entry " + index + " too early");
     }
-    if (code < HELD || code > OWED) {
+    if (code < HELD || code > SPILL) {
       throw new IllegalArgumentException(
           "formation claim at " + at(x, z, fromY) + " has an unknown holding: " + code);
     }
 
     used.put(index, palette.get(index));
     return new Formation.Claim(
-        x, z, fromY, toY, palette.get(index), holding(code), code == SEALING);
+        x, z, fromY, toY, palette.get(index), holding(code), code == SEALING, code == SPILL);
   }
 
   private static void requireAfter(Formation.Claim before, Formation.Claim after) {
