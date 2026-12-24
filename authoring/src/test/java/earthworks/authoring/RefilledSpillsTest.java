@@ -1,11 +1,16 @@
 package earthworks.authoring;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import earthworks.authoring.SolvedWriter.Cell;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,6 +18,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 /// Which doubtful sources the game makes again. Cells are at Y 1 over ground at Y 0.
 final class RefilledSpillsTest {
+  private static final int LONG = 1000;
+
   private static Cell at(int x, int z) {
     return new Cell(x, z, 1);
   }
@@ -63,6 +70,51 @@ final class RefilledSpillsTest {
     var refilled = RefilledSpills.among(ordered, sides::contains, _ -> true);
 
     assertEquals(Set.of(), refilled);
+  }
+
+  /// A line beside a row of sources, fed from its far end. The cells are listed from the other end,
+  /// so each one can refill only after the one that is listed after it.
+  @ParameterizedTest
+  @CsvSource({"1, 0", "-1, 0", "0, 1", "0, -1"})
+  void aRowFilledAgainstItsOrderIsLookedAtAFewTimesPerCell(int dx, int dz) {
+    var row = new LinkedHashSet<Cell>();
+    var sources = new HashSet<Cell>();
+    for (int i = 0; i < LONG; i++) {
+      row.add(at(i * dx, i * dz));
+      sources.add(at(i * dx + dz, i * dz + dx));
+    }
+    sources.add(at(LONG * dx, LONG * dz));
+
+    assertFilledInFewLooks(row, sources);
+  }
+
+  /// The column fills from the ground up and is listed from the top down.
+  @Test
+  void aColumnFilledAgainstItsOrderIsLookedAtAFewTimesPerCell() {
+    var column = new LinkedHashSet<Cell>();
+    var sources = new HashSet<Cell>();
+    for (int y = LONG; y >= 1; y--) {
+      column.add(new Cell(0, 0, y));
+      sources.add(new Cell(-1, 0, y));
+      sources.add(new Cell(1, 0, y));
+    }
+
+    assertFilledInFewLooks(column, sources);
+  }
+
+  /// Fills over ground at Y 0, and counts how often a cell outside the line is looked at.
+  private static void assertFilledInFewLooks(Set<Cell> line, Set<Cell> sources) {
+    var looks = new AtomicInteger();
+    Predicate<Cell> isSource =
+        cell -> {
+          looks.incrementAndGet();
+          return sources.contains(cell);
+        };
+
+    var refilled = RefilledSpills.among(line, isSource, cell -> cell.y() == 0);
+
+    assertEquals(line, refilled);
+    assertTrue(looks.get() < 20 * LONG, () -> "looked " + looks.get() + " times");
   }
 
   @ParameterizedTest
