@@ -1270,24 +1270,22 @@ AEFM is the formation file that a structure publishes. Its integers are signed a
 big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each
 row holds `x`, `z`, the top Y, the clearance and the face mask. Version 2 adds an opening
 count and, for each opening, `x`, `z`, `fromY` and `toY`. Version 3 keeps both sections,
-where the opening count may be zero, and adds the claims. Version 4 has the same layout, and
-at least one of its claims seals.
+where the opening count may be zero, and adds the claims.
 
 1. A palette count and that many block states. A state is a block ID, a property count and
    each property's name and value in name order. A token is a length byte followed by 1 to
    255 characters from `a` to `z`, `0` to `9` and `_./:-`.
 2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
-   and a palette index, then a byte that is 0 for held, 1 for given back and, in version 4
-   only, 2 for held and sealing.
+   and a palette index, then a byte that is 0 for held, 1 for given back and 2 for held and
+   sealing.
 
 Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
 state and holding are one claim. The palette holds each state once, in the order the claims
 first use them. Nothing follows the last claim, so one set of claims has one encoding.
-`Formation.Builder` writes version 4 only when a claim seals and version 3 only for other
-formations with a claim, and otherwise version 1 or 2 as before. `Formation.decode` reads
-all four, and `Formation.read` refuses a file that holds openings or claims.
-[`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example, and
-[`tests/store/formation-v4.hex`](tests/store/formation-v4.hex) a version 4 one.
+`Formation.Builder` writes version 3 only for a formation with a claim, and otherwise version
+1 or 2 as before. `Formation.decode` reads all three, and `Formation.read` refuses a file that
+holds openings or claims.
+[`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example.
 
 AEGS is the companion ground file and has its own version. A dependent's ground file from
 `GroundHistory` uses the same layouts with no surveyed columns. AEGS v5 keeps the v4
@@ -1304,7 +1302,7 @@ accepting a solve that writes AEWS v7, AEWS v8 or AEGS v6, keep a backup of the 
 pair and update the Earthworks component used by Engine and Studio. An older component may
 fail to plan an AEWS v7 or v8 payload, or to re-solve and show the saved survey from AEGS
 v6. To return to an older component, restore an accepted pair that it can read. An older
-component cannot read a version 3 or 4 formation either.
+component cannot read a version 3 formation either.
 
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them
