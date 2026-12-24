@@ -259,6 +259,11 @@ final class SolveHistory {
   /// treats the cell as one that it never wrote. Judging therefore runs before anything reads the
   /// history. A solve reads every tracked cell by its finish, so reading them here refuses no other
   /// capture.
+  ///
+  /// A cell that [#owe] marked is judged the same way, but only its original ends its record. It
+  /// stays in the history while it shows air, and any block that came since makes it wait. The
+  /// record then forgets the block it saw when it was owed, so that the same block coming back is
+  /// not taken for a plan that has yet to run.
   void judgePendingRestorations(HistoryRules rules) {
     var columns = acceptedOriginals.columns.entrySet().iterator();
     while (columns.hasNext()) {
@@ -274,17 +279,19 @@ final class SolveHistory {
         var cell = new Cell(x, z, previous.getKey());
         var original = column.original(cell.y());
         var record = previous.getValue();
-        if (!isPendingRestoration(rules, original, record)) {
+        boolean owed = isOwed(record);
+        if (!owed && !isPendingRestoration(rules, original, record)) {
           continue;
         }
         var captured = capturedState(cell);
         if (!isOriginal(rules, original, captured)) {
           if (isOriginal(rules, record.witnessed(), captured)
-              || isMeltedOff(original, captured, record)) {
+              || isMeltedOff(original, captured, record)
+              || owed && Ground.air(captured.block())) {
             continue;
           }
-          if (!cutAllows(rules, captured.block())) {
-            waiting.put(cell, new Waiting(column, record));
+          if (owed || !cutAllows(rules, captured.block())) {
+            waiting.put(cell, new Waiting(column, owed ? owedRecord(CLEAR) : record));
           }
         }
         writes.remove();
@@ -674,23 +681,31 @@ final class SolveHistory {
     return restorations;
   }
 
-  /// Takes air for the original of a cell that [#finishFootprint] gave back, where the block saved
-  /// there could not stand any more. False where the cell is empty already, so that it leaves the
-  /// history and needs no restoration.
-  boolean forgetOriginal(HistoryRules rules, Cell cell) {
-    long columnKey = key(cell.x(), cell.z());
-    var column = acceptedOriginals.columns.get(columnKey);
-    var write = column.writes().get(cell.y());
-    if (!Ground.air(write.witnessed().block())) {
-      column.writes().put(cell.y(), new Write(CLEAR, write.witnessed()));
-      acceptedOriginals.columns.put(columnKey, column.withOriginal(rules.minY(), cell.y(), CLEAR));
-      return true;
-    }
-    column.writes().remove(cell.y());
-    if (column.writes().isEmpty()) {
-      acceptedOriginals.columns.remove(columnKey);
-    }
-    return false;
+  /// Leaves empty a cell that [#finishFootprint] gave back, and keeps its original for a later
+  /// solve. An applied state of air marks the record, which otherwise reads as a write of air: such
+  /// a write stops at what comes into the cell.
+  void owe(Cell cell) {
+    var writes = acceptedOriginals.columns.get(key(cell.x(), cell.z())).writes();
+    writes.put(cell.y(), owedRecord(writes.get(cell.y()).witnessed()));
+  }
+
+  private static Write owedRecord(BlockState witnessed) {
+    return new Write(CLEAR, witnessed, Optional.of(CLEAR));
+  }
+
+  /// Whether the history still owes a cell the original that [#owe] kept.
+  boolean isOwed(Cell cell) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return column != null && isOwed(column.writes().get(cell.y()));
+  }
+
+  private static boolean isOwed(Write write) {
+    return write != null && CLEAR.equals(write.target()) && write.applied().isPresent();
+  }
+
+  /// Whether a cell that history owes a block still shows the air that it was left with.
+  private static boolean isStillEmpty(Write write, BlockState captured) {
+    return isOwed(write) && Ground.air(captured.block());
   }
 
   /// The state that history records for an authored write, which for a bare block is the registry's
@@ -1029,8 +1044,9 @@ final class SolveHistory {
           isWritten = !isLeftEmpty(claim, captured);
           heldBack.add(cell);
         }
-        // A cell that only waits needs no permission, and may be outside the Areas by now.
-        if (isWritten) {
+        // A cell that only waits needs no permission, and may be outside the Areas by now. An
+        // owed one that is empty is such a cell: its dependent asks before it writes there.
+        if (isWritten && !isStillEmpty(previous.getValue(), captured)) {
           rules.verifyPermission(x, y, z);
         }
         verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
