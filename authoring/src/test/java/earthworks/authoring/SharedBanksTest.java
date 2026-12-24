@@ -1052,6 +1052,97 @@ final class SharedBanksTest {
     }
   }
 
+  /// A design changes and leaves a source that the earthwork placed in what is now a spill.
+  @Nested
+  class OldWater {
+    private final List<Position> pool =
+        List.of(
+            new Position(4, 4, 4),
+            new Position(4, 4, 5),
+            new Position(4, 4, 6),
+            new Position(4, 5, 4),
+            new Position(4, 5, 5),
+            new Position(4, 5, 6));
+
+    /// Claims the eastern end of the upper channel.
+    private Name claimed(BlockState original, boolean isSpill) throws IOException {
+      var formation = Formation.builder();
+      for (var cell : pool) {
+        int x = (int) cell.x();
+        int y = (int) cell.y();
+        int z = (int) cell.z();
+        formation.hold(x, z, y, y, original);
+        if (isSpill) {
+          formation.spill(x, z, y, y);
+        }
+      }
+      world.allowSlopes(2);
+      return structure("outlet", formation);
+    }
+
+    private void fillTheChannel() throws Exception {
+      fit(upper());
+      var first = solution();
+      capture(world.apply(first));
+      world.acceptProposal(first);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSourceLeftInASpillOverAirIsCleared(boolean isSpill) throws Exception {
+      pool.forEach(cell -> world.captureBlock(cell, Ground.AIR));
+      fillTheChannel();
+
+      fit(claimed(AIR, isSpill));
+      var changed = applied();
+
+      for (var cell : pool) {
+        assertEquals(isSpill ? Ground.AIR : null, changed.get(cell), () -> "at " + cell);
+      }
+    }
+
+    /// The new channel cuts past the claimed cells, so this solve writes them itself.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSourceThatACutCrossesInASpillIsCleared(boolean isSpill) throws Exception {
+      fillTheChannel();
+
+      fit(claimed(originalState("minecraft:dirt"), isSpill), channel("upper", 2, 4, 3, 2, SAND));
+      var changed = applied();
+
+      for (var cell : pool) {
+        assertEquals(isSpill ? Ground.AIR : null, changed.get(cell), () -> "at " + cell);
+      }
+    }
+
+    @Test
+    void theGroundDoesNotGoBackIntoASpillThatHoldsOldWater() throws Exception {
+      fillTheChannel();
+
+      fit(claimed(originalState("minecraft:dirt"), true));
+      var changed = applied();
+
+      for (var cell : pool) {
+        assertFalse(changed.containsKey(cell), () -> "written at " + cell);
+      }
+    }
+
+    @Test
+    void waterThatFlowsInASpillIsLeft() throws Exception {
+      pool.forEach(cell -> world.captureBlock(cell, Ground.AIR));
+      fillTheChannel();
+      var flowing = new BlockState(WATER, Map.of("level", "1"));
+      pool.forEach(cell -> world.captureState(cell, flowing));
+
+      fit(claimed(AIR, true));
+      var changed = applied();
+
+      for (var cell : pool) {
+        assertFalse(changed.containsKey(cell), () -> "written at " + cell);
+      }
+    }
+  }
+
   @Test
   void aSummaryWithoutASpillSaysNothingOfOne() throws Exception {
     fit(upper());

@@ -478,7 +478,8 @@ The earthwork that fits the formation treats them as follows.
 - At a cell being given back it guards its write against the block that stands there, even air
   or the block it writes, so the same plan replaces it with the earthwork's ground and the
   structure's restoration does not take the cell.
-- It does not restore its own saved ground over a held cell. At a cell being given back whose
+- It does not restore its own saved ground over a held cell, apart from the air that clears old
+  water from a [spill](#let-water-leave-through-a-spill). At a cell being given back whose
   claim names another original than the saved one, it restores the saved one even where the
   cell already shows it, so that the structure's restoration does not take its place. Where the
   claim names the saved original, the structure's restoration puts that block back, so the
@@ -633,6 +634,10 @@ The earthwork that fits the formation treats a spill cell as follows.
   the earthwork does not line the cell over a spill, and the ground there has to hold by itself.
 - It never fills it. It writes no soil, shore or plant there, and a fill that would reach it
   stops the solve. It still cuts the cell where its grading does.
+- It takes old water out. A source there that is not the block its saved ground has for the
+  cell goes where this solve cuts the cell, and where the saved ground has air for it. Where the
+  saved ground has a block for it and the solve writes nothing there, the source stays, and the
+  structure's author has to take it out. A held cell that is not a spill keeps its source.
 - It does not follow the water past the cell and checks nothing there.
 
 The summary names each spill that a body's water stands beside, once for each body and formation,
@@ -642,9 +647,10 @@ The structure's author owes that
 
 - every spill cell is left open,
 - the water that leaves is contained, and
-- every cell inside the earthwork's `areas` that the water reaches is claimed, as the spill
-  cells are. An earthwork reads a claimed cell as its original block. Without the claim, water
-  flowing there stops the next solve.
+- every cell inside the earthwork's `areas` that the water reaches is held and marked as a
+  spill, as the spill cells are. An earthwork reads a claimed cell as its original block.
+  Without the claim, water flowing there stops the next solve. Without the spill mark, a source
+  that forms there stays after the water changes.
 
 `GroundHistory` does not accept water in a cell that it wrote. A structure that digs a spill
 and keeps that ground there cannot be solved again while water flows through it.
