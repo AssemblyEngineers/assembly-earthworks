@@ -490,11 +490,11 @@ The earthwork that fits the formation treats them as follows.
   Where its own saved ground already has an original for the cell it uses that one, since the
   structure may have been solved over the earthwork's fill.
 - It plans an owed cell as one given back that held air, or that held the half of a plant, and
-  where it starts to track the cell it saves that too. So a leaf, a vine or snow that is owed
-  when the earthwork first covers its cell is not put back while the earthwork still tracks the
-  cell, also where a log would hold the leaf. The claim releases nothing that the saved ground
-  already has. Half of a plant whose other half it cannot tell is saved as air
-  ([why](#keep-the-ground-under-a-dependents-structure)).
+  where it starts to track the cell it saves that too. So a leaf, a vine or snow that is owed when
+  the earthwork first covers its cell is not put back while the earthwork still tracks the cell,
+  also where a log would hold the leaf. The claim releases nothing that the saved ground already
+  has. A claimed half that no longer stands in its cell is saved as air where the other cell does
+  not have the matching half ([why](#keep-the-ground-under-a-dependents-structure)).
 - At a cell being given back whose block it has in its own saved ground, and where that block
   is a leaf that decays without a log, a vine, glow lichen, a plant or snow, it keeps its record
   until the capture shows the block or no structure claims the cell, and neither writes nor
