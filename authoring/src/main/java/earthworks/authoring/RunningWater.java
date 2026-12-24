@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
@@ -34,34 +33,31 @@ final class RunningWater {
   /// @param level the water level of a cell, or [#DRY]
   static Set<Cell> fromSpills(Set<Cell> asked, Predicate<Cell> isSpill, ToIntFunction<Cell> level) {
     var levels = new HashMap<Cell, Integer>();
-    // The cells that each cell feeds, among those on a way up from the asked ones.
-    var fed = new HashMap<Cell, List<Cell>>();
-    var spills = new ArrayDeque<Cell>();
+    ToIntFunction<Cell> water = cell -> levels.computeIfAbsent(cell, level::applyAsInt);
+
+    // Up from the asked cells through every cell that feeds one, as far as the spills.
     var found = new HashSet<>(asked);
     var pending = new ArrayDeque<>(asked);
+    var spills = new ArrayDeque<Cell>();
     while (!pending.isEmpty()) {
       var cell = pending.removeFirst();
       if (isSpill.test(cell)) {
         spills.add(cell);
         continue;
       }
-      for (var feeder : feeders(cell, levels, level)) {
-        fed.computeIfAbsent(feeder, _ -> new ArrayList<>()).add(cell);
-        if (found.add(feeder)) {
-          pending.add(feeder);
+      for (var other : around(cell, 1)) {
+        if (feeds(other, cell, water) && found.add(other)) {
+          pending.add(other);
         }
       }
     }
-    return downstream(spills, fed, asked);
-  }
 
-  /// The asked cells among those that the spills feed, directly or through other cells.
-  private static Set<Cell> downstream(
-      ArrayDeque<Cell> spills, Map<Cell, List<Cell>> fed, Set<Cell> asked) {
+    // Back down the same ways from the spills.
     var reached = new HashSet<>(spills);
     while (!spills.isEmpty()) {
-      for (var cell : fed.getOrDefault(spills.removeFirst(), List.of())) {
-        if (reached.add(cell)) {
+      var feeder = spills.removeFirst();
+      for (var cell : around(feeder, -1)) {
+        if (found.contains(cell) && feeds(feeder, cell, water) && reached.add(cell)) {
           spills.add(cell);
         }
       }
@@ -70,24 +66,25 @@ final class RunningWater {
     return reached;
   }
 
-  private static List<Cell> feeders(
-      Cell cell, Map<Cell, Integer> levels, ToIntFunction<Cell> level) {
-    int own = levels.computeIfAbsent(cell, level::applyAsInt);
-    var feeders = new ArrayList<Cell>();
-    if (own == SOURCE) {
-      return feeders;
-    }
-    var above = new Cell(cell.x(), cell.z(), cell.y() + 1);
-    if (levels.computeIfAbsent(above, level::applyAsInt) != DRY) {
-      feeders.add(above);
-    }
+  /// The four cells beside a cell, and the one above or below it.
+  private static List<Cell> around(Cell cell, int rise) {
+    var cells = new ArrayList<Cell>();
+    cells.add(new Cell(cell.x(), cell.z(), cell.y() + rise));
     for (int i = 0; i < Ground.DX.length; i++) {
-      var side = new Cell(cell.x() + Ground.DX[i], cell.z() + Ground.DZ[i], cell.y());
-      if (amount(levels.computeIfAbsent(side, level::applyAsInt)) > amount(own)) {
-        feeders.add(side);
-      }
+      cells.add(new Cell(cell.x() + Ground.DX[i], cell.z() + Ground.DZ[i], cell.y()));
     }
-    return feeders;
+    return cells;
+  }
+
+  /// Whether the water in `feeder`, which is above `cell` or beside it, feeds it.
+  private static boolean feeds(Cell feeder, Cell cell, ToIntFunction<Cell> water) {
+    int own = water.applyAsInt(cell);
+    if (own == SOURCE) {
+      return false;
+    }
+    return feeder.y() > cell.y()
+        ? water.applyAsInt(feeder) != DRY
+        : amount(water.applyAsInt(feeder)) > amount(own);
   }
 
   /// How much of its cell the water fills, in eighths.
