@@ -341,7 +341,8 @@ site puts a log back in the same plan.
 
 A plant, snow or vine that waited comes back only onto a block that it stood on. Where another
 block has taken the cell of the leaf under it, such as another structure's, it stays owed until
-the leaf is back.
+the leaf is back. Once you accept a solve that plans it back, it is no longer owed,
+[whether or not you apply that plan](#changes-that-stay-refused).
 
 Where a leaf would replace a block of the structure, no captured block holds it and the capture
 misses one that could, `finish` stops at the missing block, since the Engine counts it as no
@@ -400,18 +401,20 @@ applying after each.
   while that leaf, or the one that holds it, waits for a log that only the other structure's
   solve puts back. The plan is blocked (`AE4161` or `AE4090`). Change one structure and then the
   other. Where that order is blocked too, take them the other way round.
-- An earthwork covered a cell while a structure owed it a leaf, vine or snow, and the
-  structure then lets go. The earthwork keeps the cell empty, so what the structure puts back
-  on or beyond it has nothing to hold it (`SUPPORT: Engine stranded`, or a blocked plan). Move
-  the earthwork off the cell first, then the structure. Where that is refused too, also roll
-  back the plan that covered the cell.
+- An earthwork covered a cell while a structure owed it a leaf, vine or snow, and the structure
+  then lets go. The earthwork keeps the cell empty, so what the structure puts back on or
+  beyond it, another leaf as much as snow or a vine, has nothing to hold it (`SUPPORT: Engine
+  stranded`, or a blocked plan). Move the earthwork off the cell first, then the structure.
+  Where that is refused too, also roll back the plan that covered the cell.
 - A leaf goes back at another distance from a log than the earthwork saved for it, after a
   tree beside it was felled or a log that a structure wrote has gone. The earthwork's solve
   says that the block changed since the solution was accepted. Move the earthwork off the leaf
   first, then change the structures one at a time, and where that order is refused, the other
   way round.
 - A tree is felled, or its leaves decay, while a solved change is still waiting to be applied.
-  The next solve says that a block changed. Once the files are back, solve again.
+  The next solve says that a block changed. Where the change put owed snow back, later solves
+  succeed instead and each plan is blocked for snow over air (`AE4090`). For both, put back the
+  solved files and stores from before the solve whose plan you never applied, and solve again.
 
 #### When your payload cannot be read
 
