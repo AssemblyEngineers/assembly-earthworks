@@ -33,6 +33,12 @@ interface HistoryRules {
     return Optional.empty();
   }
 
+  /// Whether a new column of originals leaves out half of a plant whose other half it does not
+  /// hold. An earthwork does, since what it saves is what it later puts back.
+  default boolean dropsLoneHalves() {
+    return false;
+  }
+
   /// Whether the captured state is a recorded one that only the game changed since, for a state
   /// that history does not recognize by itself. A recorded state is an original, a witness or the
   /// target of an accepted write.

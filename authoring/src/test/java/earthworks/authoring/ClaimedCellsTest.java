@@ -651,6 +651,31 @@ final class ClaimedCellsTest {
       assertEquals("minecraft:tall_grass", world.apply(removed).get(FILLED));
     }
 
+    /// Somebody's ground stands where the lower half was, and no structure claims that cell any
+    /// more. The upper half could not be put back alone, so the earthwork saves air for it and
+    /// keeps the ground as it found it.
+    @Test
+    void halfOfAPlantWithoutItsOtherHalfIsSavedAsAir() throws Exception {
+      var upper = new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+      var below = new Position(5, 5, 5);
+      world.setDefaultState(upper);
+      world.captureBlock(below, "minecraft:dirt");
+      world.captureBlock(FILLED, BRICKS);
+      fit(platform(8).hold(5, 5, 6, 6, upper));
+
+      var filled = solved(world.solve());
+
+      assertEquals(AIR, savedOriginal(filled, FILLED));
+      assertEquals("minecraft:dirt", savedOriginal(filled, below).block());
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.captureBlock(FILLED, Ground.AIR);
+      world.fitNothing();
+      var removed = world.apply(solved(world.solve()));
+      assertEquals(Ground.AIR, removed.getOrDefault(FILLED, Ground.AIR));
+      assertEquals("minecraft:dirt", removed.getOrDefault(below, world.block(5, 5, 5)));
+    }
+
     @Test
     void fillDoesNotGiveTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
       fit(platform(7).owe(5, 5, 6, 6, LEAVES));

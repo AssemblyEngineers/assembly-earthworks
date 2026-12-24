@@ -1277,6 +1277,9 @@ final class SolveHistory {
     var found = state(x, y, z);
     var cell = Cell.fromWorldCoordinates(x, y, z);
     var original = originalState(rules, cell, () -> found);
+    if (previous == null) {
+      original = originalToSave(rules, cell, original);
+    }
     var captured = asRecorded(rules, cell, original, found, previous);
     verifyPredecessor(rules, x, y, z, original, captured, previous);
     if (previous == null) {
@@ -1320,6 +1323,27 @@ final class SolveHistory {
     }
     runs.add(new IntactGround.Run(rules.maxY(), previous));
     return new IntactGround.Column(runs, new TreeMap<>());
+  }
+
+  /// The original to save for a cell that enters the history. An earthwork saves air for half of a
+  /// plant whose other half it does not know: the plant could not be put back whole, and half of
+  /// one standing alone stops every plan.
+  private BlockState originalToSave(HistoryRules rules, Cell cell, BlockState original) {
+    if (!rules.dropsLoneHalves() || !GroundCover.halfOfPlant(original)) {
+      return original;
+    }
+
+    var other = GroundHistory.otherHalf(cell, original).orElseThrow();
+    if (other.y() < rules.minY() || other.y() > rules.maxY()) {
+      return original;
+    }
+    // A state may come without its half, so only another block or the same half again shows that
+    // the plant is not whole.
+    var there = originalState(rules, other);
+    var half = original.properties().get("half");
+    boolean isWhole =
+        there.block().equals(original.block()) && !half.equals(there.properties().get("half"));
+    return isWhole ? original : CLEAR;
   }
 
   /// Locates missing state evidence at the cell that could not be read. A spill cell that the game

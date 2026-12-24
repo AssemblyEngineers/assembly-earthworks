@@ -527,6 +527,11 @@ final class Ground implements HistoryRules, Forest.Blocks {
   }
 
   @Override
+  public boolean dropsLoneHalves() {
+    return true;
+  }
+
+  @Override
   public Optional<ClaimColumn.Span> claim(int x, int y, int z) {
     return claims.at(x, y, z);
   }
