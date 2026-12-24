@@ -641,7 +641,8 @@ The earthwork that fits the formation treats a spill cell as follows.
   of every body, natural water and any other source that it leaves. Seagrass, kelp, a bubble
   column and a waterlogged block hold a source too. A block under the cell
   counts as solid unless it is air, a fluid, a vine or a plant that water washes away, and a
-  sealed cell counts before it is built.
+  sealed cell counts before it is built. A spill under the cell counts as open, whatever stands
+  in it now.
 - Any other source in a spill is old water. It goes where this solve writes the cell, and where
   the saved ground has air for it. Where the saved ground has a block for it and the solve writes
   nothing there, the source stays, and the structure's author has to take it out. Water also
