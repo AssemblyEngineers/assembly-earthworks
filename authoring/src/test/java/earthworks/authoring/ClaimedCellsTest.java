@@ -697,8 +697,8 @@ final class ClaimedCellsTest {
       var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
       var at = new Position(5, 12, 5);
       world.setDefaultState(lower);
-      world.captureState(at, lower);
-      fit(Formation.builder().column(5, 5, 6, 6));
+      world.captureBlock(at, BRICKS);
+      fit(Formation.builder().column(5, 5, 6, 6).hold(5, 5, 12, 12, lower));
 
       var cut = solved(world.solve());
 
