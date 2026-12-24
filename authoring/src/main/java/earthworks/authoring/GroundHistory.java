@@ -581,9 +581,11 @@ public final class GroundHistory {
     return !support.isHeld();
   }
 
-  /// Whether a plant, snow or vine that was owed would come back to something else than it stood
-  /// on: nothing that could hold it will show the block that history saved there, such as where
-  /// another structure has built over the leaf under the snow. It stays owed until that is back.
+  /// Whether a plant, snow or vine that the accepted history owes would come back to something else
+  /// than it stood on: nothing that could hold it will show the block that history saved there,
+  /// such as where another structure has built over the leaf under the snow. It then stays owed. A
+  /// solve that plans it back drops the mark, so once that solve is accepted this no longer holds
+  /// it, whether or not its plan runs.
   private boolean isOwedPastItsSupport(
       SolvedWriter.Restoration cell, Map<Cell, BlockState> planned) {
     var original = cell.original();
