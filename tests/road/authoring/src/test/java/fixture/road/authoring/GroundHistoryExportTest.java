@@ -2138,6 +2138,23 @@ final class GroundHistoryExportTest {
       assertTrue(gone.restorations().stream().noneMatch(cell -> cell.cell().equals(freed)));
     }
 
+    /// The plant half is owed, so it does not come back once the ground it stood on is gone.
+    @Test
+    void owedHalfStaysAwayWhereTheGroundUnderThePlantIsGone() {
+      var freed = moveOffOneHalf("minecraft:tall_grass", true);
+      world.put(BELOW, AIR);
+
+      var gone = accept(BRICKS, EAST);
+
+      assertTrue(
+          gone.restorations().stream()
+              .noneMatch(cell -> cell.cell().equals(freed) && !cell.original().equals(AIR)),
+          () -> gone.restorations().toString());
+      assertTrue(
+          gone.restorations().contains(new Restoration(UPPER, BRICKS, AIR)),
+          () -> gone.restorations().toString());
+    }
+
     /// A door has two halves and is no plant: its lone half stays a write of air, given back.
     @Test
     void loneDoorHalfIsGivenBackAndStopsAtGround() {

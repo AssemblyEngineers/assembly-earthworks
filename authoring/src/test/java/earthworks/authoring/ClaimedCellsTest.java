@@ -628,6 +628,29 @@ final class ClaimedCellsTest {
       assertFalse(world.lastSupportQuery().replaced().containsKey(at));
     }
 
+    /// The earthwork fills the owed cell, so the plant is what it saves there and gives back once
+    /// both it and the structure let go.
+    @Test
+    void fillOverAnOwedHalfOfAPlantGivesThePlantBack() throws Exception {
+      var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+      var upper = new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+      var top = new Position(5, 7, 5);
+      world.setDefaultState(lower);
+      world.captureBlock(FILLED, Ground.AIR);
+      world.captureBlock(top, BRICKS);
+      fit(platform(7).owe(5, 5, 6, 6, lower).hold(5, 5, 7, 7, upper));
+
+      var filled = solved(world.solve());
+
+      assertEquals(lower, savedOriginal(filled, FILLED));
+      world.apply(filled).forEach(world::captureBlock);
+      world.acceptProposal(filled);
+      world.captureBlock(top, Ground.AIR);
+      world.fitNothing();
+      var removed = solved(world.solve());
+      assertEquals("minecraft:tall_grass", world.apply(removed).get(FILLED));
+    }
+
     @Test
     void fillDoesNotGiveTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
       fit(platform(7).owe(5, 5, 6, 6, LEAVES));
