@@ -237,8 +237,8 @@ final class LevelGateTest {
   }
 
   /// A gate one column wide fills with sources, and the whole solve is that of a dry one. In a gate
-  /// two columns wide no cell has two sources beside it, so it only flows. The solved payload is
-  /// that of a dry gate then too, and the saved ground records flowing water as it always has.
+  /// two columns wide no cell has two sources beside it, so it only flows from the pools. The solve
+  /// is that of a dry gate then too.
   @ParameterizedTest
   @CsvSource({
     "bare, 1",
@@ -269,9 +269,7 @@ final class LevelGateTest {
       assertArrayEquals(bytes(expected.data()), bytes(solution.data()), "round " + round);
       assertSameBytes(firstDry, expected);
       assertSameBytes(firstWet, solution);
-      if (width == 1) {
-        assertSameBytes(expected, solution);
-      }
+      assertSameBytes(expected, solution);
       assertEquals(Map.of(), dry.run(expected), "dry, round " + round);
       assertEquals(Map.of(), wet.run(solution), "wet, round " + round);
     }
