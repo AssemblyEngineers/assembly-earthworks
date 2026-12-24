@@ -111,7 +111,7 @@ final class TerrainCheck {
     }
     applyPlantings(reconstructedCells, vegetation.plantings());
     // Ahead of containment, which would report falling ground over a spill as a gap in the bank.
-    verifyNothingFallsIntoSpills(reconstructedCells);
+    verifyNothingFallsIntoSpills(reconstructedCells, finalTopY);
 
     if (water != null) {
       water.verify(reconstructedCells, edits.sources(), biomes);
@@ -130,7 +130,7 @@ final class TerrainCheck {
 
   /// A spill holds nothing up, so no block that falls may end up directly over one. Where a
   /// structure holds the cell above, its own block goes there.
-  private void verifyNothingFallsIntoSpills(String[][] reconstructedCells) {
+  private void verifyNothingFallsIntoSpills(String[][] reconstructedCells, int[] finalTopY) {
     var claims = surveyedGround.claims;
     if (!claims.hasSpills()) {
       return;
@@ -147,7 +147,10 @@ final class TerrainCheck {
           continue;
         }
         Name spill = claims.spillFormation(x, y - 1, z);
-        var shore = water == null ? null : water.shoreOverSpill(column, y, spill);
+        var shore =
+            usesStandaloneLining(column, finalTopY[column])
+                ? water.shoreOverSpill(column, y, spill)
+                : null;
         if (shore != null) {
           throw shore;
         }

@@ -638,11 +638,10 @@ final class SharedBanksTest {
       assertEquals(CLAY, applied().get(new Position(WALL_X, 5, 5)));
     }
 
-    /// Sand or gravel cannot stay over the spill and air holds no water, and no falling shore can
-    /// take their place.
+    /// Ground of sand or gravel cannot stay over the spill, and no falling shore can replace it.
     @ParameterizedTest
-    @ValueSource(strings = {SAND, "minecraft:gravel", "minecraft:air"})
-    void aFallingShoreStopsWhereTheGroundOverASpillCannotHoldWater(String ground) throws Exception {
+    @ValueSource(strings = {SAND, "minecraft:gravel"})
+    void aFallingShoreStopsWhereTheGroundOverASpillFallsToo(String ground) throws Exception {
       world.captureBlock(WALL_X, 5, 5, ground);
       var cell = List.of(new Position(WALL_X, 4, 5));
       fit(structure("outlet", spillAlso(Formation.builder(), cell)), upper());
@@ -1141,6 +1140,97 @@ final class SharedBanksTest {
       for (var cell : pool) {
         assertFalse(changed.containsKey(cell), () -> "written at " + cell);
       }
+    }
+  }
+
+  /// The stop names a falling shore only where the lining would have laid it, had it not fallen.
+  /// Anywhere else a shore of clay gets the same answer as one of sand.
+  @Nested
+  class ShoreOverSpill {
+    private static final String SHORE =
+        "The shore minecraft:sand for upper would fall into the spill of outlet under it.";
+    private static final String SAND_FALLS = "The minecraft:sand over a spill of outlet would fall";
+
+    /// The first words of the stop with this shore, or "solved".
+    private String answer(String over, String shore) throws Exception {
+      var each = new SharedBanksTest();
+      each.world.allowSlopes(12);
+      each.world.replantNothing();
+      var formation = Formation.builder().hold(5, 5, 4, 4, original(4)).spill(5, 5, 4, 4);
+      switch (over) {
+        case "natural bank" -> {}
+        case "air", "sand", "oak_leaves", "grass" ->
+            each.world.captureBlock(5, 5, 5, "minecraft:" + over);
+        case "sand over a column pinned below it" -> {
+          each.world.captureBlock(5, 5, 5, SAND);
+          formation.column(5, 5, 5, 0);
+        }
+        case "air over a pinned column" -> formation.column(5, 5, 3, 0);
+        case "sand at the cell over the water" -> {
+          each.world.captureBlock(5, 6, 5, SAND);
+          formation.hold(5, 5, 5, 5, original(5)).spill(5, 5, 5, 5);
+        }
+        case "sand given back" -> formation.giveBack(5, 5, 5, 5, originalState(SAND));
+        case "air given back" -> formation.giveBack(5, 5, 5, 5, AIR);
+        case "sand given back into a hole" -> {
+          each.world.captureBlock(5, 5, 5, "minecraft:air");
+          each.world.captureBlock(5, 6, 5, "minecraft:stone");
+          formation.giveBack(5, 5, 5, 5, originalState(SAND));
+        }
+        case "sand in a Keep box under the surface" -> {
+          each.world.captureBlock(5, 5, 5, SAND);
+          each.world.captureBlock(5, 6, 5, "minecraft:stone");
+          each.world.keep(new Box(new Position(5, 5, 5), new Position(5, 5, 5)));
+        }
+        case "sand under a Keep box" -> {
+          each.world.captureBlock(5, 5, 5, SAND);
+          each.world.keep(new Box(new Position(5, 4, 5), new Position(5, 6, 5)));
+        }
+        default -> throw new AssertionError(over);
+      }
+      var pond = each.channel("upper", 2, 4, 5, 2, shore);
+      each.fit(each.structure("outlet", formation), pond);
+      var outcome = each.world.solve(warm);
+      return outcome instanceof Stopped stopped ? stopped.stops().getFirst().reason() : "solved";
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+          "sand",
+          "sand at the cell over the water",
+          "sand given back",
+          "sand given back into a hole"
+        })
+    void theShoreIsNamedWhereAnotherShoreWouldHaveBeenLaid(String over) throws Exception {
+      assertEquals(SHORE, answer(over, SAND));
+      assertEquals("solved", answer(over, CLAY));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+          "natural bank",
+          "air",
+          "oak_leaves",
+          "grass",
+          "sand over a column pinned below it",
+          "air over a pinned column",
+          "air given back",
+          "sand under a Keep box"
+        })
+    void anotherShoreGetsTheSameAnswerElsewhere(String over) throws Exception {
+      assertEquals(answer(over, CLAY), answer(over, SAND));
+    }
+
+    /// Sand in a Keep box stays, whatever the shore. Under the surface the box stops a shore of
+    /// clay at the cell, and the sand is still what falls.
+    @ParameterizedTest
+    @ValueSource(strings = {"sand under a Keep box", "sand in a Keep box under the surface"})
+    void sandThatTheShoreCannotReplaceIsNamedItself(String over) throws Exception {
+      var reason = answer(over, SAND);
+
+      assertTrue(reason.startsWith(SAND_FALLS), reason);
     }
   }
 
