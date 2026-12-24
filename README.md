@@ -693,17 +693,31 @@ The earthwork that fits the formation treats a spill cell as follows.
 The summary names each spill that a body's water stands beside, once for each body and formation,
 as in `Water leaves canal at a spill of weir, at 5 64 4.`
 
+The earthwork solves again while the water runs, as below an open lock gate or a weir. Flowing
+water, which is any water that is no source, in a cell that the earthwork left empty counts as the
+earthwork's own result when its path leads back to a spill. A path goes from a cell to the water
+above it, or to water beside it that stands higher in its cell, where a source and falling water
+fill a whole one. It may pass through cells that the earthwork did not write, as far as the capture
+holds them. The spills are those of the structures in this earthwork's `fits`. The solve reads such
+a cell as air. It writes nothing there unless the new design does, in which case the plan replaces
+the water, and a design that drops the cell puts the first ground back over it. A source in such a
+cell stops the solve, and so does flowing water that no path leads from to a spill. Seagrass, kelp,
+a bubble column and a waterlogged block hold a source, so a path ends at one that is not in a
+spill cell. This is new in 0.1.3.
+
 The structure's author owes that
 
 - every spill cell is left open,
 - the water that leaves is contained, and
-- every cell inside the earthwork's `areas` that the water reaches is held and marked as a
-  spill, as the spill cells are. An earthwork reads a claimed cell as its original block.
-  Without the claim, water flowing there stops the next solve. Without the spill mark, a source
-  that forms there stays after the water changes.
+- every cell inside the earthwork's `areas` that the water reaches and that the earthwork does
+  not empty itself is held and marked as a spill, as the spill cells are. So is a cell where the
+  game makes a source of that water. An earthwork reads a claimed cell as its original block.
+  Without the claim, water flowing there can stop the next solve. Without the spill mark, a
+  source that forms there stays after the water changes.
 
-`GroundHistory` does not accept water in a cell that it wrote. A structure that digs a spill
-and keeps that ground there cannot be solved again while water flows through it.
+`GroundHistory` does not accept water in a cell that it wrote, whatever feeds it. A structure
+that digs a spill and keeps that ground there cannot be solved again while water flows through
+it.
 
 To take a weir or a lock away, take the water out first.
 
@@ -1269,8 +1283,10 @@ that is giving the cell back claims that same original. Otherwise it proposes a 
 unless a structure holds the cell. Where a structure holds part of a plant that the cell's
 original [cannot stand without](#claim-the-cells-a-structure-holds), it empties the cell
 instead. A restoration must fit the current areas and protection rules and have no other
-write at that cell. It stops over water that flows. The solver refuses a captured block
-entity or an original known to hold block entity data. Its exact original state is the
+write at that cell. It stops over water that flows, unless
+[a spill feeds it](#let-water-leave-through-a-spill) in a cell that the earthwork left empty. Its
+guard then names a water source, which the lowerer takes for any water. The solver refuses a
+captured block entity or an original known to hold block entity data. Its exact original state is the
 target, including properties. If that state is air, the lowerer emits a guarded removal. The
 restoration guard admits the verified predecessor's block ID at that cell alone. The saved
 ground retains the witness while restoration is pending. Once a later capture shows the
