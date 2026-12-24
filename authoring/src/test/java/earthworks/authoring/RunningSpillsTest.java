@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// Solves an earthwork again while water from a spill runs through the cells that it dug.
@@ -93,7 +94,8 @@ final class RunningSpillsTest {
     world
         .apply(solution)
         .forEach((cell, block) -> {
-          if (!block.equals(block(cell))) {
+          boolean isStilled = block.equals(WATER) && !world.state(cell).equals(WaterBodies.SOURCE);
+          if (isStilled || !block.equals(block(cell))) {
             changes.put(cell, block);
           }
         });
@@ -127,7 +129,9 @@ final class RunningSpillsTest {
     private int chamberTop = 3;
     private boolean hasChamber = true;
     private boolean hasSpill = true;
+    private boolean hasUpperPool = true;
     private boolean hasLowerPool;
+    private boolean isGone;
     // Cells that the structure holds, and those of them that are spills.
     private final Map<Position, BlockState> held = new LinkedHashMap<>();
     private final List<Position> spills = new ArrayList<>();
@@ -146,6 +150,20 @@ final class RunningSpillsTest {
     }
 
     private void fit() throws IOException {
+      var names = new ArrayList<Name>();
+      if (!isGone) {
+        names.add(world.registerFormation("lock", structure()));
+      }
+      if (hasUpperPool) {
+        names.add(pool("upper", 2, 4, 5, 2));
+      }
+      if (hasLowerPool) {
+        names.add(pool("lower", 6, 8, 4, 1));
+      }
+      world.fitFormations(names.toArray(Name[]::new));
+    }
+
+    private Formation.Builder structure() {
       var formation = Formation.builder();
       for (int z = 4; z <= 6; z++) {
         // A gate that is dug without being a spill would be a gap in the bank.
@@ -174,13 +192,7 @@ final class RunningSpillsTest {
         int y = (int) cell.y();
         formation.giveBack((int) cell.x(), (int) cell.z(), y, y, intact(y));
       }
-      var structure = world.registerFormation("lock", formation);
-      var upper = pool("upper", 2, 4, 5, 2);
-      if (hasLowerPool) {
-        world.fitFormations(structure, upper, pool("lower", 6, 8, 4, 1));
-      } else {
-        world.fitFormations(structure, upper);
-      }
+      return formation;
     }
 
     /// Fits the design, then solves, applies and solves again, so that the accepted solution is one
@@ -212,6 +224,148 @@ final class RunningSpillsTest {
         world.captureBlock(cell, Ground.AIR);
         world.captureState(cell, AIR);
       }
+    }
+  }
+
+  private void accept() {
+    world.acceptProposal(solve());
+  }
+
+  /// The blocks of the site, with flowing water shown as the air that it runs through.
+  private Map<Position, String> ground() {
+    var ground = new HashMap<Position, String>();
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        for (int y = 0; y <= 12; y++) {
+          var cell = new Position(x, y, z);
+          var state = world.state(cell);
+          boolean isFlowing = state.block().equals(WATER) && !state.equals(WaterBodies.SOURCE);
+          ground.put(cell, isFlowing ? Ground.AIR : state.block());
+        }
+      }
+    }
+    return ground;
+  }
+
+  /// Takes everything down in the README's order, from a site where the lock was built. The water
+  /// bodies go first and the water over the spill runs out. Then the structure goes.
+  private void takeDown(Lock lock) throws Exception {
+    lock.hasUpperPool = false;
+    lock.hasLowerPool = false;
+    lock.fit();
+    run(solve());
+    for (var cell : ground().keySet()) {
+      var state = world.state(cell);
+      if (state.block().equals(WATER) && !state.equals(WaterBodies.SOURCE)) {
+        world.captureState(cell, AIR);
+      }
+    }
+    lock.isGone = true;
+    lock.fit();
+    run(solve());
+
+    var changed = new HashMap<Position, String>();
+    ground()
+        .forEach((cell, block) -> {
+          if (!block.equals(CapturedWorld.intactBlock(cell.y()))) {
+            changed.put(cell, block);
+          }
+        });
+    assertEquals(Map.of(), changed);
+  }
+
+  /// The ways to a solve that was accepted over other water than it now finds, with no plan of it
+  /// standing.
+  private enum Way {
+    SAME_DESIGN,
+    CHAMBER_BACK,
+    RAISED_FLOOR,
+    LOWER_POOL,
+    LEVEL_CHANGED,
+    ROLLED_BACK,
+    GATE_OPENS
+  }
+
+  /// A built lock on the given way, with water in the gate and the chamber if `isWet`.
+  private Lock reach(Way way, boolean isWet) throws Exception {
+    var lock = new Lock();
+    lock.built();
+    if (isWet && way != Way.GATE_OPENS) {
+      lock.letWaterRun();
+    }
+    switch (way) {
+      case RAISED_FLOOR -> lock.chamberTop = 4;
+      case LOWER_POOL -> {
+        lock.hasChamber = false;
+        lock.hasLowerPool = true;
+      }
+      default -> lock.hasChamber = false;
+    }
+    lock.fit();
+    if (way == Way.ROLLED_BACK) {
+      var before = new HashMap<Position, BlockState>();
+      ground().keySet().forEach(cell -> before.put(cell, world.state(cell)));
+      run(solve());
+      before.forEach(world::captureState);
+    } else {
+      accept();
+    }
+    if (way == Way.CHAMBER_BACK) {
+      lock.hasChamber = true;
+      lock.fit();
+    }
+    if (isWet && way == Way.LEVEL_CHANGED) {
+      world.captureState(new Position(7, 4, 5), water(5));
+    }
+    if (isWet && way == Way.GATE_OPENS) {
+      lock.letWaterRun();
+    }
+    return lock;
+  }
+
+  @Nested
+  class NotApplied {
+    /// The solve goes through, and its plan leaves what the same steps leave on dry ground.
+    @ParameterizedTest
+    @EnumSource(Way.class)
+    void solvesAgain(Way way) throws Exception {
+      var dry = new RunningSpillsTest();
+      dry.reach(way, false);
+      dry.run(dry.solve());
+      reach(way, true);
+
+      var wet = solve();
+
+      run(wet);
+      assertEquals(dry.ground(), ground());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Way.class)
+    void aSourceStops(Way way) throws Exception {
+      reach(way, true);
+      // Over the lower pool, whose own cells a source may stand in.
+      var cell = new Position(7, way == Way.LOWER_POOL ? 5 : 4, 5);
+      world.captureState(cell, WaterBodies.SOURCE);
+
+      assertChangedAt(cell, WATER + " {level=0}");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Way.class)
+    void waterThatNothingFeedsStops(Way way) throws Exception {
+      reach(way, true);
+      box(5, 8, 4, 5).forEach(cell -> world.captureState(cell, water(3)));
+
+      var stop = stop();
+
+      assertTrue(stop.reason().contains("captured " + WATER + " {level=3}"), stop::reason);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Way.class)
+    void takingEverythingDownEndsOnTheFirstGround(Way way) throws Exception {
+      takeDown(reach(way, true));
     }
   }
 
@@ -366,6 +520,43 @@ final class RunningSpillsTest {
       for (var cell : box(6, 8, 4, 4)) {
         assertEquals(WATER, applied.get(cell), () -> "at " + cell);
       }
+    }
+
+    @Test
+    void aBlockInACellThatTheStructureGivesBackReplacesTheWater() throws Exception {
+      var lock = new Lock();
+      lock.built();
+      lock.letWaterRun();
+      var vacated = new Position(7, 4, 5);
+      lock.givenBack.add(vacated);
+      lock.chamberTop = 4;
+      lock.fit();
+
+      var changes = run(solve());
+
+      assertEquals("minecraft:grass_block", changes.get(vacated));
+    }
+
+    /// The first ground here was a hollow. The chamber's floor was solved to fill it and never
+    /// applied, and then the structure gave the cell back for another block. The first ground goes
+    /// back, which is air, so the plan takes the water.
+    @Test
+    void airGoesBackOverRunningWater() throws Exception {
+      var lock = new Lock();
+      var hollow = new Position(7, 4, 5);
+      world.captureState(hollow, AIR);
+      lock.built();
+      lock.chamberTop = 4;
+      lock.fit();
+      accept();
+      lock.letWaterRun();
+      lock.chamberTop = 3;
+      lock.givenBack.add(hollow);
+      lock.fit();
+
+      var changes = run(solve());
+
+      assertEquals(Map.of(hollow, Ground.AIR), changes);
     }
 
     /// The guard of a cell that a structure gives back names what stands there, so that the
