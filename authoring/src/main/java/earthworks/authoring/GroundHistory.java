@@ -790,6 +790,11 @@ public final class GroundHistory {
       verifyPermission(new Position(x, y, z));
     }
 
+    @Override
+    public boolean permits(int x, int y, int z) {
+      return permits(new Position(x, y, z));
+    }
+
     boolean permits(Position at) {
       return Ground.contains(bounds, at.x(), at.y(), at.z())
           && protectedBoxes.stream().noneMatch(box -> Ground.contains(box, at.x(), at.y(), at.z()));

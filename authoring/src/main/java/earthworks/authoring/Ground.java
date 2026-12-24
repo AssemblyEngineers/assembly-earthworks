@@ -499,13 +499,19 @@ final class Ground implements HistoryRules, Forest.Blocks {
   /// Applies the same area and protection rules to active and retired writes.
   @Override
   public void verifyPermission(int x, int y, int z) {
-    int column = at(x, z);
-    if (column < 0 || !writable(column, y)) {
+    if (!permits(x, y, z)) {
+      int column = at(x, z);
       var refused = column < 0 ? noAreaCovers(x, y, z) : refusedWrite(column, y);
       throw refused.withReason(
           refused.getMessage()
               + " Details: history write outside areas or inside keep/protection.");
     }
+  }
+
+  @Override
+  public boolean permits(int x, int y, int z) {
+    int column = at(x, z);
+    return column >= 0 && writable(column, y);
   }
 
   @Override

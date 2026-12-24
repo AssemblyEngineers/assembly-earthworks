@@ -17,6 +17,9 @@ interface HistoryRules {
   /// Refuses a cell that this solve may neither write nor restore.
   void verifyPermission(int x, int y, int z);
 
+  /// Whether this solve may write or restore a cell.
+  boolean permits(int x, int y, int z);
+
   /// Whether the block is ground that any write may replace.
   boolean isNatural(String block);
 
