@@ -545,7 +545,7 @@ final class SolveHistory {
     if (!recordedBare(cell) || !GroundCover.stands(found)) {
       return Optional.empty();
     }
-    int y = below(cell);
+    int y = below(claimedLowerHalf(rules, cell).orElse(cell));
     if (y < rules.minY()) {
       return Optional.empty();
     }
@@ -553,6 +553,20 @@ final class SolveHistory {
     return isHeld || holdsOwnBlock(rules, new Cell(cell.x(), cell.z(), y))
         ? Optional.of(new Under(y, isHeld))
         : Optional.empty();
+  }
+
+  /// The cell under an upper half, where claims name that half and the lower one of the same plant.
+  /// A structure or a fill may stand in the lower cell by now. The upper half stood on its own
+  /// plant, not on that, so what is under the lower half decides for both.
+  private static Optional<Cell> claimedLowerHalf(HistoryRules rules, Cell cell) {
+    var under = new Cell(cell.x(), cell.z(), cell.y() - 1);
+    var lower = rules.claim(under.x(), under.y(), under.z()).map(ClaimColumn.Span::original);
+    return rules
+        .claim(cell.x(), cell.y(), cell.z())
+        .map(ClaimColumn.Span::original)
+        .filter(upper -> "upper".equals(upper.properties().get("half")))
+        .filter(upper -> lower.filter(it -> GroundHistory.completes(cell, upper, it)).isPresent())
+        .map(_ -> under);
   }
 
   private boolean recordedBare(Cell cell) {

@@ -726,6 +726,79 @@ final class ClaimedCellsTest {
       assertEquals(upper, savedOriginal(again, FILLED));
     }
 
+    private static final BlockState LOWER_GRASS =
+        new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+    private static final BlockState UPPER_GRASS =
+        new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+    private static final Position TOP = new Position(5, 7, 5);
+
+    /// Fells an oak beside the column whose leaf hangs over it, so that the saved ground holds the
+    /// column with air where the plant grows later.
+    private void recordTheColumnBeforeThePlantGrows() throws Exception {
+      for (int y = 6; y <= 8; y++) {
+        world.captureBlock(3, y, 5, "minecraft:oak_log");
+      }
+      world.captureBlock(4, 8, 5, "minecraft:oak_leaves");
+      world.captureBlock(5, 8, 5, "minecraft:oak_leaves");
+      fit(Formation.builder().column(3, 5, 5, 3));
+      var felled = solved(world.solve());
+      assertFalse(tracked(felled, FILLED));
+      assertFalse(tracked(felled, TOP));
+      world.apply(felled).forEach(world::captureBlock);
+      world.acceptProposal(felled);
+    }
+
+    /// The structure's blocks stand where a plant of two blocks did.
+    private void standOverAPlant() {
+      world.setDefaultState(LOWER_GRASS);
+      world.captureState(FILLED, originalState(BRICKS));
+      world.captureState(TOP, originalState(BRICKS));
+    }
+
+    /// The plant was whole, whichever structure claims which half of it.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void plantThatGrewInASavedColumnIsSavedWhole(boolean isClaimedByTwo) throws Exception {
+      recordTheColumnBeforeThePlantGrows();
+      standOverAPlant();
+      var lower = platform(6).hold(5, 5, 6, 6, LOWER_GRASS);
+      if (isClaimedByTwo) {
+        var other = Formation.builder().hold(5, 5, 7, 7, UPPER_GRASS);
+        world.fitFormations(
+            world.registerFormation("pier", lower), world.registerFormation("deck", other));
+      } else {
+        fit(lower.hold(5, 5, 7, 7, UPPER_GRASS));
+      }
+
+      var filled = solved(world.solve());
+
+      assertEquals(LOWER_GRASS, savedOriginal(filled, FILLED));
+      assertEquals(UPPER_GRASS, savedOriginal(filled, TOP));
+    }
+
+    /// What grew on ground that the earthwork put there is no part of the first ground, halves
+    /// claimed or not.
+    @Test
+    void plantThatGrewOnTheEarthworksGroundIsSavedAsAir() throws Exception {
+      var lower = new Position(5, 7, 5);
+      var upper = new Position(5, 8, 5);
+      fit(Formation.builder().column(5, 5, 6, 0));
+      var raised = solved(world.solve());
+      var applied = world.apply(raised);
+      applied.forEach(world::captureBlock);
+      world.acceptProposal(raised);
+      assertEquals("minecraft:grass_block", applied.get(FILLED));
+      world.setDefaultState(LOWER_GRASS);
+      world.captureState(lower, originalState(BRICKS));
+      world.captureState(upper, originalState(BRICKS));
+      fit(platform(7).hold(5, 5, 7, 7, LOWER_GRASS).hold(5, 5, 8, 8, UPPER_GRASS));
+
+      var taken = solved(world.solve());
+
+      assertEquals(AIR, savedOriginal(taken, lower));
+      assertEquals(AIR, savedOriginal(taken, upper));
+    }
+
     @Test
     void fillDoesNotGiveTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
       fit(platform(7).owe(5, 5, 6, 6, LEAVES));

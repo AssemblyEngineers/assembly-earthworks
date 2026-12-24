@@ -2007,6 +2007,69 @@ def verify_structure_moved_over_a_plant(runtime, target, road_jar):
                 print("plant under a structure moved", way, "comes back whole:", plant)
 
 
+def verify_plant_grown_in_a_saved_column(runtime, target, road_jar):
+    """A plant grows where the saved ground holds air, a structure takes it, and a pad follows.
+
+    Felling a tree whose leaf hung over the column saves the column before the plant is there. The
+    plant is whole all the same, so dropping both designs gives back both halves: with a pad that
+    fills the lower half only and goes first, and with one that fills both and goes with the structure.
+    """
+    lower, upper = (7, -60, 6), (7, -59, 6)
+    peony = "minecraft:peony"
+    halves = {
+        lower: {"block": peony, "properties": {"half": "lower"}},
+        upper: {"block": peony, "properties": {"half": "upper"}},
+    }
+    tree = {**oak_beside(9, 6), (7, -57, 6): crown_leaf(2)}
+    # The structure keeps one cell away from the plant, so that it stands before and after.
+    elsewhere = (4, -60, 6)
+    families = {**tree_families(), peony: TALL_PLANT_FAMILY}
+    # The narrow pad takes the trunk, and the wide one reaches the plant's column.
+    narrow, wide = ((9, 5), (9, 7)), ((6, 5), (9, 7))
+    for level, is_pad_dropped_first in ((-60, True), (-59, False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar, families)
+
+            def pad(box, top):
+                pads = (
+                    ""
+                    if box is None
+                    else f"  pads = [{{ box = {{ min = [{box[0][0]},-64,{box[0][1]}]"
+                    f" max = [{box[1][0]},-52,{box[1][1]}] }} level = {top} }}]\n"
+                )
+                (fixture.site / "grade.ae").write_text(
+                    "earthwork grade {\n"
+                    "  areas = [{ box = { min = [1,-64,1] max = [14,-52,11] } }]\n"
+                    f"{pads}  cut_slope = 1\n  fill_slope = 1\n  replant = none\n"
+                    "  fits = [abutment]\n}\n"
+                )
+
+            def turn(cells, capture):
+                fixture.design(cells, stations=[])
+                fixture.solve_both(capture)
+                event = run(fixture.ae, fixture.site, "plan", *fixture.inputs(capture))[-1]
+                assert event["event"] == "finished", event
+                found = {f["code"] for f in event["findings"]}
+                assert found <= {"AE5007", "AE5008"}, event
+                changes = planned_changes(fixture.site / event["path"])
+                return changed_capture(fixture.site, capture, changes)
+
+            first = changed_capture(fixture.site, fixture.pristine, tree)
+            pad(narrow, -60)
+            felled = turn([elsewhere], first)
+            planted = changed_capture(fixture.site, felled, halves)
+            built = turn([elsewhere, lower, upper], planted)
+            pad(wide, level)
+            capture = turn([elsewhere, lower, upper], built)
+            pad(None, None)
+            if is_pad_dropped_first:
+                capture = turn([elsewhere, lower, upper], capture)
+            capture = turn([], capture)
+
+            assert capture == changed_capture(fixture.site, first, halves), level
+            print("plant grown in a saved column comes back whole: pad at", level)
+
+
 # Two corners with different radii, so a radius applied to the wrong corner moves the water.
 CURVED_CHANNEL = [(1, 2, 0), (9, 2, 4), (9, 10, 2), (2, 10, 0)]
 CURVED_RADII = "[4, 2]"  # the inner radii of CURVED_CHANNEL, as the design writes them
@@ -2790,6 +2853,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_structure_where_a_plant_was_cleared(runtime, site, road_jar)
             verify_plant_a_structure_splits(runtime, site, road_jar)
             verify_structure_moved_over_a_plant(runtime, site, road_jar)
+            verify_plant_grown_in_a_saved_column(runtime, site, road_jar)
             verify_long_road(runtime, site, road_jar)
             verify_given_up_end(runtime, site, road_jar)
         verify_presentation(ae, site)
