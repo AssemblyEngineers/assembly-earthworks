@@ -22,13 +22,12 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// cover, so a long structure can publish all of itself to the earthworks at its two ends.
 ///
 /// A file without a claim is version 1, or version 2 when it has an opening. A file with a claim is
-/// version 3, or version 4 when a claim seals.
+/// version 3.
 public final class Formation {
   private static final int MAGIC = 0x4145464d;
   private static final int ROWS_ONLY_VERSION = 1;
   private static final int OPENINGS_VERSION = 2;
   private static final int CLAIMS_VERSION = 3;
-  private static final int SEALING_VERSION = 4;
   private static final int HEADER_BYTES = 9;
   private static final int ROW_BYTES = 20;
   private static final int COUNT_BYTES = 4;
@@ -405,8 +404,8 @@ public final class Formation {
     }
 
     /// Writes sorted big-endian rows without closing the caller's stream. A formation with a claim
-    /// is written in version 3, or in version 4 when a claim seals. One without is written in
-    /// version 1, or in version 2 when it has an opening.
+    /// is written in version 3. One without is written in version 1, or in version 2 when it has an
+    /// opening.
     ///
     /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
     ///   or if a sealed cell has no hold
@@ -443,7 +442,7 @@ public final class Formation {
     /// The oldest version that holds everything declared, so that older readers still read it.
     private int version(List<Claim> runs) {
       if (!runs.isEmpty()) {
-        return runs.stream().anyMatch(Claim::sealing) ? SEALING_VERSION : CLAIMS_VERSION;
+        return CLAIMS_VERSION;
       }
       return openings.isEmpty() ? ROWS_ONLY_VERSION : OPENINGS_VERSION;
     }
@@ -479,9 +478,8 @@ public final class Formation {
     return decoded.rows();
   }
 
-  /// Reads canonical formation rows, openings and claims, in versions 1 to 4, without moving the
-  /// caller's buffer position. A version 1 file has no openings, only versions 3 and 4 have claims,
-  /// and only version 4 has a claim that seals.
+  /// Reads canonical formation rows, openings and claims, in versions 1 to 3, without moving the
+  /// caller's buffer position. A version 1 file has no openings, and only version 3 has claims.
   ///
   /// @throws IllegalArgumentException if the header, length, column order, clearance, face mask,
   ///   any opening or any claim is invalid
@@ -491,7 +489,7 @@ public final class Formation {
       throw new IllegalArgumentException("invalid formation header");
     }
     int version = input.get();
-    if (version < ROWS_ONLY_VERSION || version > SEALING_VERSION) {
+    if (version < ROWS_ONLY_VERSION || version > CLAIMS_VERSION) {
       throw new IllegalArgumentException("invalid formation header");
     }
     int count = input.getInt();
@@ -503,10 +501,7 @@ public final class Formation {
     var rows = readRows(input, count);
     var openings =
         version == ROWS_ONLY_VERSION ? List.<Opening>of() : readOpenings(input, rows, version);
-    var claims =
-        version >= CLAIMS_VERSION
-            ? ClaimSection.read(input, version == SEALING_VERSION)
-            : List.<Claim>of();
+    var claims = version == CLAIMS_VERSION ? ClaimSection.read(input) : List.<Claim>of();
     if (input.hasRemaining()) {
       throw new IllegalArgumentException("invalid formation length");
     }
@@ -542,7 +537,7 @@ public final class Formation {
   }
 
   /// Reads the opening section and checks each opening against its row. It ends a version 2 file,
-  /// and the claims follow it from version 3.
+  /// and the claims follow it in version 3.
   private static List<Opening> readOpenings(ByteBuffer input, List<Row> rows, int version) {
     int count = input.getInt();
     long bytes = (long) count * OPENING_BYTES;
