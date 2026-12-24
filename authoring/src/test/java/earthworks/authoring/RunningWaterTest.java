@@ -142,6 +142,8 @@ final class RunningWaterTest {
     put(SPILL, RunningWater.SOURCE);
     put(at(0, 4), 8);
     put(at(1, 4), RunningWater.SOURCE);
+    // Water over that source changes nothing: a source is fed by nothing.
+    put(at(1, 5), 1);
     put(at(1, 3), 8);
     put(at(2, 4), 1);
 

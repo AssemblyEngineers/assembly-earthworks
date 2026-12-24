@@ -445,6 +445,10 @@ final class RunningSpillsTest {
       for (var cell : box(9, 9, 4, 5)) {
         lock.hold(cell, isSpill);
       }
+      if (!isSpill) {
+        // A spill higher in the same columns says nothing about the cells under it.
+        box(9, 9, 6, 6).forEach(cell -> lock.hold(cell, true));
+      }
       lock.built();
       var state = new BlockState(block, property == null ? Map.of() : Map.of(property, value));
       box(9, 9, 4, 5).forEach(cell -> world.captureState(cell, state));
@@ -502,6 +506,28 @@ final class RunningSpillsTest {
     }
 
     assertEquals(Map.of(), run(solve()));
+  }
+
+  /// Water that a spill feeds counts only where the earthwork left the cell empty, so it stops the
+  /// solve where the earthwork put a source or ground.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void waterWhereTheEarthworkWroteABlockStops(boolean isPool) throws Exception {
+    var lock = new Lock();
+    lock.hasChamber = !isPool;
+    lock.hasLowerPool = isPool;
+    lock.built();
+    world.captureState(new Position(5, 4, 4), water(1));
+    // The top of the lower pool stands beside the gate. The floor is under a cell of the chamber.
+    var cell = new Position(6, isPool ? 4 : 3, 4);
+    if (!isPool) {
+      world.captureState(new Position(6, 4, 4), water(2));
+    }
+    int level = isPool ? 2 : 8;
+    world.captureBlock(cell, WATER);
+    world.captureState(cell, water(level));
+
+    assertChangedAt(cell, WATER + " {level=" + level + "}");
   }
 
   @Test
