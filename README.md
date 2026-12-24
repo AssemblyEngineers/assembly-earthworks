@@ -1343,7 +1343,7 @@ where the opening count may be zero, and adds the claims.
    255 characters from `a` to `z`, `0` to `9` and `_./:-`.
 2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
    and a palette index, then a byte that is 0 for held, 1 for given back, 2 for held and
-   sealing and 3 for owed.
+   sealing, 3 for owed and 4 for held and a spill. A reader refuses any other byte.
 
 Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
 state and holding are one claim. The palette holds each state once, in the order the claims

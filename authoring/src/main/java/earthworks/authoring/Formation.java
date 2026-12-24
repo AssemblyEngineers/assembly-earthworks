@@ -85,19 +85,40 @@ public final class Formation {
   /// The earthwork that fits the formation surveys each of these cells as `original`, whatever
   /// stands there, except that it surveys an [Holding#OWED] one as air. A `sealing` run is a held
   /// one that the structure fills with solid, stable blocks, which a water body takes as bank and
-  /// bed ([Builder#seal]).
+  /// bed ([Builder#seal]). A `spill` run is a held one that the structure keeps open for water to
+  /// leave through ([Builder#spill]).
   public record Claim(
-      int x, int z, int fromY, int toY, BlockState original, Holding holding, boolean sealing) {
-    /// Keeps the flag to the cells that a structure writes, since a block being given back goes.
+      int x,
+      int z,
+      int fromY,
+      int toY,
+      BlockState original,
+      Holding holding,
+      boolean sealing,
+      boolean spill) {
+    /// Keeps the flags to the cells that a structure writes, since a block being given back goes,
+    /// and to one of the two.
     public Claim {
       if (sealing && holding != Holding.HELD) {
         throw new IllegalArgumentException("only a held claim can seal; got " + holding);
       }
+      if (spill && holding != Holding.HELD) {
+        throw new IllegalArgumentException("only a held claim can spill; got " + holding);
+      }
+      if (sealing && spill) {
+        throw new IllegalArgumentException("a claim cannot both seal and spill");
+      }
     }
 
-    /// A claim that seals nothing.
+    /// A claim that is no spill.
+    public Claim(
+        int x, int z, int fromY, int toY, BlockState original, Holding holding, boolean sealing) {
+      this(x, z, fromY, toY, original, holding, sealing, false);
+    }
+
+    /// A claim that neither seals nor spills.
     public Claim(int x, int z, int fromY, int toY, BlockState original, Holding holding) {
-      this(x, z, fromY, toY, original, holding, false);
+      this(x, z, fromY, toY, original, holding, false, false);
     }
   }
 
@@ -150,6 +171,7 @@ public final class Formation {
     private final NavigableMap<Key, Band> openings = new TreeMap<>();
     private final NavigableMap<Key, ClaimColumn> claims = new TreeMap<>();
     private final NavigableMap<Key, List<Band>> seals = new TreeMap<>();
+    private final NavigableMap<Key, List<Band>> spills = new TreeMap<>();
 
     private Builder() {}
 
@@ -212,17 +234,35 @@ public final class Formation {
     ///
     /// @throws IllegalArgumentException if `fromY` is above `toY`
     public Builder seal(int x, int z, int fromY, int toY) {
-      var key = new Key(x, z);
+      return mark(seals, "seal", new Key(x, z), fromY, toY);
+    }
+
+    /// Says that water may leave through the cells `fromY` through `toY`, both inclusive, of a
+    /// column, as over a weir's crest or through an open lock gate. Each cell also needs a `hold`,
+    /// before or after this call. A cell cannot seal and spill.
+    ///
+    /// Earthworks counts such a cell neither as bank nor as water, puts no block in it and does not
+    /// follow the water beyond it. The structure keeps the cell open and contains what leaves.
+    ///
+    /// @throws IllegalArgumentException if `fromY` is above `toY`
+    public Builder spill(int x, int z, int fromY, int toY) {
+      return mark(spills, "spill", new Key(x, z), fromY, toY);
+    }
+
+    private Builder mark(
+        NavigableMap<Key, List<Band>> marks, String kind, Key key, int fromY, int toY) {
       if (fromY > toY) {
         throw new IllegalArgumentException(
-            "formation seal at "
+            "formation "
+                + kind
+                + " at "
                 + key
                 + " must not have fromY above toY; got "
                 + fromY
                 + ", "
                 + toY);
       }
-      seals.computeIfAbsent(key, _ -> new ArrayList<>()).add(new Band(fromY, toY));
+      marks.computeIfAbsent(key, _ -> new ArrayList<>()).add(new Band(fromY, toY));
       return this;
     }
 
@@ -337,8 +377,8 @@ public final class Formation {
       }
     }
 
-    /// Marks every sealed cell in its claim. Marking again changes nothing.
-    private void applySeals() {
+    /// Marks every sealed and spill cell in its claim. Marking again changes nothing.
+    private void applyMarks() {
       for (var entry : seals.entrySet()) {
         var column = claims.get(entry.getKey());
         for (var band : entry.getValue()) {
@@ -351,6 +391,32 @@ public final class Formation {
                     + ", Y "
                     + unheld.getAsInt()
                     + " has no hold; hold each sealed cell");
+          }
+        }
+      }
+
+      for (var entry : spills.entrySet()) {
+        var column = claims.get(entry.getKey());
+        for (var band : entry.getValue()) {
+          var sealed =
+              column == null ? OptionalInt.empty() : column.lowestSeal(band.fromY, band.toY);
+          if (sealed.isPresent()) {
+            throw new IllegalArgumentException(
+                "formation spill at "
+                    + entry.getKey()
+                    + ", Y "
+                    + sealed.getAsInt()
+                    + " is sealed; a cell cannot seal and spill");
+          }
+          var unheld =
+              column == null ? OptionalInt.of(band.fromY) : column.spill(band.fromY, band.toY);
+          if (unheld.isPresent()) {
+            throw new IllegalArgumentException(
+                "formation spill at "
+                    + entry.getKey()
+                    + ", Y "
+                    + unheld.getAsInt()
+                    + " has no hold; hold each spill cell");
           }
         }
       }
@@ -411,11 +477,11 @@ public final class Formation {
     /// Writes the canonical formation to a file, replacing any existing contents.
     ///
     /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
-    ///   or if a sealed cell has no hold
+    ///   if a sealed or spill cell has no hold, or if a cell both seals and spills
     /// @throws IOException if opening or writing the formation file fails
     public void writeTo(Path file) throws IOException {
       validateOpenings();
-      applySeals();
+      applyMarks();
       try (var stream = Files.newOutputStream(file)) {
         writeTo(stream);
       }
@@ -426,11 +492,11 @@ public final class Formation {
     /// opening.
     ///
     /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
-    ///   or if a sealed cell has no hold
+    ///   if a sealed or spill cell has no hold, or if a cell both seals and spills
     /// @throws IOException if the stream fails to accept the formation bytes
     public void writeTo(OutputStream stream) throws IOException {
       validateOpenings();
-      applySeals();
+      applyMarks();
       var runs = new ArrayList<Claim>();
       claims.forEach((key, column) -> runs.addAll(column.claims(key.x, key.z)));
       var output = new DataOutputStream(stream);

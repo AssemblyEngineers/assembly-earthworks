@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
-/// Pins version 3 of the formation format, which adds claimed cells, sealing ones among them.
+/// Pins version 3 of the formation format, which adds claimed cells of every kind.
 final class FormationClaimsTest {
   private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
   private static final BlockState DIRT = new BlockState("minecraft:dirt", Map.of());
@@ -33,14 +33,16 @@ final class FormationClaimsTest {
   private static final BlockState LEAVES = new BlockState("minecraft:oak_leaves", Map.of());
 
   /// One row and opening at (2, 3), stairs held at (-1, 4), and above the row's column one cell of
-  /// air given back below five that are held, of which the lower two seal, below one owed leaves.
+  /// air given back below five that are held, of which the lower two seal, then owed leaves and a
+  /// spill.
   private static final List<Formation.Claim> FIXTURE_CLAIMS =
       List.of(
           new Formation.Claim(-1, 4, -3, -1, STAIRS, HELD),
           new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK),
           new Formation.Claim(2, 3, 5, 6, AIR, HELD, true),
           new Formation.Claim(2, 3, 7, 9, AIR, HELD),
-          new Formation.Claim(2, 3, 10, 10, LEAVES, OWED));
+          new Formation.Claim(2, 3, 10, 10, LEAVES, OWED),
+          new Formation.Claim(2, 3, 11, 11, AIR, HELD, false, true));
 
   private static byte[] fixture() throws IOException {
     var text = Files.readString(Path.of("tests/store/formation-v3.hex"));
@@ -128,6 +130,8 @@ final class FormationClaimsTest {
               .face(2, 3, 9, Formation.Side.WEST)
               .opening(2, 3, 5, 7)
               .seal(2, 3, 5, 6)
+              .spill(2, 3, 11, 11)
+              .hold(2, 3, 11, 11, AIR)
               .hold(2, 3, 8, 9, AIR)
               .giveBack(2, 3, 4, 6, AIR)
               .hold(2, 3, 5, 7, AIR)
@@ -306,9 +310,9 @@ final class FormationClaimsTest {
 
     @Test
     void unknownHolding() throws IOException {
-      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 4));
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 5));
 
-      assertEquals("formation claim at (2, 3), Y 4 has an unknown holding: 4", reason);
+      assertEquals("formation claim at (2, 3), Y 4 has an unknown holding: 5", reason);
     }
 
     @Test
@@ -448,6 +452,146 @@ final class FormationClaimsTest {
     @Test
     void equalSealingRunsThatTouch() throws IOException {
       var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 2), new Run(2, 3, 5, 5, 0, 2));
+
+      assertTrue(reason.contains("must be one claim"), reason);
+    }
+  }
+
+  @Nested
+  class Spill {
+    @Test
+    void aSpillIsHoldingFour() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 4, AIR).spill(2, 3, 4, 4);
+      var expected = claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 4));
+
+      assertArrayEquals(expected, written(formation));
+      assertEquals(
+          List.of(new Formation.Claim(2, 3, 4, 4, AIR, HELD, false, true)),
+          decode(expected).claims());
+    }
+
+    @Test
+    void aHoldingWithItsTopBitSetIsUnknown() throws IOException {
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 255));
+
+      assertEquals("formation claim at (2, 3), Y 4 has an unknown holding: -1", reason);
+    }
+
+    @Test
+    void aHoldOutranksAnOwedClaimAndCanSpill() throws IOException {
+      var owedFirst = Formation.builder().owe(2, 3, 4, 4, AIR).hold(2, 3, 4, 4, AIR);
+      var owedLast = Formation.builder().hold(2, 3, 4, 4, AIR).spill(2, 3, 4, 4);
+      owedLast.owe(2, 3, 4, 4, AIR);
+      owedFirst.spill(2, 3, 4, 4);
+
+      var expected = claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 4));
+
+      assertArrayEquals(expected, written(owedFirst));
+      assertArrayEquals(expected, written(owedLast));
+    }
+
+    @Test
+    void anOwedCellCannotSpill() {
+      var owed = Formation.builder().owe(2, 3, 4, 4, AIR).spill(2, 3, 4, 4);
+
+      assertTrue(refused(() -> written(owed)).contains("Y 4 has no hold"));
+      assertEquals(
+          "only a held claim can spill; got OWED",
+          refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, OWED, false, true)));
+    }
+
+    @Test
+    void spillingACellAgainChangesNoByte() throws IOException {
+      var builder = Formation.builder().hold(2, 3, 5, 9, AIR).spill(2, 3, 5, 6);
+      var once = written(builder);
+
+      assertArrayEquals(once, written(builder.spill(2, 3, 6, 6)));
+    }
+
+    @Test
+    void aSpillSplitsTheHoldAroundIt() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 9, AIR).spill(2, 3, 6, 7);
+      formation.hold(2, 3, 5, 8, AIR);
+
+      assertEquals(
+          List.of(
+              new Formation.Claim(2, 3, 4, 5, AIR, HELD),
+              new Formation.Claim(2, 3, 6, 7, AIR, HELD, false, true),
+              new Formation.Claim(2, 3, 8, 9, AIR, HELD)),
+          decode(written(formation)).claims());
+    }
+
+    /// A hold declared after a first write adds to a column that already holds a spill.
+    @Test
+    void aLaterHoldKeepsTheSpill() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 9, AIR).spill(2, 3, 4, 9);
+      written(formation);
+
+      formation.hold(2, 3, 6, 7, AIR);
+
+      assertEquals(
+          List.of(new Formation.Claim(2, 3, 4, 9, AIR, HELD, false, true)),
+          decode(written(formation)).claims());
+    }
+
+    @Test
+    void aSpillWithoutAHoldIsRefused() {
+      var unheld = Formation.builder().hold(2, 3, 4, 5, AIR).spill(2, 3, 5, 6);
+      var givenBack = Formation.builder().giveBack(2, 3, 4, 4, AIR).spill(2, 3, 4, 4);
+      var alone = Formation.builder().spill(2, 3, 4, 4);
+
+      assertEquals(
+          "formation spill at (2, 3), Y 6 has no hold; hold each spill cell",
+          refused(() -> written(unheld)));
+      assertTrue(refused(() -> written(givenBack)).contains("Y 4 has no hold"));
+      assertTrue(refused(() -> written(alone)).contains("Y 4 has no hold"));
+    }
+
+    @Test
+    void aCellCannotSealAndSpill() {
+      var sealFirst = Formation.builder().hold(2, 3, 4, 9, AIR).seal(2, 3, 4, 6).spill(2, 3, 6, 8);
+      var spillFirst = Formation.builder().hold(2, 3, 4, 9, AIR).spill(2, 3, 8, 8).seal(2, 3, 7, 9);
+
+      assertEquals(
+          "formation spill at (2, 3), Y 6 is sealed; a cell cannot seal and spill",
+          refused(() -> written(sealFirst)));
+      assertEquals(
+          "formation spill at (2, 3), Y 8 is sealed; a cell cannot seal and spill",
+          refused(() -> written(spillFirst)));
+    }
+
+    @Test
+    void aSealMayEndWhereASpillBegins() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 6, AIR).seal(2, 3, 4, 5).spill(2, 3, 6, 6);
+
+      assertEquals(
+          List.of(
+              new Formation.Claim(2, 3, 4, 5, AIR, HELD, true),
+              new Formation.Claim(2, 3, 6, 6, AIR, HELD, false, true)),
+          decode(written(formation)).claims());
+    }
+
+    @Test
+    void reversedSpillIsRefused() {
+      var builder = Formation.builder();
+
+      var reason = refused(() -> builder.spill(2, 3, 5, 4));
+
+      assertEquals("formation spill at (2, 3) must not have fromY above toY; got 5, 4", reason);
+    }
+
+    @Test
+    void onlyAHeldClaimSpillsAndItDoesNotSeal() {
+      var givenBack = refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK, false, true));
+      var both = refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, HELD, true, true));
+
+      assertEquals("only a held claim can spill; got GIVING_BACK", givenBack);
+      assertEquals("a claim cannot both seal and spill", both);
+    }
+
+    @Test
+    void equalSpillRunsThatTouch() throws IOException {
+      var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 4), new Run(2, 3, 5, 5, 0, 4));
 
       assertTrue(reason.contains("must be one claim"), reason);
     }

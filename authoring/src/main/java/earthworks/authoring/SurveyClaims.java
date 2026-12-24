@@ -7,12 +7,14 @@ import static earthworks.authoring.Ground.name;
 import earthworks.authoring.SolvedWriter.Cell;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NavigableSet;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.authoring.api.StopSubject;
@@ -31,6 +33,8 @@ final class SurveyClaims {
   private final NavigableMap<Long, ClaimColumn> columns = new TreeMap<>();
   // The Landforms to fit rows, counted from zero, of the formations with a claim that took effect.
   private final Set<Integer> effectiveFits = new HashSet<>();
+  // The first formation in Landforms to fit that marks each spill cell.
+  private final Map<Position, Name> spillFormations = new HashMap<>();
 
   /// The claims of `fits`, which also take effect on the `written` cells of the saved ground, given
   /// as the written heights of each column.
@@ -43,8 +47,9 @@ final class SurveyClaims {
   /// that leaves properties out takes the registry's defaults, so that it names the same state as a
   /// captured block.
   ///
-  /// @throws Refusal at the later `fits` row if two formations name different originals for a cell,
-  ///   or at the claim's row if an original has a property that its block lacks
+  /// @throws Refusal at the later `fits` row if two formations name different originals for a cell
+  ///   or one seals a cell that another spills, or at the claim's row if an original has a property
+  ///   that its block lacks
   void place(Set<Long> surveyed, int minY, int maxY, Name earthwork, DefaultBlockStates defaults) {
     for (var fit : fits) {
       var subject = new StopSubject(earthwork, name("fits"), fit.fit().row());
@@ -59,6 +64,7 @@ final class SurveyClaims {
           boolean isEffective = true;
           if (surveyed.contains(column)) {
             add(claim, fromY, toY, defaults);
+            nameSpill(claim, fromY, toY, fit.fit().element().name());
           } else {
             isEffective = addAtWrittenCells(claim, fromY, toY, defaults);
           }
@@ -85,13 +91,21 @@ final class SurveyClaims {
     return !covered.isEmpty();
   }
 
+  private void nameSpill(Formation.Claim claim, int fromY, int toY, Name formation) {
+    if (!claim.spill()) {
+      return;
+    }
+    for (long y = fromY; y <= toY; y++) {
+      spillFormations.putIfAbsent(new Position(claim.x(), y, claim.z()), formation);
+    }
+  }
+
   private void add(Formation.Claim claim, int fromY, int toY, DefaultBlockStates defaults) {
     var at = new Cell(claim.x(), claim.z(), fromY);
     var original = defaults.completeClaimed(claim.original(), at);
-    var conflict =
-        columns
-            .computeIfAbsent(key(claim.x(), claim.z()), _ -> new ClaimColumn())
-            .addFitted(fromY, toY, original, claim.holding(), claim.sealing());
+    var column = columns.computeIfAbsent(key(claim.x(), claim.z()), _ -> new ClaimColumn());
+    requireOneMark(column, claim, fromY, toY);
+    var conflict = column.addFitted(fromY, toY, original, claim.holding(), claim.sealing());
     if (conflict.isPresent()) {
       throw new Refusal(
           "Two formations in Landforms to fit claim this block with different originals: "
@@ -100,6 +114,26 @@ final class SurveyClaims {
               + SolveHistory.describe(original)
               + ". Details: conflicting claims.",
           cell(claim.x(), conflict.get().y(), claim.z()));
+    }
+    if (claim.spill()) {
+      column.spill(fromY, toY);
+    }
+  }
+
+  /// One formation cannot seal a cell that another keeps open.
+  private static void requireOneMark(
+      ClaimColumn column, Formation.Claim claim, int fromY, int toY) {
+    var other = OptionalInt.empty();
+    if (claim.sealing()) {
+      other = column.lowestSpill(fromY, toY);
+    } else if (claim.spill()) {
+      other = column.lowestSeal(fromY, toY);
+    }
+    if (other.isPresent()) {
+      throw new Refusal(
+          "One formation in Landforms to fit seals water with this block and another marks it as a"
+              + " spill. Details: conflicting claims.",
+          cell(claim.x(), other.getAsInt(), claim.z()));
     }
   }
 
@@ -124,6 +158,17 @@ final class SurveyClaims {
   boolean seals(int x, int y, int z) {
     var claim = at(x, y, z);
     return claim.isPresent() && claim.get().sealing();
+  }
+
+  /// Whether a structure keeps this cell open for water to leave through.
+  boolean spills(int x, int y, int z) {
+    var claim = at(x, y, z);
+    return claim.isPresent() && claim.get().spill();
+  }
+
+  /// The name of the first formation in Landforms to fit that marks this spill cell.
+  Name spillFormation(int x, int y, int z) {
+    return spillFormations.get(new Position(x, y, z));
   }
 
   /// The captured world with each claimed cell showing the block that it counts as.
