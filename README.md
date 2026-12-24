@@ -326,14 +326,24 @@ are uncovered.
 The history owes that cell its half of the plant, and its
 [claim](#claim-the-cells-a-structure-holds) says so. An earthwork may fill the cell. Your next
 solve leaves the ground there, and a write of yours over it still has the plant as the original.
-Where ground fills the cell, both halves come back once the structure and the earthwork that
-filled it have both let go. Natural here means what it means for a write, so dirt or stone that
-somebody places in the cell by hand is no longer noticed. Any other block there stops the solve
-while you still cover the other half, as it does at a cell you write:
-`This block changed since the Saved solution was accepted.` That includes what an earthwork can
-put there besides ground, which is the water of a water body and the plants and trees of
-replanting. Roll back the plan that put it there. A door is no plant: its uncovered half stays a
-write of air, and ground there stops the solve.
+Natural here means what it means for a write, so dirt or stone that somebody places in the cell by
+hand is no longer noticed. Any other block there stops the solve while you still cover the other
+half, as it does at a cell you write: `This block changed since the Saved solution was accepted.`
+That includes what an earthwork can put there besides ground, which is the water of a water body
+and the plants and trees of replanting. Roll back the plan that put it there. A second structure
+that you draw into the cell stops the earthwork that fits both, with `Two formations in Landforms
+to fit claim this block with different originals`. Move it out of the cell. A door is no plant:
+its uncovered half stays a write of air, and ground there stops the solve.
+
+Where ground fills the cell and everything lets go, the plant comes back whole, unless an
+earthwork saved air for one half. It does that where another block stands in the other cell and no
+claim names the plant there, as when somebody's dirt fills the freed cell before the earthwork
+first writes at the half that is left. The plant is then lost and the ground stays. Solve a
+structure before the earthwork that fits it. Studio can solve the earthwork alone, and it then
+reads the structure's old claims: it may stop at a plant half as unsupported, which solving the
+structure clears. Once the structure has let the plant go, it can also put back one half alone,
+and every plan is then refused with `lone_half`. Set both halves of the plant back where it stood,
+by hand, then solve the structure and the earthwork.
 
 A leaf is not put back while nothing would hold it, as after the tree under it was felled: the
 game would let it decay, and the Engine refuses a plan that writes it. Snow or a plant on it,
@@ -483,7 +493,8 @@ The earthwork that fits the formation treats them as follows.
   where it starts to track the cell it saves that too. So a leaf, a vine or snow that is owed
   when the earthwork first covers its cell is not put back while the earthwork still tracks the
   cell, also where a log would hold the leaf. The claim releases nothing that the saved ground
-  already has.
+  already has. Half of a plant whose other half it cannot tell is saved as air
+  ([why](#keep-the-ground-under-a-dependents-structure)).
 - At a cell being given back whose block it has in its own saved ground, and where that block
   is a leaf that decays without a log, a vine, glow lichen, a plant or snow, it keeps its record
   until the capture shows the block or no structure claims the cell, and neither writes nor
@@ -535,8 +546,9 @@ claim's original leaves out take the registry's defaults. Two claims that hold o
 cell must then name the same original, and a cell claimed both ways is held. In one formation
 a claim that owes the cell names that original too, and the cell is held if either claim holds
 it, or else owed. A claim of another formation that holds or gives back the cell counts instead
-of one that owes it, whatever block that one names, and where two formations owe a cell
-different blocks, it is owed air.
+of one that owes it, whatever block that one names. Where the owed claim is half of a two-block
+plant, the other must name that half too, or the earthwork stops as at two different originals.
+Where two formations owe a cell different blocks, it is owed air.
 
 A structure that keeps its ground in `GroundHistory` declares every claim at once, after
 `finish`. Its formation solver opens the history, tells it the same cells as the solver that
@@ -719,7 +731,7 @@ original over the structure's own block, such as dirt over bricks, is judged as 
 back.
 
 Earthworks 0.1.1 recorded the air for one half of a plant as a write. Where ground fills such a
-cell before you have solved the structure again with a later version, the solve still stops.
+cell before you have solved the structure again with 0.1.2, the solve still stops.
 Roll back the plan that put the ground there, then solve the structure before you apply it
 again.
 
