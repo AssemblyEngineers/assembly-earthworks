@@ -127,6 +127,29 @@ final class Forest {
     return block.startsWith("minecraft:") && LeafWriteStates.supportLog(shortId(block));
   }
 
+  /// The leaves within the support distance of a cell, counted through leaves. A change at the cell
+  /// can take the hold from no other leaf. `blocks` is that of [#support].
+  static List<ForestCell> leavesAround(ForestCell cell, Function<ForestCell, String> blocks) {
+    var found = new ArrayList<ForestCell>();
+    var seen = new HashSet<>(List.of(cell));
+    var frontier = List.of(cell);
+    for (int step = 0; step < LEAF_SUPPORT_DISTANCE; step++) {
+      var reached = new ArrayList<ForestCell>();
+      for (var from : frontier) {
+        for (int direction = 0; direction < FACE_NEIGHBOURS; direction++) {
+          var next = from.step(direction);
+          String block = blocks.apply(next);
+          if (block != null && leaf(block) && seen.add(next)) {
+            reached.add(next);
+          }
+        }
+      }
+      found.addAll(reached);
+      frontier = reached;
+    }
+    return found;
+  }
+
   /// Whether a log holds a leaf up by the Engine's rule: within six steps through leaves. `blocks`
   /// gives the block ID that stands at a cell, or null where the capture misses it. A miss says
   /// nothing about a log there, so a leaf that no captured log holds may still be held where

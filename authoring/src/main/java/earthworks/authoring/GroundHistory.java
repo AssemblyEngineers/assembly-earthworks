@@ -15,6 +15,7 @@ import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.StopSubject;
@@ -314,6 +315,10 @@ public final class GroundHistory {
   /// on to nothing else. Each cell is left empty and keeps its saved original, and the first solve
   /// that finds something to hold the block puts it back.
   ///
+  /// The leaf goes back all the same where this structure's block there is a log and air in its
+  /// place would strand a leaf that the log holds now. The Engine refuses that plan too, and a log
+  /// that another element gives back in the same plan, which this history cannot see, holds both.
+  ///
   /// One half of a two-block plant cannot stand while the structure still covers the other. Its
   /// cell becomes air and stays tracked, and both halves come back once neither is covered.
   ///
@@ -456,8 +461,9 @@ public final class GroundHistory {
   }
 
   /// The given-back cells that stay empty for now, for which `planned` takes air: leaves that would
-  /// decay, then what only those held. A cell that is empty already and may no longer be written
-  /// stays so too, since a plan owes it nothing that has to stop the solve.
+  /// decay and whose air strands no leaf, then what only those held. A cell that is empty already
+  /// and may no longer be written stays so too, since a plan owes it nothing that has to stop the
+  /// solve.
   private Set<Cell> unheld(List<SolvedWriter.Restoration> retired, Map<Cell, BlockState> planned) {
     var unheld = new HashSet<Cell>();
     // These first, so that no leaf counts on one of them to hold it.
@@ -468,7 +474,9 @@ public final class GroundHistory {
       }
     }
     for (var cell : retired) {
-      if (!unheld.contains(cell.cell()) && wouldDecay(cell.cell(), cell.original(), planned)) {
+      if (!unheld.contains(cell.cell())
+          && wouldDecay(cell.cell(), cell.original(), planned)
+          && !airWouldStrandLeaves(cell, planned)) {
         unheld.add(cell.cell());
         planned.put(cell.cell(), AIR);
       }
@@ -521,8 +529,7 @@ public final class GroundHistory {
 
   /// Whether a leaf to put back would decay in what the plan leaves standing.
   private boolean wouldDecay(Cell at, BlockState original, Map<Cell, BlockState> planned) {
-    if (!Forest.vanillaLeaf(original.block())
-        || "true".equals(original.properties().get("persistent"))) {
+    if (!needsALog(original)) {
       return false;
     }
     var support =
@@ -544,6 +551,35 @@ public final class GroundHistory {
           Ground.cell(missed.x(), missed.y(), missed.z()));
     }
     return !support.isHeld();
+  }
+
+  /// Whether a log at a given-back cell holds a leaf now that air there would leave with none. A
+  /// leaf that the plan itself writes is judged as such.
+  private boolean airWouldStrandLeaves(
+      SolvedWriter.Restoration cell, Map<Cell, BlockState> planned) {
+    if (!Forest.supportsLeaves(cell.predecessor().block())) {
+      return false;
+    }
+
+    var emptied = new HashMap<>(planned);
+    emptied.put(cell.cell(), AIR);
+    Function<ForestCell, String> after = next -> standing(next, emptied);
+    var at = new ForestCell(cell.cell().x(), cell.cell().y(), cell.cell().z());
+    return Forest.leavesAround(at, after).stream()
+        .filter(leaf -> !planned.containsKey(new Cell(leaf.x(), leaf.z(), leaf.y())))
+        .anyMatch(leaf -> isHeldNow(leaf) && !Forest.support(leaf, after).isHeld());
+  }
+
+  /// Whether a captured leaf needs a log and has one, apart from one that the plan clears.
+  private boolean isHeldNow(ForestCell leaf) {
+    return needsALog(problem.world().blockState(leaf.x(), leaf.y(), leaf.z()))
+        && Forest.support(leaf, next -> standing(next, Map.of())).isHeld();
+  }
+
+  /// Whether a state is a leaf that decays without a log.
+  private static boolean needsALog(BlockState state) {
+    return Forest.vanillaLeaf(state.block())
+        && !"true".equals(state.properties().get("persistent"));
   }
 
   /// The block at a cell once the plan is written, or null where the capture misses it. A read of

@@ -332,6 +332,10 @@ block stands in the world, is put back by the same solve or is written by the st
 empty cell stays in the history until then. Any other block that comes into it is left alone,
 natural ground included, and a write of yours over that block makes it the cell's original.
 
+Where the structure's block at the cell is itself a log, wood or stem, and air in its place
+would strand another leaf that it holds now, the leaf goes back all the same. The Engine refuses
+that plan too, unless another element of the site puts a log back in it, which then holds both.
+
 Where a leaf would replace a block of the structure, no captured block holds it and the capture
 misses one that could, `finish` stops at the missing block, since the Engine counts it as no
 log. Capture that block and solve again.
