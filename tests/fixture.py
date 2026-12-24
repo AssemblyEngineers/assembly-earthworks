@@ -1374,26 +1374,40 @@ def verify_running_water(runtime, target, road_jar):
             assert unchanged == wet, again
             print(f"running water: {label} solves again while its water runs, and writes nothing")
             if label == "lock":
-                verify_removed_lock(fixture, wet, gate, water)
+                verify_changed_lock(fixture, wet, chamber, gate, water)
 
 
-def verify_removed_lock(fixture, wet, gate, water):
-    """A source in a dug cell stops as before, and a dropped chamber gives its ground back.
+def verify_changed_lock(fixture, wet, chamber, gate, water):
+    """A dropped chamber gives its ground back over the water, applied or not.
 
     The chamber's cells were dirt, and the plan puts the dirt back over the water that runs there.
+    Until that plan is applied, the accepted record of each of those cells is dirt to be written
+    over the air that the solve read. The water in them is still the spill's, so the design solves
+    again as it stands and with the chamber put back. A source in one of them stops as before.
     """
-    sourced = changed_capture(fixture.site, wet, {(7, -59, 7): running(0)})
-    refused = fixture.solve("grade", "earthwork", "earthworks", sourced, expect=1)
-    stop = refused["report"]["stops"][0]["reason"]
-    assert stop.startswith("This block changed since"), stop
+    source = changed_capture(fixture.site, wet, {(7, -59, 7): running(0)})
 
+    def refuses_source():
+        refused = fixture.solve("grade", "earthwork", "earthworks", source, expect=1)
+        stop = refused["report"]["stops"][0]["reason"]
+        assert stop.startswith("This block changed since"), stop
+
+    refuses_source()
     fixture.dig((), (), gate)
-    fixture.solve_both(wet)
-    changes, _ = fixture.plan(wet, findings=[STANDING[0], STANDING[2]])
-    chamber = [at for at in water if list(at) not in gate]
-    assert {at: changes.get(at) for at in chamber} == {at: DIRT for at in chamber}, changes
-    assert not [at for at in changes if list(at) in gate], changes
+    cells = [at for at in water if list(at) not in gate]
+    for _ in range(2):
+        fixture.solve_both(wet)
+        changes, _ = fixture.plan(wet, findings=[STANDING[0], STANDING[2]])
+        assert {at: changes.get(at) for at in cells} == {at: DIRT for at in cells}, changes
+        assert not [at for at in changes if list(at) in gate], changes
+    refuses_source()
     print("running water: dropping the chamber puts the first ground back over the water")
+
+    fixture.dig((), chamber, gate)
+    fixture.solve_both(wet)
+    changes, unchanged = fixture.plan(wet, findings=STANDING)
+    assert unchanged == wet, changes
+    print("running water: the chamber comes back before its removal was applied")
 
 
 def verify_built_and_moved_abutment(runtime, target, road_jar):
