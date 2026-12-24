@@ -968,8 +968,7 @@ final class SolveHistory {
         return CLEAR;
       }
       var captured = capturedOrAir(cell);
-      boolean isOpened =
-          claim.orElseThrow().spill() && !WaterBodies.SOURCE.equals(captured);
+      boolean isOpened = claim.orElseThrow().spill() && !WaterBodies.SOURCE.equals(captured);
       return isOpened ? CLEAR : captured;
     }
     return written
