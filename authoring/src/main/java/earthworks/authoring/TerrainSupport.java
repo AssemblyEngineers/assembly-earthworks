@@ -43,7 +43,7 @@ final class TerrainSupport {
   /// A held cell is left as captured, since the structure's block wins it whatever this element
   /// writes there. A cell being given back ends as what this element writes, or as its original.
   /// What the Engine strands in a held cell, or directly on one, rests on a block that only the
-  /// plan knows.
+  /// plan knows. A spill is held but left empty, so nothing rests on it.
   static void check(
       Problem problem,
       IntactGround history,
@@ -136,7 +136,7 @@ final class TerrainSupport {
     }
     for (var cell : stranded) {
       if (!atOrOnHeldCell(claims, cell)) {
-        throw stranded(problem, cell);
+        throw stranded(problem, claims, cell);
       }
     }
   }
@@ -147,11 +147,12 @@ final class TerrainSupport {
     int x = Math.toIntExact(at.x());
     int y = Math.toIntExact(at.y());
     int z = Math.toIntExact(at.z());
-    return claims.holds(x, y, z) || claims.holds(x, y - 1, z);
+    return claims.holds(x, y, z) || claims.holds(x, y - 1, z) && !claims.spills(x, y - 1, z);
   }
 
-  /// Reports the block evaluated by Engine, including a replacement that is itself unsupported.
-  private Refusal stranded(Problem problem, Position at) {
+  /// Reports the block evaluated by Engine, including a replacement that is itself unsupported, and
+  /// the spill that it would stand on.
+  private Refusal stranded(Problem problem, SurveyClaims claims, Position at) {
     var replacement = replacements.get(at);
     var location = new Box(at, at);
     String block;
@@ -160,10 +161,20 @@ final class TerrainSupport {
     } catch (ArithmeticException | IllegalStateException unavailable) {
       return new Refusal("The work would leave a block without support.", location);
     }
+    int x = Math.toIntExact(at.x());
+    int below = Math.toIntExact(at.y()) - 1;
+    int z = Math.toIntExact(at.z());
+    String where =
+        claims.spills(x, below, z)
+            ? " on a spill of "
+                + claims.spillFormation(x, below, z).text()
+                + ", which holds nothing up"
+            : " without support";
     return new Refusal(
         "The work would leave "
             + block
-            + " without support. Details: SUPPORT: Engine stranded "
+            + where
+            + ". Details: SUPPORT: Engine stranded "
             + block
             + ".",
         location);

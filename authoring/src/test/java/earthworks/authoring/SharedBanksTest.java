@@ -591,27 +591,79 @@ final class SharedBanksTest {
       assertStops("gap underneath the bed", 3, 2, 5);
     }
 
-    @Test
-    void aSpillWhereASourceGoesStops() throws Exception {
-      fit(structure("outlet", spillAt(List.of(new Position(3, 4, 5)), original(4))), upper());
+    @ParameterizedTest
+    @ValueSource(ints = {4, 5})
+    void aSpillWhereASourceGoesStops(int y) throws Exception {
+      fit(structure("outlet", spillAt(List.of(new Position(3, y, 5)), original(y))), upper());
 
       var stop = stop();
 
       assertEquals(
-          "Water body points for upper would put water at Y 4 in a spill that a structure keeps"
-              + " open.",
+          "Water body points for upper would put water at Y "
+              + y
+              + " in a spill that a structure keeps open.",
           stop.reason());
-      assertEquals(Ground.cell(3, 4, 5), stop.box());
+      assertEquals(Ground.cell(3, y, 5), stop.box());
+    }
+
+    /// The sand shore would stand on the outlet, so the dirt over it stays.
+    @ParameterizedTest
+    @ValueSource(strings = {SAND, "minecraft:gravel"})
+    void theGroundOverASpillStaysWhereTheShoreFalls(String shore) throws Exception {
+      var pond = channel("upper", 2, 4, 5, 2, shore);
+      fit(structure("outlet", spillAt(List.of(new Position(WALL_X, 4, 5)), original(4))), pond);
+
+      var changed = applied();
+
+      assertFalse(changed.containsKey(new Position(WALL_X, 5, 5)), changed::toString);
+      assertEquals(shore, changed.get(new Position(WALL_X, 5, 4)));
+    }
+
+    /// The cell over the water is lined only for looks, and a falling shore there would still drop.
+    @Test
+    void theCellOverASpillAtTheWaterLevelStaysBare() throws Exception {
+      var pond = channel("upper", 2, 4, 4, 1, SAND);
+      fit(structure("outlet", spillAt(List.of(new Position(WALL_X, 4, 5)), original(4))), pond);
+
+      var changed = applied();
+
+      assertFalse(changed.containsKey(new Position(WALL_X, 5, 5)), changed::toString);
     }
 
     @Test
-    void gravelRestingOnASpillIsNoBank() throws Exception {
-      world.captureBlock(WALL_X, 5, 5, "minecraft:gravel");
-      fit(
-          structure("outlet", spillAlso(Formation.builder(), List.of(new Position(5, 4, 5)))),
-          upper());
+    void aShoreThatDoesNotFallLinesTheGroundOverASpill() throws Exception {
+      var pond = channel("upper", 2, 4, 5, 2, CLAY);
+      fit(structure("outlet", spillAt(List.of(new Position(WALL_X, 4, 5)), original(4))), pond);
 
-      assertStops("gap in bank", WALL_X, 5, 5);
+      assertEquals(CLAY, applied().get(new Position(WALL_X, 5, 5)));
+    }
+
+    /// Ground of sand or gravel cannot stay over the spill, and no falling shore can replace it.
+    @ParameterizedTest
+    @ValueSource(strings = {SAND, "minecraft:gravel"})
+    void aFallingShoreStopsWhereTheGroundOverASpillFallsToo(String ground) throws Exception {
+      world.captureBlock(WALL_X, 5, 5, ground);
+      var cell = List.of(new Position(WALL_X, 4, 5));
+      fit(structure("outlet", spillAlso(Formation.builder(), cell)), upper());
+
+      var stop = stop();
+
+      assertEquals(
+          "The shore minecraft:sand for upper would fall into the spill of outlet under it.",
+          stop.reason());
+      assertEquals(Ground.cell(WALL_X, 5, 5), stop.box());
+      assertEquals(
+          Optional.of(new StopSubject(new Name("upper"), new Name("shore"))), stop.subject());
+    }
+
+    @Test
+    void aShoreThatDoesNotFallReplacesFallingGroundOverASpill() throws Exception {
+      world.captureBlock(WALL_X, 5, 5, "minecraft:gravel");
+      var cell = List.of(new Position(WALL_X, 4, 5));
+      var pond = channel("upper", 2, 4, 5, 2, CLAY);
+      fit(structure("outlet", spillAlso(Formation.builder(), cell)), pond);
+
+      assertEquals(CLAY, applied().get(new Position(WALL_X, 5, 5)));
     }
 
     /// Lining the bank would cover the plant on it, and lining nothing leaves it.
@@ -688,6 +740,162 @@ final class SharedBanksTest {
     }
   }
 
+  /// A spill holds nothing up, whether or not water stands beside it.
+  @Nested
+  class Support {
+    private final Position over = new Position(8, 5, 5);
+
+    private Formation.Builder spillUnderIt() {
+      return Formation.builder().hold(8, 5, 4, 4, original(4)).spill(8, 5, 4, 4);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {SAND, "minecraft:red_sand", "minecraft:gravel"})
+    void fallingGroundOverASpillStops(String ground) throws Exception {
+      world.captureBlock(over, ground);
+      fit(structure("outlet", spillUnderIt()));
+
+      var stop = stop();
+
+      assertEquals("The " + ground + " over a spill of outlet would fall into it.", stop.reason());
+      assertEquals(Ground.cell(8, 5, 5), stop.box());
+      assertEquals(
+          Optional.of(new StopSubject(new Name("grade"), new Name("fits"))), stop.subject());
+    }
+
+    @Test
+    void sandThatAStructurePutsOverItsSpillIsItsOwn() throws Exception {
+      world.captureBlock(over, SAND);
+      var held = spillUnderIt().hold(8, 5, 5, 5, originalState(SAND));
+      fit(structure("outlet", held));
+
+      solution();
+    }
+
+    @Test
+    void sandThatTheEarthworkCutsStandsOnNothing() throws Exception {
+      world.allowSlopes(1);
+      world.captureBlock(5, 5, 5, SAND);
+      var formation = ClaimedCellsTest.platform(3).hold(5, 5, 4, 4, original(4)).spill(5, 5, 4, 4);
+      fit(structure("outlet", formation));
+
+      solution();
+    }
+
+    @Test
+    void aBlockThatTheSupportCheckStrandsOnASpillStops() throws Exception {
+      world.allowSlopes(1);
+      var formation = ClaimedCellsTest.platform(3).hold(5, 5, 5, 5, original(5)).spill(5, 5, 5, 5);
+      fit(structure("outlet", formation));
+      world.strand(new Position(5, 6, 5));
+
+      var stop = stop();
+
+      assertTrue(
+          stop.reason()
+              .startsWith(
+                  "The work would leave minecraft:air on a spill of outlet, which holds nothing up."),
+          stop::reason);
+      assertEquals(Ground.cell(5, 6, 5), stop.box());
+    }
+
+    /// The saved ground still writes the spill once the Areas have moved away from it, so its claim
+    /// takes effect in a column that no Area surveys.
+    @Test
+    void aStrandedBlockOnASpillOutsideTheAreasStillNamesIt() throws Exception {
+      world.allowSlopes(1);
+      var cut = ClaimedCellsTest.platform(3).hold(5, 5, 5, 5, original(5)).spill(5, 5, 5, 5);
+      fit(structure("outlet", cut));
+      var first = solution();
+      capture(world.apply(first));
+      world.acceptProposal(first);
+      world.declareAreas(List.of(new Box(new Position(0, 0, 0), new Position(3, 12, 10))));
+      // The claims keep every cut cell beyond the Areas, so only those inside them are put back.
+      var claims = Formation.builder();
+      for (int x = 4; x <= 10; x++) {
+        for (int z = 0; z <= 10; z++) {
+          for (int y = 1; y <= 5; y++) {
+            claims.hold(x, z, y, y, original(y));
+          }
+        }
+      }
+      fit(structure("outlet", claims.spill(5, 5, 5, 5)));
+      world.strand(new Position(5, 6, 5));
+
+      var stop = stop();
+
+      assertTrue(stop.reason().contains("on a spill of outlet"), stop::reason);
+    }
+
+    @Test
+    void aBlockThatTheSupportCheckStrandsInTheSpillIsTheStructures() throws Exception {
+      world.allowSlopes(1);
+      var formation = ClaimedCellsTest.platform(3).hold(5, 5, 5, 5, original(5)).spill(5, 5, 5, 5);
+      fit(structure("outlet", formation));
+      world.strand(new Position(5, 5, 5));
+
+      solution();
+    }
+  }
+
+  /// Three channels of one cell's width end at one column of wall, each at its own level.
+  @Nested
+  class ThreeAtOneColumn {
+    private Name narrow(
+        String name, Position from, Position to, int level, int depth, String shore) {
+      return world.registerBody(
+          name, BasinShape.CHANNEL, List.of(from, to), 1, level, depth, shore);
+    }
+
+    private void fitThree(int hole) throws IOException {
+      var cells = new ArrayList<Position>();
+      for (int y = 2; y <= 5; y++) {
+        if (y != hole) {
+          cells.add(new Position(WALL_X, y, 5));
+        }
+        cells.add(new Position(4, y, 4));
+        cells.add(new Position(6, y, 4));
+      }
+      fit(
+          structure("wall", sealed(cells)),
+          narrow("west", new Position(2, 0, 5), new Position(4, 0, 5), 5, 1, SAND),
+          narrow("east", new Position(6, 0, 5), new Position(8, 0, 5), 4, 1, CLAY),
+          narrow("north", new Position(5, 0, 2), new Position(5, 0, 4), 3, 2, "minecraft:dirt"));
+    }
+
+    @Test
+    void eachLevelOfTheColumnTakesTheShoreOfTheBodyThere() throws Exception {
+      fitThree(0);
+
+      var changed = applied();
+
+      var shores = List.of("minecraft:dirt", "minecraft:dirt", CLAY, SAND);
+      for (int y = 2; y <= 5; y++) {
+        assertEquals(shores.get(y - 2), changed.get(new Position(WALL_X, y, 5)), "at Y " + y);
+      }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2, 3, 4, 5})
+    void anOpenCellAtTheLevelOfAnyOfThemStops(int hole) throws Exception {
+      fitThree(hole);
+
+      assertStops("overlaps or shares a bank with west", WALL_X, hole, 5);
+    }
+  }
+
+  /// The upper body reads the gate column first, and the water at Y 2 is only the lower body's.
+  @Test
+  void waterThatStoodInASharedBankStopsTheSecondBody() throws Exception {
+    var cells = wall(2, 5);
+    cells.remove(new Position(WALL_X, 2, 5));
+    var gate = sealed(cells).hold(WALL_X, 5, 2, 2, originalState(WATER)).seal(WALL_X, 5, 2, 2);
+    wall(2, 5).forEach(cell -> world.captureBlock(cell, BRICKS));
+    fit(structure("gate", gate), upper(), lower());
+
+    assertStops("Existing water or lava touches the bank for lower at Y 2", WALL_X, 2, 5);
+  }
+
   @Nested
   class TwoFormations {
     private List<Position> one() {
@@ -710,6 +918,24 @@ final class SharedBanksTest {
       assertEquals(Ground.cell(WALL_X, 4, 5), stop.box());
       assertEquals(
           Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 1)), stop.subject());
+    }
+
+    /// The contradiction is one cell above the foot of the run that meets it.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theStopBoxesTheContradictedCellOfALongerRun(boolean isSpillTheRun) throws Exception {
+      var run = Formation.builder().hold(WALL_X, 5, 2, 3, original(2));
+      var single = Formation.builder().hold(WALL_X, 5, 3, 3, original(3));
+      if (isSpillTheRun) {
+        run.spill(WALL_X, 5, 2, 3);
+        single.seal(WALL_X, 5, 3, 3);
+      } else {
+        run.seal(WALL_X, 5, 2, 3);
+        single.spill(WALL_X, 5, 3, 3);
+      }
+      fit(structure("single", single), structure("run", run), upper());
+
+      assertStops("another marks it as a spill", WALL_X, 3, 5);
     }
 
     @ParameterizedTest

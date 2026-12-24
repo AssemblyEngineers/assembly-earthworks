@@ -627,7 +627,10 @@ The earthwork that fits the formation treats a spill cell as follows.
 - Inside its `areas`, a source of a water body may stand beside it. Outside them it lets no
   water through, like any other gap.
 - It counts it as neither bank nor bed. A spill in the bed or under it stops the solve, and so
-  does one where the water body would put a source. Sand or gravel cannot rest on it.
+  does one where the water body would put a source.
+- It counts nothing as resting on it. Sand or gravel directly over a spill stops the solve, and
+  so does a block that the support check finds standing on one. Where a shore is sand or gravel,
+  the earthwork does not line the cell over a spill, and the ground there has to hold by itself.
 - It never fills it. It writes no soil, shore or plant there, and a fill that would reach it
   stops the solve. It still cuts the cell where its grading does.
 - It does not follow the water past the cell and checks nothing there.
@@ -645,6 +648,14 @@ The structure's author owes that
 
 `GroundHistory` does not accept water in a cell that it wrote. A structure that digs a spill
 and keeps that ground there cannot be solved again while water flows through it.
+
+To take a weir or a lock away, take the water out first.
+
+1. Remove the water bodies from `fits` and keep the structure with its claims. Solve, accept and
+   apply the earthwork, and let the water over the spills run out.
+2. Remove the structure, then solve and apply the earthwork again.
+
+Removing both at once stops the solve at the water that is still in the claimed cells.
 
 ### Move or remove a built structure
 

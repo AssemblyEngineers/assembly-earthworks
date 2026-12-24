@@ -64,10 +64,10 @@ final class SurveyClaims {
           boolean isEffective = true;
           if (surveyed.contains(column)) {
             add(claim, fromY, toY, defaults);
-            nameSpill(claim, fromY, toY, fit.fit().element().name());
           } else {
             isEffective = addAtWrittenCells(claim, fromY, toY, defaults);
           }
+          nameSpill(claim, fromY, toY, fit.fit().element().name());
           if (isEffective) {
             effectiveFits.add(fit.fit().row());
           }
@@ -158,6 +158,11 @@ final class SurveyClaims {
   boolean seals(int x, int y, int z) {
     var claim = at(x, y, z);
     return claim.isPresent() && claim.get().sealing();
+  }
+
+  /// Whether any formation marks a spill.
+  boolean hasSpills() {
+    return !spillFormations.isEmpty();
   }
 
   /// Whether a structure keeps this cell open for water to leave through.
