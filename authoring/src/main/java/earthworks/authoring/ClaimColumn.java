@@ -55,9 +55,11 @@ final class ClaimColumn {
   }
 
   /// Claims a run of one of the formations that an earthwork fits. A claim that owes a cell gives
-  /// way to one that holds it or gives it back, whatever their originals. Two that owe it with
-  /// different originals leave it owed air. Otherwise the rule is that of [#add], so that the order
-  /// of the formations decides nothing.
+  /// way to one that holds it or gives it back, whatever their originals. An owed half of a
+  /// two-block plant does not: it conflicts with another original, since the structure that owes it
+  /// would stop at what the other one builds there. Two that owe a cell with different originals
+  /// leave it owed air. Otherwise the rule is that of [#add], so that the order of two formations
+  /// decides nothing.
   Optional<Conflict> addFitted(
       int fromY, int toY, BlockState original, Formation.Holding holding, boolean sealing) {
     var added = new Span(toY, original, holding, sealing, false);
@@ -87,7 +89,11 @@ final class ClaimColumn {
       return Optional.of(same ? one : air);
     }
     if (isOneOwed || isOtherOwed) {
-      return Optional.of(isOneOwed ? other : one);
+      var owed = isOneOwed ? one : other;
+      var holder = isOneOwed ? other : one;
+      boolean isConflict =
+          GroundCover.halfOfPlant(owed.original()) && !owed.original().equals(holder.original());
+      return isConflict ? Optional.empty() : Optional.of(holder);
     }
     return inOneFormation(one, other);
   }

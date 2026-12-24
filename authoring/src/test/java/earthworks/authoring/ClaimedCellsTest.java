@@ -1304,6 +1304,25 @@ final class ClaimedCellsTest {
           Optional.of(new StopSubject(new Name("grade"), new Name("fits"), 1)), stop.subject());
     }
 
+    /// A second structure drawn into the cell that the first one freed off a plant.
+    @Test
+    void claimOverAnOwedHalfOfAPlantStopsTheEarthwork() throws Exception {
+      var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+      world.setDefaultState(lower);
+      var moved = world.registerFormation("first", platform(7).owe(5, 5, 6, 6, lower));
+      var drawn = world.registerFormation("second", Formation.builder().hold(5, 5, 6, 6, AIR));
+      world.fitFormations(moved, drawn);
+
+      var stop = stop(world.solve());
+
+      assertTrue(
+          stop.reason()
+              .startsWith(
+                  "Two formations in Landforms to fit claim this block with different originals:"),
+          stop.reason());
+      assertEquals(Ground.cell(5, 6, 5), stop.box());
+    }
+
     @Test
     void claimsThatNameTwoOriginalsStopAtTheFirstCellTheyShare() throws Exception {
       var first = world.registerFormation("first", platform(7).hold(5, 5, 8, 8, AIR));

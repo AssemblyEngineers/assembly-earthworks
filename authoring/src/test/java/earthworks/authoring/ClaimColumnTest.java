@@ -81,6 +81,8 @@ final class ClaimColumnTest {
 
   private static final BlockState DIRT = originalState("minecraft:dirt");
   private static final BlockState STONE = originalState("minecraft:stone");
+  private static final BlockState TALL_GRASS =
+      new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
 
   /// The runs that two formations leave, claimed in either order, which has to make no difference.
   private static List<Formation.Claim> fitted(Formation.Claim one, Formation.Claim other) {
@@ -139,6 +141,29 @@ final class ClaimColumnTest {
             held,
             new Formation.Claim(0, 0, 7, 8, DIRT, OWED)),
         runs);
+  }
+
+  /// The structure that owes the half would stop at whatever another one built there.
+  @ParameterizedTest
+  @CsvSource({"HELD, true", "HELD, false", "GIVING_BACK, true", "GIVING_BACK, false"})
+  void anOwedHalfOfAPlantConflictsWithAClaimOfAnotherOriginal(
+      Formation.Holding holding, boolean isOwedFirst) {
+    var owed = claim(TALL_GRASS, OWED);
+    var other = claim(DIRT, holding);
+    var first = isOwedFirst ? owed : other;
+    var second = isOwedFirst ? other : owed;
+    column.addFitted(4, 4, first.original(), first.holding(), false);
+
+    var conflict = column.addFitted(4, 4, second.original(), second.holding(), false);
+
+    assertEquals(Optional.of(new ClaimColumn.Conflict(4, first.original())), conflict);
+  }
+
+  @Test
+  void anOwedHalfOfAPlantGivesWayToAClaimOfThatPlant() {
+    var runs = fitted(claim(TALL_GRASS, OWED), claim(TALL_GRASS, HELD));
+
+    assertEquals(List.of(claim(TALL_GRASS, HELD)), runs);
   }
 
   @Test
