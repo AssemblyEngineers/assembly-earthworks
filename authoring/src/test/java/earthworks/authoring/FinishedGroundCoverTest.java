@@ -1052,11 +1052,12 @@ final class FinishedGroundCoverTest {
     assertEquals("minecraft:stone", at(FLOWER));
   }
 
-  /// The record cannot show whether the plan ran, so an empty cell may still be owed its plant. The
-  /// plant comes back once, also where a player picked it. Snow that goes stays gone.
+  /// The record cannot show whether the plan ran, so an empty cell may still be owed its plant,
+  /// also where a player picked it. A flower picked after a solve has seen it back stays picked.
+  /// Snow that goes stays gone.
   @ParameterizedTest
   @CsvSource({"poppy, minecraft:poppy", "snow, minecraft:air"})
-  void flowerPickedFromGivenBackGroundComesBackOnce(String kind, String back) throws Exception {
+  void pickedFlowerComesBackUntilASolveHasSeenItBack(String kind, String back) throws Exception {
     world.captureState(FLOWER, originalState("minecraft:" + kind));
     raise(false, 8);
     plan();
@@ -1241,13 +1242,43 @@ final class FinishedGroundCoverTest {
     assertEquals(tall("upper"), world.state(upper));
   }
 
-  /// A flower stands where the lower half of a broken tall plant was. Forgetting that cell alone
-  /// would later put the upper half back over the flower.
+  /// A player took a tall plant that had been given back and put a flower in its lower cell. The
+  /// flower has that cell, and the empty upper one is forgotten with it.
   @Test
-  void flowerWhereAGivenBackTallPlantBrokeStillStops() throws Exception {
+  void flowerWhereAGivenBackTallPlantStoodStays() throws Exception {
     var upper = new Position(FLOWER.x(), FLOWER.y() + 1, FLOWER.z());
     breakAGivenBackTallPlant(upper);
     set(FLOWER, "minecraft:poppy");
+
+    raise(false, 8);
+    plan();
+    drop();
+    plan();
+
+    assertEquals("minecraft:poppy", at(FLOWER));
+    assertEquals(Ground.AIR, at(upper));
+  }
+
+  /// The upper cell is not empty, so the lower one cannot be forgotten alone.
+  @Test
+  void flowerUnderABlockWhereAGivenBackTallPlantStoodStillStops() throws Exception {
+    var upper = new Position(FLOWER.x(), FLOWER.y() + 1, FLOWER.z());
+    breakAGivenBackTallPlant(upper);
+    set(FLOWER, "minecraft:poppy");
+    set(upper, "minecraft:stone_bricks");
+
+    var stop = stop();
+
+    assertTrue(stop.reason().startsWith("This block changed since"), stop::reason);
+  }
+
+  /// A structure claims the upper cell, so that cell keeps its record and the lower one with it.
+  @Test
+  void flowerUnderAStructuresCellWhereATallPlantStoodStillStops() throws Exception {
+    var upper = new Position(FLOWER.x(), FLOWER.y() + 1, FLOWER.z());
+    breakAGivenBackTallPlant(upper);
+    set(FLOWER, "minecraft:poppy");
+    fit(Formation.builder().hold(5, 5, 7, 7, originalState(Ground.AIR)));
 
     var stop = stop();
 
