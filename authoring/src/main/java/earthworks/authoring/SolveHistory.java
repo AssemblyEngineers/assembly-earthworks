@@ -1325,15 +1325,13 @@ final class SolveHistory {
     return new IntactGround.Column(runs, new TreeMap<>());
   }
 
-  /// The original to save for a cell that enters the history. An earthwork saves air for half of a
-  /// plant that only a claim names and whose other half it does not know: the plant could not be
-  /// put back whole, and half of one standing alone stops every plan. A half that stands in its
-  /// cell is saved as it is, or its own block would read as changed.
+  /// The original to save for a cell that enters the history. Air replaces half of a plant that
+  /// only a claim names, as an earthwork's can, where its other half is not known: the plant could
+  /// not be put back whole, and half of one standing alone stops every plan. A half that stands in
+  /// its cell is saved as it is, or its own block would read as changed.
   private BlockState originalToSave(
       HistoryRules rules, Cell cell, BlockState original, BlockState found) {
-    if (!rules.dropsLoneHalves()
-        || !GroundCover.halfOfPlant(original)
-        || found.block().equals(original.block())) {
+    if (!GroundCover.halfOfPlant(original) || found.block().equals(original.block())) {
       return original;
     }
     var other = GroundHistory.otherHalf(cell, original).orElseThrow();
