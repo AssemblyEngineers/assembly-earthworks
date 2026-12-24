@@ -227,9 +227,10 @@ final class SharedBanksTest {
 
     /// The upper water is at Y 5 alone and the lower at Y 2 alone, so the ground between them in
     /// the wall touches neither.
-    @Test
-    void groundBetweenTheTwoWatersStaysGround() throws Exception {
-      var high = channel("upper", 2, 4, 5, 1, CLAY);
+    @ParameterizedTest
+    @ValueSource(strings = {CLAY, SAND})
+    void groundBetweenTheTwoWatersStaysGround(String upperShore) throws Exception {
+      var high = channel("upper", 2, 4, 5, 1, upperShore);
       var low = channel("lower", 6, 8, 2, 1, SAND);
       var cells = wall(2, 2);
       cells.addAll(wall(5, 5));
@@ -241,7 +242,7 @@ final class SharedBanksTest {
       assertEquals(SAND, changed.get(new Position(WALL_X, 2, 5)));
       assertEquals(SAND, changed.get(new Position(WALL_X, 3, 5)));
       assertFalse(changed.containsKey(new Position(WALL_X, 4, 5)));
-      assertEquals(CLAY, changed.get(new Position(WALL_X, 5, 5)));
+      assertEquals(upperShore, changed.get(new Position(WALL_X, 5, 5)));
     }
 
     /// Where the two linings reach one cell, the body that comes first in Landforms to fit lines
@@ -427,21 +428,33 @@ final class SharedBanksTest {
       assertSameBytes(planned, built);
     }
 
-    /// Water over the crest shows as flowing water in the spill, which its claim hides.
-    @Test
-    void theWeirSolvesAgainOnceWaterFlowsOverIt() throws Exception {
-      fit(structure("weir", weir()), upper(), lower());
+    /// Water over the crest flows through the spill and falls into the cells that the earthwork cut
+    /// above the lower water. A claim hides it there from the next solve.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theFallMustBeClaimedForTheWeirToSolveAgain(boolean isClaimed) throws Exception {
+      var fall = new ArrayList<Position>();
+      for (var cell : wall(4, 5)) {
+        fall.add(new Position(WALL_X + 1, cell.y(), cell.z()));
+      }
+      var weir = weir();
+      if (isClaimed) {
+        spillAlso(weir, fall);
+      }
+      fit(structure("weir", weir), upper(), lower());
       var first = solution();
       capture(world.apply(first));
       wall(2, 4).forEach(cell -> world.captureBlock(cell, BRICKS));
-      for (var cell : wall(5, 5)) {
-        world.captureState(cell, new BlockState(WATER, Map.of("level", "1")));
-      }
+      var flowing = new BlockState(WATER, Map.of("level", "1"));
+      wall(5, 5).forEach(cell -> world.captureState(cell, flowing));
+      fall.forEach(cell -> world.captureState(cell, flowing));
       world.acceptProposal(first);
 
-      var again = solution();
-
-      assertArrayEquals(bytes(first.data()), bytes(again.data()));
+      if (isClaimed) {
+        assertArrayEquals(bytes(first.data()), bytes(solution().data()));
+      } else {
+        assertStops("This block changed since the Saved solution", WALL_X + 1, 4, 4);
+      }
     }
 
     @Test
@@ -711,6 +724,21 @@ final class SharedBanksTest {
       var holds = structure("held", plain);
       var spills = structure("lock", spillAlso(Formation.builder(), wall(2, 5)));
       fit(isSpillFirst ? spills : holds, isSpillFirst ? holds : spills, upper(), lower());
+
+      solution();
+    }
+
+    /// The hold of the other structure covers one end of a two-cell spill, so the rest of the run
+    /// has to keep its spill.
+    @ParameterizedTest
+    @ValueSource(ints = {2, 3})
+    void aHoldOfPartOfASpillLeavesTheRestSpilling(int y) throws Exception {
+      var held = Formation.builder().hold(WALL_X, 5, y, y, original(y));
+      fit(
+          structure("lock", spillAlso(Formation.builder(), wall(2, 5))),
+          structure("held", held),
+          upper(),
+          lower());
 
       solution();
     }
