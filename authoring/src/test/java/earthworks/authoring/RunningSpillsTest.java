@@ -228,10 +228,13 @@ final class RunningSpillsTest {
     var dry = lock.built();
     lock.letWaterRun();
 
-    var wet = solve();
+    // Twice, so that the second reads the history of a solve that was made while the water ran.
+    for (int round = 0; round < 2; round++) {
+      var wet = solve();
 
-    assertSameBytes(dry, wet);
-    assertEquals(Map.of(), run(wet));
+      assertSameBytes(dry, wet);
+      assertEquals(Map.of(), run(wet), "round " + round);
+    }
   }
 
   /// The saved ground holds what the capture showed, so the accepted solve that dug the chamber
