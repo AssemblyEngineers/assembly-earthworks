@@ -1123,21 +1123,27 @@ holds something the saved ground does not account for, in one of these ways:
 
 The block under a plant or snow is first ground where no structure claims it and it is what the
 saved ground holds at its height, the `snowy` mark aside. A tall plant is released only with
-both of its halves. So what has fallen or grown on ground that a dropped or lowered design gave
-back is first ground, and a later removal leaves it there. A plant put over first ground
-where a design still clears or fills the cell stops the solve, since the design would remove
-it.
+both of its halves, and an empty upper half that the design gives back goes with a new plant in
+the lower one. Where only one half was recorded, that one is released alone. So what has fallen
+or grown on ground that a dropped or lowered design gave back is first ground, and a later
+removal leaves it there. A plant put over first ground where a design still clears or fills the
+cell stops the solve, since the design would remove it.
 
 Nothing records that a plan ran. So an empty cell where a plant was keeps its record if the
-design gives the cell back or the earthwork has never seen it changed, as does an empty cell of
-a plant, log or leaf that the saved ground last saw under snow. What was there first comes back
-when the design lets go, also a flower that a player picked. Snow on first ground where a plant
-or part of a tree was keeps the record too, and the design removes the snow or puts the plant
-there. A plant that comes to a cell given back takes the old one's place, even before the plan
-that puts the old one back has run. On the earthwork's own block, the next solve removes cover
-from a cell that the design leaves empty or gives back, and writes that block again. A cell
-that was dug out of soil or rock keeps stopping the solve on what appears in it, as does cover
-on a structure's block in a tracked cell.
+design gives the cell back or the earthwork has never seen it changed, as does one where a
+plant, log or leaf was last seen under snow. What was there first comes back when the design
+lets go, also a flower that a player picked. The solve stops instead where its ground is
+gone, or where the cell now lies in a Keep area or outside the Areas. An empty cell where a
+given back log or leaf stood stops the solve unless snow was last seen there. Snow on first
+ground where a plant or part of a tree was keeps the record, and the design removes the snow
+or puts the plant there. A plant that comes to a cell given back takes the old one's place,
+even before the plan that puts the old one back has run, but the upper part of a stack such
+as sugar cane still comes back.
+
+On the earthwork's own block, the next solve removes cover from a cell that the design leaves
+empty or gives back, and writes that block again. A cell that was dug out of soil or rock keeps
+stopping the solve on what appears in it, as does cover on a structure's block in a tracked
+cell.
 
 Logs and leaves, such as those of a tree grown from a sapling, are not cover, and nor is a
 lily pad on water that the earthwork placed. A plant or snow on the surface of a cut into soil
