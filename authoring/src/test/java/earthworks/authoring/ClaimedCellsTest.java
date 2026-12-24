@@ -612,6 +612,22 @@ final class ClaimedCellsTest {
       assertTrue(world.lastSupportQuery().removed().contains(new Position(5, 9, 5)));
     }
 
+    /// A cell that the earthwork does not survey is never in its history. The plant half is what
+    /// the structure keeps for it, and no block that the plan puts.
+    @Test
+    void owedHalfOfAPlantThatTheEarthworkNeverSurveysIsEmptiedForSupport() throws Exception {
+      var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+      world.setDefaultState(lower);
+      fit(platform(3).owe(9, 9, 9, 9, lower));
+      world.captureBlock(9, 9, 9, BRICKS);
+
+      solved(world.solve());
+
+      var at = new Position(9, 9, 9);
+      assertTrue(world.lastSupportQuery().removed().contains(at));
+      assertFalse(world.lastSupportQuery().replaced().containsKey(at));
+    }
+
     @Test
     void fillDoesNotGiveTheOwedBlockBackWhenTheEarthworkLetsGo() throws Exception {
       fit(platform(7).owe(5, 5, 6, 6, LEAVES));

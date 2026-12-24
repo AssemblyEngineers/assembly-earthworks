@@ -324,15 +324,13 @@ final class SolveHistory {
     }
   }
 
-  /// Whether the accepted record at the other half of a plant is a write, and no restoration or
-  /// owed cell: the structure still covers that half.
+  /// Whether the accepted solution wrote over the other half of a plant, which the structure then
+  /// still covers. A half that it let go along with this one is owed too, since neither half stands
+  /// alone.
   private static boolean isOtherHalfWritten(
       IntactGround.Column column, Cell cell, BlockState half) {
-    var other = GroundHistory.otherHalf(cell, half).orElseThrow();
-    var record = column.writes().get(other.y());
-    return record != null
-        && !isMarkedOwed(record)
-        && !record.target().equals(column.original(other.y()));
+    var record = column.writes().get(GroundHistory.otherHalf(cell, half).orElseThrow().y());
+    return record != null && !isMarkedOwed(record);
   }
 
   /// Whether [#judgePendingRestorations] found natural ground over an owed plant here.

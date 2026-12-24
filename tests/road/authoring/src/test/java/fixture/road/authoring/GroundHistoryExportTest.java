@@ -2106,6 +2106,38 @@ final class GroundHistoryExportTest {
       assertEquals(List.of(), accept(BRICKS, EAST).restorations());
     }
 
+    /// The solve that owed the cell saw the structure's block there, before the plan ran. Once
+    /// ground has filled it, that block is no sign of a plan still to run.
+    @Test
+    void builtBlockAtACellThatGroundFilledStops() {
+      plant();
+      apply(accept(BRICKS, LOWER, UPPER), BRICKS);
+      accept(BRICKS, moved(true));
+      world.put(LOWER, DIRT);
+      world.put(ABOVE, BRICKS);
+      accept(stayingMoved(true));
+      world.put(LOWER, BRICKS);
+      var staying = stayingMoved(true);
+
+      var stop = refusal(staying::finish);
+
+      assertEquals(new Box(LOWER, LOWER), stop.box());
+    }
+
+    /// The structure lets the other half go while ground fills this one, so no half is covered.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void builtBlockOverAFilledHalfStopsNothingOnceTheOtherIsLetGo(boolean up) {
+      var freed = moveOffOneHalf("minecraft:tall_grass", up);
+      world.put(freed, DIRT);
+      accept(BRICKS, EAST);
+      world.put(freed, PLANKS);
+
+      var gone = accept(BRICKS, EAST);
+
+      assertTrue(gone.restorations().stream().noneMatch(cell -> cell.cell().equals(freed)));
+    }
+
     /// A door has two halves and is no plant: its lone half stays a write of air, given back.
     @Test
     void loneDoorHalfIsGivenBackAndStopsAtGround() {
