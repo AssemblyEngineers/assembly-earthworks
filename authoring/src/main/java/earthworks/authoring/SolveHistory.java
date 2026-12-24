@@ -926,13 +926,38 @@ final class SolveHistory {
     return cutAllows(rules, block) || block.startsWith("minecraft:") && Forest.organism(block);
   }
 
+  /// Whether a source that is not this element's original stands in a spill. A held cell takes no
+  /// guard, yet nothing else clears this one: the structure keeps the cell open and writes nothing
+  /// there, so water that an earlier design left would stay.
+  private boolean holdsOldSource(HistoryRules rules, Cell cell, BlockState original) {
+    return rules.claim(cell.x(), cell.y(), cell.z()).filter(ClaimColumn.Span::spill).isPresent()
+        && WaterBodies.SOURCE.equals(capturedState(cell))
+        && !isOriginal(rules, original, WaterBodies.SOURCE);
+  }
+
+  /// Puts the air back where old water stands in a spill that this solve does not write. Ground
+  /// that belongs there stays out, since it would fill the spill.
+  private Optional<Restoration> clearOldSource(
+      HistoryRules rules, Cell cell, BlockState original, Map.Entry<Integer, Write> record) {
+    if (!Ground.air(original.block()) || !holdsOldSource(rules, cell, original)) {
+      return Optional.empty();
+    }
+    rules.verifyPermission(cell.x(), cell.y(), cell.z());
+    record.setValue(new Write(original, WaterBodies.SOURCE));
+    return Optional.of(new Restoration(cell, WaterBodies.SOURCE, original));
+  }
+
   /// Whether a recorded write needs a source guard: the lowerer's ordinary guard does not admit
   /// what stands there, or a structure is giving the cell back or owes it. Such a cell takes a
   /// guard for whatever stands there, air included, since the plan otherwise lets the structure's
   /// yielding restoration take the cell from a write of air. No guard can name water that flows. A
-  /// held cell takes no guard.
-  private static boolean needsGuard(
+  /// held cell takes no guard, apart from a spill that [#holdsOldSource].
+  private boolean needsGuard(
       HistoryRules rules, Cell cell, BlockState captured, boolean ordinaryAdmits) {
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    if (holdsOldSource(rules, cell, column.original(cell.y()))) {
+      return true;
+    }
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
     if (claim.isEmpty()) {
       return !ordinaryAdmits;
@@ -956,14 +981,17 @@ final class SolveHistory {
   /// saved original can only reach here through accepted predecessor evidence.
   ///
   /// A held cell takes no guard and stops nothing: the structure wins it in the plan, and naming
-  /// its block would change the solved payload once it stands. A cell being given back takes a
-  /// guard for whatever stands there, even its target, so that the plan replaces the structure's
-  /// block and the structure's restoration does not take the cell.
+  /// its block would change the solved payload once it stands. Old water in a spill is the one
+  /// exception, since no structure builds a source. A cell being given back takes a guard for
+  /// whatever stands there, even its target, so that the plan replaces the structure's block and
+  /// the structure's restoration does not take the cell.
   private Optional<SourceGuard> requireGuard(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, BlockState target) {
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
     if (held(rules, cell.x(), cell.y(), cell.z())) {
-      return Optional.empty();
+      return holdsOldSource(rules, cell, original)
+          ? Optional.of(new SourceGuard(cell, WaterBodies.SOURCE))
+          : Optional.empty();
     }
     if (claim.isPresent() && !flows(captured)) {
       return Optional.of(new SourceGuard(cell, captured, true));
@@ -1032,14 +1060,16 @@ final class SolveHistory {
         if (currentWrites != null && currentWrites.contains(y)) {
           continue;
         }
-        // A structure holds this cell, so putting the original back would take its block. The entry
-        // stays as it is, which keeps the saved original until the structure gives the cell back or
-        // the block is gone without a claim.
-        if (held(rules, x, y, z)) {
-          continue;
-        }
         var original = column.original(y);
         var cell = Cell.fromWorldCoordinates(x, y, z);
+        // A structure holds this cell, so putting the original back would take its block. The entry
+        // stays as it is, which keeps the saved original until the structure gives the cell back or
+        // the block is gone without a claim. Old water in a spill still goes, where air is what
+        // goes back.
+        if (held(rules, x, y, z)) {
+          clearOldSource(rules, cell, original, previous).ifPresent(restorations::add);
+          continue;
+        }
         var captured = asRecorded(rules, cell, original, state(x, y, z), previous.getValue());
         // A structure that gives the cell back restores the block it claims, in the plan that
         // replaces its own block. Where that is not this element's original, only a restoration
