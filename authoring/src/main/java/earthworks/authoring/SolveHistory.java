@@ -371,7 +371,8 @@ final class SolveHistory {
     acceptedWrites.forEach((cell, write) -> {
       boolean wasEmpty =
           Ground.air(write.target().block()) || Ground.air(write.witnessed().block());
-      if (wasEmpty && waterLevel(cell) > RunningWater.SOURCE) {
+      // The block comes first: the state of a structure's block is no input of a dry solve.
+      if (wasEmpty && showsWater(cell) && waterLevel(cell) > RunningWater.SOURCE) {
         flowing.add(cell);
       }
     });
@@ -380,6 +381,14 @@ final class SolveHistory {
             flowing,
             cell -> isClaimed(spills.getOrDefault(key(cell.x(), cell.z()), List.of()), cell.y()),
             this::waterLevel);
+  }
+
+  private boolean showsWater(Cell cell) {
+    try {
+      return WaterBodies.SOURCE.block().equals(job.block(cell.x(), cell.y(), cell.z()));
+    } catch (IllegalStateException unknown) {
+      return false;
+    }
   }
 
   /// The water level that the capture shows at a cell, where a block that holds a source counts as

@@ -576,6 +576,29 @@ final class RunningSpillsTest {
     }
   }
 
+  /// A door of the structure stands where the chamber that was given up had been dug. Without
+  /// water, its state has no part in the solve.
+  @Test
+  void aSolveWithoutWaterReadsNoStateOfTheStructuresBlock() throws Exception {
+    var lock = new Lock();
+    var cell = new Position(7, 4, 5);
+    var door = new BlockState("minecraft:iron_door", Map.of("half", "lower", "open", "false"));
+    lock.held.put(cell, intact(4));
+    lock.fit();
+    run(solve());
+    world.captureState(cell, door);
+    run(solve());
+    lock.hasChamber = false;
+    lock.fit();
+    run(solve());
+    world.captureState(cell, door);
+    world.forgetStateReads();
+
+    solve();
+
+    assertTrue(!world.exactStateReads().contains(cell));
+  }
+
   @Nested
   class OtherWater {
     @Test
