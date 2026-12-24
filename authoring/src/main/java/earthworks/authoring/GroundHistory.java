@@ -326,7 +326,9 @@ public final class GroundHistory {
   /// another block has taken the cell of the leaf under it, it stays owed until the leaf is back.
   ///
   /// One half of a two-block plant cannot stand while the structure still covers the other. Its
-  /// cell becomes air and stays tracked, and both halves come back once neither is covered.
+  /// cell becomes air and stays tracked, and both halves come back once neither is covered. A
+  /// plant's cell is owed: natural ground that later fills it is left alone, and a write there
+  /// still has the plant as its original. Any other block there stops the solve.
   ///
   /// @return the restorations and source guards for the solved payload
   /// @throws Refusal if a vacated cell may not be restored, or changed since the saved solution was
@@ -347,10 +349,11 @@ public final class GroundHistory {
   /// and each vacated cell that the history still tracks is given back. Either carries the block
   /// saved from before the structure first wrote there.
   ///
-  /// A vacated cell is not claimed once it has left the history or shows its original, or while its
-  /// record waits. A cell that [#finish()] left empty is claimed as owed
-  /// ([Formation.Holding#OWED]): the earthwork plans it as air, and saves air as its own original
-  /// if it starts to track the cell.
+  /// A vacated cell is not claimed once it has left the history or shows its original, while its
+  /// record waits, or once natural ground fills an owed plant there. A cell that [#finish()] left
+  /// empty is claimed as owed ([Formation.Holding#OWED]): the earthwork plans it as air, and saves
+  /// air as its own original if it starts to track the cell. Half of a two-block plant is the
+  /// exception, which the earthwork surveys and saves as the plant.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
@@ -367,6 +370,8 @@ public final class GroundHistory {
       var original = history.originalState(rules, cell);
       if (writes.containsKey(cell)) {
         formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
+      } else if (history.isFilled(cell)) {
+        continue;
       } else if (history.isOwed(cell)) {
         formation.owe(cell.x(), cell.z(), cell.y(), cell.y(), original);
       } else {
@@ -450,14 +455,15 @@ public final class GroundHistory {
     var restorations = new ArrayList<Restoration>();
     for (var cell : retired) {
       var original = cell.original();
-      if (unheld.contains(cell.cell())) {
-        history.owe(cell.cell());
-        original = AIR;
-        if (Ground.air(cell.predecessor().block())) {
-          continue;
+      boolean isUnheld = unheld.contains(cell.cell());
+      if (isUnheld || isLoneHalf(cell.cell(), original, planned)) {
+        // A plant's lone half is owed like a block that nothing would hold, so that ground put
+        // there is no change to stop at. A door's stays a write of air.
+        if (isUnheld || GroundCover.halfOfPlant(original)) {
+          history.owe(cell.cell());
+        } else {
+          history.record(rules, cell.cell(), AIR);
         }
-      } else if (isLoneHalf(cell.cell(), original, planned)) {
-        history.record(rules, cell.cell(), AIR);
         original = AIR;
         if (Ground.air(cell.predecessor().block())) {
           continue;

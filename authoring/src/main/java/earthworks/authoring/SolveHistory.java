@@ -88,6 +88,9 @@ final class SolveHistory {
   // Records taken out of the history until a capture settles them: a dependent's pending
   // restorations, and an earthwork's records of blocks that a structure has yet to give back.
   private final Map<Cell, Waiting> waiting = new HashMap<>();
+  // The cells of a dependent's owed plants that natural ground has filled. This solve leaves them
+  // alone, but their records stay, so that a write there keeps the plant as the original.
+  private final Set<Cell> filled = new HashSet<>();
   // The accepted record of each tracked cell, apart from what this solve writes over it.
   private final Map<Cell, Write> acceptedWrites = new HashMap<>();
 
@@ -268,6 +271,11 @@ final class SolveHistory {
   /// stays in the history while it shows air, and any block that came since makes it wait. The
   /// record then forgets the block it saw when it was owed, so that the same block coming back is
   /// not taken for a plan that has yet to run.
+  ///
+  /// An owed half of a two-block plant differs in two ways. Natural ground there is left alone as
+  /// well, but the record stays in the history ([#isFilled]), so that a write there still has the
+  /// plant as its original. And while the accepted solution wrote over the other half, any other
+  /// block keeps the record in place too, where the solve stops at it as at a written cell.
   void judgePendingRestorations(HistoryRules rules) {
     var columns = acceptedOriginals.columns.entrySet().iterator();
     while (columns.hasNext()) {
@@ -294,6 +302,16 @@ final class SolveHistory {
               || owed && Ground.air(captured.block())) {
             continue;
           }
+          if (owed && GroundCover.halfOfPlant(original)) {
+            if (cutAllows(rules, captured.block())) {
+              previous.setValue(owedRecord(CLEAR));
+              filled.add(cell);
+              continue;
+            }
+            if (isOtherHalfWritten(column, cell, original)) {
+              continue;
+            }
+          }
           if (owed || !cutAllows(rules, captured.block())) {
             waiting.put(cell, new Waiting(column, owed ? owedRecord(CLEAR) : record));
           }
@@ -304,6 +322,22 @@ final class SolveHistory {
         columns.remove();
       }
     }
+  }
+
+  /// Whether the accepted record at the other half of a plant is a write, and no restoration or
+  /// owed cell: the structure still covers that half.
+  private static boolean isOtherHalfWritten(
+      IntactGround.Column column, Cell cell, BlockState half) {
+    var other = GroundHistory.otherHalf(cell, half).orElseThrow();
+    var record = column.writes().get(other.y());
+    return record != null
+        && !isMarkedOwed(record)
+        && !record.target().equals(column.original(other.y()));
+  }
+
+  /// Whether [#judgePendingRestorations] found natural ground over an owed plant here.
+  boolean isFilled(Cell cell) {
+    return filled.contains(cell);
   }
 
   /// A restoration records the original as its target over another block. A write of the original
@@ -1127,6 +1161,9 @@ final class SolveHistory {
         }
         var original = column.original(y);
         var cell = Cell.fromWorldCoordinates(x, y, z);
+        if (filled.contains(cell)) {
+          continue;
+        }
         // A structure holds this cell, so putting the original back would take its block. The entry
         // stays as it is, which keeps the saved original until the structure gives the cell back or
         // the block is gone without a claim. Old water in a spill still goes, where air is what
@@ -1341,10 +1378,12 @@ final class SolveHistory {
     throw undecided ? explainLostEvidence(changed) : changed;
   }
 
-  /// Whether the captured state is one that history records, or cover that [#isNewCover] accepts.
+  /// Whether the captured state is one that history records, ground over an owed plant, or cover
+  /// that [#isNewCover] accepts.
   private boolean isAccounted(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     return isRecorded(rules, cell, original, captured, previous)
+        || filled.contains(cell)
         || isNewCover(rules, cell, original, captured, previous)
         || keepsRecordWhileEmpty(rules, cell, original, captured, previous);
   }

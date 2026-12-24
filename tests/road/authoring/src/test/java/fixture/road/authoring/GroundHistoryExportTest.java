@@ -43,6 +43,7 @@ import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// The exported ground history, used from another module on a structure of the dependent's own
@@ -1087,7 +1088,7 @@ final class GroundHistoryExportTest {
     }
 
     @Test
-    void halfThatStaysVacantUntilItsPartnerIsUncoveredIsStillGivenBack() {
+    void halfThatStaysVacantUntilItsPartnerIsUncoveredIsOwed() {
       var lower = new Position(5, -60, 6);
       var upper = new Position(5, -59, 6);
       world.put(lower, tallGrass("lower"));
@@ -1100,7 +1101,7 @@ final class GroundHistoryExportTest {
 
       assertEquals(
           List.of(
-              claim(lower, tallGrass("lower"), Formation.Holding.GIVING_BACK),
+              claim(lower, tallGrass("lower"), Formation.Holding.OWED),
               claim(upper, tallGrass("upper"), Formation.Holding.HELD)),
           claimed);
     }
@@ -1900,25 +1901,6 @@ final class GroundHistoryExportTest {
       assertEquals(1, accept(BRICKS, LOWER).sourceGuards().size());
     }
 
-    /// The air in the lower half's cell is a write of the structure's, unlike a forgotten leaf, so
-    /// an earthwork that fills the cell stops the next solve.
-    @Test
-    void groundPutOnTheAirThatStandsForALoneHalfStops() {
-      var lower = new Position(5, -60, 6);
-      var upper = new Position(5, -59, 6);
-      world.put(lower, tallGrass("lower"));
-      world.put(upper, tallGrass("upper"));
-      apply(accept(BRICKS, lower, upper), BRICKS);
-      apply(accept(BRICKS, upper), BRICKS);
-      world.put(lower, DIRT);
-      var history = open();
-      history.write(upper, BRICKS);
-
-      var stop = refusal(history::finish);
-
-      assertTrue(stop.reason().startsWith("This block changed"), stop::reason);
-    }
-
     @Test
     void structureRaisedOffAPlantLeavesAirAndGivesBothHalvesBackLater() {
       plant();
@@ -1972,22 +1954,185 @@ final class GroundHistoryExportTest {
       assertEquals(List.of(new Restoration(LOWER, BRICKS, AIR)), around.restorations());
     }
 
-    /// The store records this half's air as it records an authored write of air, so it stays a
-    /// write.
-    @Test
-    void loneHalfThatGroundFilledStillStops() {
-      plant();
+    private static final Position BELOW = new Position(5, -61, 6);
+
+    private static BlockState half(String block, String half) {
+      return new BlockState(block, Map.of("half", half));
+    }
+
+    /// Covers both halves of a plant and then moves one block up or down, so that one half is left
+    /// alone beside a brick. The plan has run. Returns the cell of that half.
+    private Position moveOffOneHalf(String block, boolean up) {
+      world.put(LOWER, half(block, "lower"));
+      world.put(UPPER, half(block, "upper"));
       apply(accept(BRICKS, LOWER, UPPER), BRICKS);
-      apply(accept(BRICKS, UPPER, ABOVE), BRICKS);
-      world.put(LOWER, DIRT);
+      apply(accept(BRICKS, moved(up)), BRICKS);
+      return up ? LOWER : UPPER;
+    }
+
+    private static Position[] moved(boolean up) {
+      return up ? new Position[] {UPPER, ABOVE} : new Position[] {BELOW, LOWER};
+    }
+
+    /// The history of a solve for the structure where it now stands.
+    private GroundHistory stayingMoved(boolean up) {
       var history = open();
+      for (var cell : moved(up)) {
+        history.write(cell, BRICKS);
+      }
+      return history;
+    }
 
-      var stop = refusal(history::finish);
+    /// Both halves of the plant as a solve that lets the whole structure go puts them back.
+    private void assertPlantComesBack(String block) {
+      var back = new HashMap<Position, BlockState>();
+      for (var restoration : accept(BRICKS, EAST).restorations()) {
+        back.put(restoration.cell(), restoration.original());
+      }
 
-      assertEquals(new Box(LOWER, LOWER), stop.box());
+      assertEquals(half(block, "lower"), back.get(LOWER));
+      assertEquals(half(block, "upper"), back.get(UPPER));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+      "minecraft:tall_grass, true",
+      "minecraft:tall_grass, false",
+      "minecraft:peony, true",
+      "minecraft:peony, false"
+    })
+    void groundOverALoneHalfIsLeftAlone(String block, boolean up) {
+      var freed = moveOffOneHalf(block, up);
+      world.put(freed, DIRT);
+
+      for (int solve = 0; solve < 3; solve++) {
+        var history = stayingMoved(up);
+        assertEquals(List.of(), accept(history).restorations());
+        assertTrue(claims(history).stream().noneMatch(claim -> claim.fromY() == freed.y()));
+      }
+
+      world.put(freed, AIR);
+      assertPlantComesBack(block);
+    }
+
+    @Test
+    void groundThatTheSiteListsCountsOverALoneHalf() {
+      siteNatural.add("minecraft:moss_block");
+      var freed = moveOffOneHalf("minecraft:tall_grass", true);
+      world.put(freed, state("minecraft:moss_block"));
+
+      assertEquals(List.of(), accept(stayingMoved(true)).restorations());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+      "minecraft:oak_planks, true",
+      "minecraft:oak_planks, false",
+      "minecraft:water, true",
+      "minecraft:water, false"
+    })
+    void anythingElseOverALoneHalfStops(String block, boolean up) {
+      var freed = moveOffOneHalf("minecraft:tall_grass", up);
+      world.put(freed, state(block));
+      var staying = stayingMoved(up);
+      var going = open();
+
+      for (var history : List.of(staying, going)) {
+        var stop = refusal(history::finish);
+        assertEquals(new Box(freed, freed), stop.box());
+        assertTrue(
+            stop.reason().startsWith("This block changed since the Saved solution was accepted."),
+            stop.reason());
+      }
+    }
+
+    /// The earthwork that filled the cell may be gone by the time the structure comes back, so the
+    /// structure's own saved ground has to hold the plant.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void structureThatMovesBackOverAFilledHalfStillHasThePlant(boolean up) {
+      var freed = moveOffOneHalf("minecraft:tall_grass", up);
+      world.put(freed, DIRT);
+      accept(stayingMoved(up));
+
+      var back = accept(BRICKS, LOWER, UPPER);
+      apply(back, BRICKS);
+
+      assertTrue(back.sourceGuards().contains(new SourceGuard(freed, DIRT)), back::toString);
+      assertPlantComesBack("minecraft:tall_grass");
+    }
+
+    /// The same where the solve that moves it back is the first to see the ground.
+    @Test
+    void structureThatMovesBackAtOnceOverAFilledHalfStillHasThePlant() {
+      var freed = moveOffOneHalf("minecraft:tall_grass", true);
+      world.put(freed, DIRT);
+
+      apply(accept(BRICKS, LOWER, UPPER), BRICKS);
+
+      assertPlantComesBack("minecraft:tall_grass");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void filledHalfStaysWhileTheRestOfTheStructureGoes(boolean up) {
+      var freed = moveOffOneHalf("minecraft:tall_grass", up);
+      var other = up ? UPPER : LOWER;
+      world.put(freed, DIRT);
+
+      var gone = accept(BRICKS, EAST);
+      apply(gone, BRICKS);
+
+      var written = gone.restorations().stream().map(Restoration::cell).toList();
+      assertFalse(written.contains(freed), written::toString);
       assertTrue(
-          stop.reason().startsWith("This block changed since the Saved solution was accepted."),
-          stop.reason());
+          gone.restorations().contains(new Restoration(other, BRICKS, AIR)), written::toString);
+
+      world.put(freed, AIR);
+      assertPlantComesBack("minecraft:tall_grass");
+    }
+
+    /// Soil and a plant that nothing holds up are owed together. No half is covered, so a built
+    /// block leaves the record waiting, as at any owed cell.
+    @Test
+    void builtBlockOverAnOwedPlantThatNoStructureCoversStopsNothing() {
+      world.put(BELOW, leafState("minecraft:oak_leaves"));
+      world.put(LOWER, tallGrass("lower"));
+      world.put(UPPER, tallGrass("upper"));
+      apply(accept(BRICKS, BELOW, LOWER, UPPER), BRICKS);
+      apply(accept(BRICKS, EAST), BRICKS);
+      world.put(LOWER, PLANKS);
+
+      assertEquals(List.of(), accept(BRICKS, EAST).restorations());
+    }
+
+    /// A door has two halves and is no plant: its lone half stays a write of air, given back.
+    @Test
+    void loneDoorHalfIsGivenBackAndStopsAtGround() {
+      var upperDoor = with(DOOR, "half", "upper");
+      world.put(LOWER, DOOR);
+      world.put(UPPER, upperDoor);
+      var covering = open(DOOR.block());
+      covering.write(LOWER, BRICKS);
+      covering.write(UPPER, BRICKS);
+      apply(accept(covering), BRICKS);
+      var raised = open(DOOR.block());
+      raised.write(UPPER, BRICKS);
+      raised.write(ABOVE, BRICKS);
+      apply(accept(raised), BRICKS);
+
+      var staying = open(DOOR.block());
+      staying.write(UPPER, BRICKS);
+      staying.write(ABOVE, BRICKS);
+      staying.finish();
+      assertTrue(
+          claims(staying).contains(claim(LOWER, DOOR, Formation.Holding.GIVING_BACK)),
+          () -> claims(staying).toString());
+
+      world.put(LOWER, DIRT);
+      var filled = open(DOOR.block());
+      var stop = refusal(filled::finish);
+      assertEquals(new Box(LOWER, LOWER), stop.box());
     }
 
     @Test
