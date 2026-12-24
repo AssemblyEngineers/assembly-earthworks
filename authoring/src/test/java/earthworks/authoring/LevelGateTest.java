@@ -45,6 +45,8 @@ final class LevelGateTest {
     private final int width;
     // Sealed cells under the gate, which a lower pool below the upper one needs.
     private boolean hasSill;
+    // One cell under the gate, which the structure seals first or keeps open.
+    private String floor = "";
 
     private Lock(String kind, int width) {
       this.kind = kind;
@@ -74,13 +76,24 @@ final class LevelGateTest {
       for (int x = 5; x < 5 + width; x++) {
         for (int z = 4; z <= 6; z++) {
           switch (kind) {
-            case "clearance" -> formation.column(x, z, 3, 3);
+            case "clearance" -> {
+              int bed = floor.equals("open") ? 2 : 3;
+              formation.column(x, z, bed, 6 - bed);
+            }
             case "walkway" -> formation.column(x, z, 7, 2).opening(x, z, 4, 5);
             case "over a hole" -> formation.column(x, z, 2, 3);
             default -> {}
           }
           if (kind.equals("sill not yet built")) {
             formation.hold(x, z, 3, 3, AIR).seal(x, z, 3, 3);
+          }
+          if (floor.equals("sealed")) {
+            var original = originalState(CapturedWorld.intactBlock(3));
+            formation.hold(x, z, 3, 3, original).seal(x, z, 3, 3);
+          }
+          if (floor.equals("open")) {
+            var original = originalState(CapturedWorld.intactBlock(3));
+            formation.hold(x, z, 3, 3, original).spill(x, z, 3, 3);
           }
           if (hasSill) {
             for (int y = 2; y <= 3; y++) {
@@ -322,6 +335,26 @@ final class LevelGateTest {
     void sourcesOverAHoleAreCleared() throws Exception {
       var lock = built("over a hole", 1);
       lock.fill(WaterBodies.SOURCE);
+
+      var changes = lock.design(5, 5);
+
+      assertCleared(changes, lock.gate());
+    }
+
+    /// The structure keeps the cell under the gate open, so what stands there now holds nothing up.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSpillUnderTheGateIsNoFloor(boolean isBuiltSill) throws Exception {
+      var lock = new Lock("clearance", 1);
+      lock.floor = isBuiltSill ? "sealed" : "";
+      lock.design(5, 5);
+      if (isBuiltSill) {
+        for (int z = 4; z <= 6; z++) {
+          lock.show(new Position(5, 3, z), "minecraft:stone_bricks");
+        }
+      }
+      lock.letTheWaterIn();
+      lock.floor = "open";
 
       var changes = lock.design(5, 5);
 
