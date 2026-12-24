@@ -2490,8 +2490,9 @@ def verify_leaf_of_a_felled_tree(runtime, target, road_jar):
 def verify_leaf_of_a_lone_structure(runtime, target, road_jar):
     """A structure with no earthwork under it covers a leaf and moves off.
 
-    The leaf comes back while its tree stands, and is air where somebody else has felled the tree. A
-    vine that the same person left on that leaf alone then has no support, and blocks the plan.
+    The leaf comes back while its tree stands, and is air where somebody else has felled the tree.
+    Where the same person left a vine on that leaf alone, air there would strand the vine, so the
+    leaf goes back and the plan refuses it as one that would decay.
     """
     leaf = (10, -57, 6)
     plain = oak_beside(11, 6)
@@ -2501,7 +2502,7 @@ def verify_leaf_of_a_lone_structure(runtime, target, road_jar):
     cases = (
         ("comes back while its tree stands", vined, {}, crown_leaf(1), ()),
         ("is air once its tree is felled", plain, felled, AIR, ()),
-        ("leaves a vine on nothing", vined, felled, AIR, (("AE4090", "abutment"),)),
+        ("goes back under a vine", vined, felled, crown_leaf(7), (("AE4161", "abutment"),)),
     )
     for label, tree, felling, left, findings in cases:
         with tempfile.TemporaryDirectory() as tmp:
