@@ -423,9 +423,6 @@ final class WaterBodies {
       if (footprint.get(adjacent)) {
         continue;
       }
-      if (isBedColumn(adjacent)) {
-        throw overlap(body, bodyByBedColumn[adjacent], adjacent);
-      }
       if (!isBankOf(adjacent, body)) {
         addBank(adjacent, body);
       }
@@ -584,7 +581,8 @@ final class WaterBodies {
   /// Joins contiguous natural faces whose material differs from the specified shore material.
   ///
   /// Gaps and cells already lined end a run. Gaps are left open for containment to reject: lining
-  /// may replace an existing face but may not build a missing bank. A spill cell is left as it is.
+  /// may replace an existing face but may not build a missing bank. A spill cell is left as it is,
+  /// and so is the cell directly over one where the shore would fall.
   ///
   /// A bed on a structure's footing is the exception. The shore goes into its sealing cells, from
   /// the ground up to the bed, as into any cell that a structure holds, and its blocks win there.
@@ -631,7 +629,30 @@ final class WaterBodies {
         isKnownSealingBlock(block)
             ? !block.equals(body.shore.block())
             : isBed && surveyedGround.sealed(column, y);
-    return isLined ? body.shore : null;
+    // A shore that falls would drop into a spill right under it.
+    boolean staysBare = falls(body.shore.block()) && surveyedGround.keptOpen(column, y - 1);
+    return isLined && !staysBare ? body.shore : null;
+  }
+
+  /// The stop for a falling shore that would stand on a spill, or null where no bank lining with
+  /// one reaches the cell.
+  Refusal shoreOverSpill(int column, int y, Name spill) {
+    Body body = isBankColumn(column) ? bankLining(column, y) : null;
+    if (body == null || !falls(body.shore.block())) {
+      return null;
+    }
+    return surveyedGround
+        .stop(
+            "The shore "
+                + body.shore.block()
+                + " for "
+                + body.name.text()
+                + " would fall into the spill of "
+                + spill.text()
+                + " under it.",
+            column,
+            y)
+        .at(body.subject("shore"));
   }
 
   /// The first body in Landforms to fit whose bank lining reaches this cell: from just above its
@@ -690,7 +711,7 @@ final class WaterBodies {
     return reconstructedCells[column][y - surveyedGround.minY];
   }
 
-  private static boolean falls(String id) {
+  static boolean falls(String id) {
     return id.equals("minecraft:sand")
         || id.equals("minecraft:red_sand")
         || id.equals("minecraft:gravel");

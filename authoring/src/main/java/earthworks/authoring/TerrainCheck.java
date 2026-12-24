@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Rational;
 
 /// Reconstructs terrain from final operations using constraints frozen before grading.
@@ -109,6 +110,8 @@ final class TerrainCheck {
           "An opening clear is outside its opening.");
     }
     applyPlantings(reconstructedCells, vegetation.plantings());
+    // Ahead of containment, which would report falling ground over a spill as a gap in the bank.
+    verifyNothingFallsIntoSpills(reconstructedCells);
 
     if (water != null) {
       water.verify(reconstructedCells, edits.sources(), biomes);
@@ -123,6 +126,39 @@ final class TerrainCheck {
     }
     verifySoil(finalTopY, reconstructedCells, soilCheckColumns);
     return exact;
+  }
+
+  /// A spill holds nothing up, so no block that falls may end up directly over one. Where a
+  /// structure holds the cell above, its own block goes there.
+  private void verifyNothingFallsIntoSpills(String[][] reconstructedCells) {
+    var claims = surveyedGround.claims;
+    if (!claims.hasSpills()) {
+      return;
+    }
+    for (int column = 0; column < surveyedGround.columnCount; column++) {
+      int x = surveyedGround.worldX[column];
+      int z = surveyedGround.worldZ[column];
+      for (int offset = 1; offset < reconstructedCells[column].length; offset++) {
+        int y = surveyedGround.minY + offset;
+        String block = reconstructedCells[column][offset];
+        if (!WaterBodies.falls(block)
+            || !surveyedGround.keptOpen(column, y - 1)
+            || claims.holds(x, y, z)) {
+          continue;
+        }
+        Name spill = claims.spillFormation(x, y - 1, z);
+        var shore = water == null ? null : water.shoreOverSpill(column, y, spill);
+        if (shore != null) {
+          throw shore;
+        }
+        throw surveyedGround
+            .stop(
+                "The " + block + " over a spill of " + spill.text() + " would fall into it.",
+                column,
+                y)
+            .at(surveyedGround.subject("fits"));
+      }
+    }
   }
 
   /// Tracks ownership across all writes, including restorations added after the terrain replay.

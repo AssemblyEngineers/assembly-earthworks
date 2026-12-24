@@ -146,4 +146,17 @@ final class ClaimColumnTest {
 
     assertEquals(Optional.of(new ClaimColumn.Conflict(4, DIRT)), conflict);
   }
+
+  @Test
+  void aLaterHoldThatReachesBelowASpillLeavesTheSpillWhereItWas() {
+    add(3, 4, false);
+    column.spill(3, 4);
+
+    add(1, 6, false);
+
+    assertRuns(
+        run(1, 2, false),
+        new Formation.Claim(0, 0, 3, 4, AIR, HELD, false, true),
+        run(5, 6, false));
+  }
 }
