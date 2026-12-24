@@ -545,6 +545,20 @@ final class GroundHistoryExportTest {
       assertEquals(claimsAfter(covered), claims(history));
     }
 
+    /// The first leaf's one way to the log is the second, which stays empty.
+    @Test
+    void leafIsNotHeldThroughAnOwedCellThatMayNoLongerBeWritten() {
+      world.put(covered, leaf(false));
+      grow();
+      apply(accept(BRICKS, covered, beside), BRICKS);
+      world.put(trunk, AIR);
+      apply(accept(movedOff()), BRICKS);
+      world.put(trunk, TRUNK);
+      protections.add(new Box(beside, beside));
+
+      assertEquals(List.of(), movedOff().finish().restorations());
+    }
+
     @Test
     void snowAndVinesThatOnlyTheLeafHeldWaitForItToo() {
       var below = new Position(4, -60, 6);
