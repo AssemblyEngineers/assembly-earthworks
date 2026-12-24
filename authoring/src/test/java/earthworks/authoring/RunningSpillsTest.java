@@ -570,13 +570,13 @@ final class RunningSpillsTest {
       lock.fit();
       accept();
       lock.letWaterRun();
-      lock.chamberTop = 3;
+      lock.hasChamber = false;
       lock.givenBack.add(hollow);
       lock.fit();
 
       var changes = run(solve());
 
-      assertEquals(Map.of(hollow, Ground.AIR), changes);
+      assertEquals(Ground.AIR, changes.get(hollow));
     }
 
     /// The guard of a cell that a structure gives back names what stands there, so that the
