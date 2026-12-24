@@ -279,7 +279,7 @@ final class SolveHistory {
         var cell = new Cell(x, z, previous.getKey());
         var original = column.original(cell.y());
         var record = previous.getValue();
-        boolean owed = isOwed(record);
+        boolean owed = isMarkedOwed(record);
         if (!owed && !isPendingRestoration(rules, original, record)) {
           continue;
         }
@@ -390,7 +390,7 @@ final class SolveHistory {
   /// still clears or fills the cell would remove what was planted there.
   ///
   /// Nothing shows that a plan ran. So air where a plant was does not release the cell: its record
-  /// stays ([#isStillOwed]).
+  /// stays ([#keepsRecordWhileEmpty]).
   private boolean isChangeOfNature(
       IntactGround.Column column, List<Formation.Claim> inColumn, Cell cell) {
     var original = column.original(cell.y());
@@ -693,19 +693,22 @@ final class SolveHistory {
     return new Write(CLEAR, witnessed, Optional.of(CLEAR));
   }
 
-  /// Whether the history still owes a cell the original that [#owe] kept.
+  /// Whether the record of a cell carries the mark of [#owe]. Only a dependent's history makes such
+  /// a record.
   boolean isOwed(Cell cell) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    return column != null && isOwed(column.writes().get(cell.y()));
+    return column != null && isMarkedOwed(column.writes().get(cell.y()));
   }
 
-  private static boolean isOwed(Write write) {
-    return write != null && CLEAR.equals(write.target()) && write.applied().isPresent();
+  /// Whether the record carries the mark of [#owe]: a dependent left its cell empty, such as for a
+  /// leaf that nothing would hold, and still owes it the saved original.
+  private static boolean isMarkedOwed(Write record) {
+    return record != null && CLEAR.equals(record.target()) && record.applied().isPresent();
   }
 
-  /// Whether a cell that history owes a block still shows the air that it was left with.
-  private static boolean isStillEmpty(Write write, BlockState captured) {
-    return isOwed(write) && Ground.air(captured.block());
+  /// Whether the record is one that [#owe] marked and its cell still shows the air left there.
+  private static boolean isMarkedOwedAndEmpty(Write record, BlockState captured) {
+    return isMarkedOwed(record) && Ground.air(captured.block());
   }
 
   /// The state that history records for an authored write, which for a bare block is the registry's
@@ -1041,7 +1044,7 @@ final class SolveHistory {
         }
         // A cell that only waits needs no permission, and may be outside the Areas by now. An
         // owed one that is empty is such a cell: its dependent asks before it writes there.
-        if (isWritten && !isStillEmpty(previous.getValue(), captured)) {
+        if (isWritten && !isMarkedOwedAndEmpty(previous.getValue(), captured)) {
           rules.verifyPermission(x, y, z);
         }
         verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
@@ -1219,14 +1222,15 @@ final class SolveHistory {
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     return isRecorded(rules, cell, original, captured, previous)
         || isNewCover(rules, cell, original, captured, previous)
-        || isStillOwed(rules, cell, original, captured, previous);
+        || keepsRecordWhileEmpty(rules, cell, original, captured, previous);
   }
 
   /// Whether a cell that first held a plant, or part of a tree, is empty and keeps its record: what
   /// stood there first may not be back, and comes back when the design lets go. Nothing shows that
   /// a plan ran, so a plant also comes back where a player picked it. A plant too many can be
-  /// picked again, while one that is forgotten is lost.
-  private static boolean isStillOwed(
+  /// picked again, while one that is forgotten is lost. This is about any record, an earthwork's
+  /// included, and does not ask for the mark of [#owe].
+  private static boolean keepsRecordWhileEmpty(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     if (previous == null
         || !Ground.air(captured.block())
