@@ -82,7 +82,8 @@ final class SolveHistory {
   // Cells that this solve empties, or leaves empty, in place of a part of a plant that could not
   // stand beside a structure.
   private final Set<Cell> heldBack = new HashSet<>();
-  // Records taken out of the history until a capture settles them. Only a dependent's has any.
+  // Records taken out of the history until a capture settles them: a dependent's pending
+  // restorations, and an earthwork's records of blocks that a structure has yet to give back.
   private final Map<Cell, Waiting> waiting = new HashMap<>();
   // The accepted record of each tracked cell, apart from what this solve writes over it.
   private final Map<Cell, Write> acceptedWrites = new HashMap<>();
@@ -462,6 +463,13 @@ final class SolveHistory {
         });
   }
 
+  /// What a cell held before this element first wrote there, also where its record waits and the
+  /// rest of this solve treats the cell as one that it never wrote.
+  BlockState rememberedState(HistoryRules rules, Cell cell) {
+    var waits = waiting.get(cell);
+    return waits != null ? waits.column().original(cell.y()) : originalState(rules, cell);
+  }
+
   private static BlockState claimedOr(
       HistoryRules rules, Cell cell, Supplier<BlockState> captured) {
     return rules
@@ -698,6 +706,12 @@ final class SolveHistory {
   boolean isOwed(Cell cell) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
     return column != null && isMarkedOwed(column.writes().get(cell.y()));
+  }
+
+  /// Whether the accepted history had the mark of [#owe] on a cell, whatever this solve has
+  /// recorded there since.
+  boolean wasOwed(Cell cell) {
+    return isMarkedOwed(acceptedWrites.get(cell));
   }
 
   /// Whether the record carries the mark of [#owe]: a dependent left its cell empty, such as for a
@@ -1032,6 +1046,9 @@ final class SolveHistory {
         // here puts the original back, even over a cell that shows it now.
         var claim = rules.claim(x, y, z);
         if (isReleased(rules, claim, original, captured)) {
+          if (awaitsGiveBack(rules, claim, original, captured)) {
+            waiting.put(cell, new Waiting(column, previous.getValue()));
+          }
           writes.remove();
           continue;
         }
@@ -1077,6 +1094,21 @@ final class SolveHistory {
         : isOriginal(rules, original, captured);
   }
 
+  /// Whether a record that a give-back releases must be remembered for now. The structure's plan
+  /// has yet to put the block back, and the structure may come to owe it instead, when this element
+  /// is again the one that has to restore it. Such a record waits out of the history, as if it were
+  /// gone, until the capture shows the block. A block that is never owed needs no memory.
+  private static boolean awaitsGiveBack(
+      HistoryRules rules,
+      Optional<ClaimColumn.Span> claim,
+      BlockState original,
+      BlockState captured) {
+    return claim.isPresent()
+        && claim.get().holding() == Formation.Holding.GIVING_BACK
+        && GroundHistory.mayBeOwed(original)
+        && !isOriginal(rules, original, captured);
+  }
+
   /// Whether air stays in the cell by itself: no structure is about to write its own original
   /// there.
   private static boolean isLeftEmpty(Optional<ClaimColumn.Span> claim, BlockState captured) {
@@ -1106,7 +1138,7 @@ final class SolveHistory {
     var captured = asRecorded(rules, cell, original, found, previous);
     verifyPredecessor(rules, x, y, z, original, captured, previous);
     if (previous == null) {
-      column = column.withOriginal(rules.minY(), y, owedTo(rules, cell).orElse(original));
+      column = column.withOriginal(rules.minY(), y, original);
       acceptedOriginals.columns.put(columnKey, column);
     }
     var witnessed = captured;
@@ -1117,43 +1149,6 @@ final class SolveHistory {
     }
     column.writes().put(y, new Write(target, witnessed));
     return witnessed;
-  }
-
-  /// The block that a structure still owes a cell, for an element that starts to track the cell to
-  /// save as its original: what comes into the cell keeps the structure from putting that block
-  /// back. A leaf that nothing would hold at this moment is left out. The element would have to
-  /// write it back once it lets the cell go, and the Engine refuses a leaf that decays.
-  private Optional<BlockState> owedTo(HistoryRules rules, Cell cell) {
-    return rules
-        .claim(cell.x(), cell.y(), cell.z())
-        .filter(span -> span.holding() == Formation.Holding.OWED)
-        .map(ClaimColumn.Span::original)
-        .filter(owed -> !Forest.needsALog(owed) || wouldHoldALeaf(rules, cell));
-  }
-
-  /// Whether a log would hold a leaf at this cell among the originals: each tracked cell as saved,
-  /// each other claimed one as its claim names it, owed or not, and the rest as captured.
-  private boolean wouldHoldALeaf(HistoryRules rules, Cell cell) {
-    return Forest.support(
-            new Forest.ForestCell(cell.x(), cell.y(), cell.z()),
-            next -> blockAmongOriginals(rules, next))
-        .isHeld();
-  }
-
-  /// Null where the capture misses the cell, which says nothing about a log there.
-  private String blockAmongOriginals(HistoryRules rules, Forest.ForestCell at) {
-    var original =
-        acceptedOriginals
-            .saved(at.x(), at.y(), at.z())
-            .or(() -> rules.claim(at.x(), at.y(), at.z()).map(ClaimColumn.Span::original));
-    if (original.isPresent()) {
-      return original.get().block();
-    }
-    try {
-      return job.block(at.x(), at.y(), at.z());
-    } catch (IllegalStateException unknown) {
-      return null;
-    }
   }
 
   /// What stood in a held cell before the structure's block. The claim's original is what the

@@ -16,7 +16,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.authoring.api.StoreFile;
@@ -315,9 +317,13 @@ public final class GroundHistory {
   /// on to nothing else. Each cell is left empty and keeps its saved original, and the first solve
   /// that finds something to hold the block puts it back.
   ///
-  /// The leaf goes back all the same where this structure's block there is a log and air in its
-  /// place would strand a leaf that the log holds now. The Engine refuses that plan too, and a log
-  /// that another element gives back in the same plan, which this history cannot see, holds both.
+  /// Such a block goes back all the same where air in its place would strand something that stands
+  /// now: a leaf that a log there holds, a vine or lichen on the block, or a plant or snow on it or
+  /// hanging from it. The Engine refuses a plan that strands one. It refuses the leaf that decays
+  /// too, unless another element gives a log back in the same plan, which this history cannot see.
+  ///
+  /// A plant, snow or vine that was left empty comes back only onto the blocks it stood on. Where
+  /// another block has taken the cell of the leaf under it, it stays owed until the leaf is back.
   ///
   /// One half of a two-block plant cannot stand while the structure still covers the other. Its
   /// cell becomes air and stays tracked, and both halves come back once neither is covered.
@@ -343,8 +349,8 @@ public final class GroundHistory {
   ///
   /// A vacated cell is not claimed once it has left the history or shows its original, or while its
   /// record waits. A cell that [#finish()] left empty is claimed as owed
-  /// ([Formation.Holding#OWED]): the earthwork plans it as air, and saves the block as its own
-  /// original if it starts to track the cell, unless that is a leaf that nothing would hold.
+  /// ([Formation.Holding#OWED]): the earthwork plans it as air, and saves air as its own original
+  /// if it starts to track the cell.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
@@ -462,10 +468,27 @@ public final class GroundHistory {
     return restorations;
   }
 
+  /// Whether a block that a structure gives back can come to be owed instead: a leaf that decays
+  /// without a log, or what rests on another block.
+  static boolean mayBeOwed(BlockState original) {
+    return needsALog(original) || standsOnAnother(original.block());
+  }
+
+  private static boolean standsOnAnother(String block) {
+    return CLINGING.contains(block) || GroundCover.stands(block);
+  }
+
+  /// Whether a state is a leaf that decays without a log.
+  private static boolean needsALog(BlockState state) {
+    return Forest.vanillaLeaf(state.block())
+        && !"true".equals(state.properties().get("persistent"));
+  }
+
   /// The given-back cells that stay empty for now, for which `planned` takes air: leaves that would
-  /// decay and whose air strands no leaf, then what only those held. A cell that is empty already
-  /// and may no longer be written stays so too, since a plan owes it nothing that has to stop the
-  /// solve.
+  /// decay, then what only those held, and owed plants, snow and vines that would come back to
+  /// something else than they stood on. Each only where its air strands nothing that stands now. A
+  /// cell that is empty already and may no longer be written stays so too, since a plan owes it
+  /// nothing that has to stop the solve.
   private Set<Cell> unheld(List<SolvedWriter.Restoration> retired, Map<Cell, BlockState> planned) {
     var unheld = new HashSet<Cell>();
     // These first, so that no leaf counts on one of them to hold it.
@@ -478,17 +501,20 @@ public final class GroundHistory {
     for (var cell : retired) {
       if (!unheld.contains(cell.cell())
           && wouldDecay(cell.cell(), cell.original(), planned)
-          && !airWouldStrandLeaves(cell, planned)) {
+          && !airWouldStrand(cell, planned)) {
         unheld.add(cell.cell());
         planned.put(cell.cell(), AIR);
       }
     }
     // A vine hangs from the vine above it, so one that goes can take more with it.
-    for (boolean grew = !unheld.isEmpty(); grew; ) {
+    for (boolean grew = true; grew; ) {
       grew = false;
       for (var cell : retired) {
+        // With nothing unheld, nothing lost its hold, and no cell has to be read to see it.
         if (!unheld.contains(cell.cell())
-            && losesItsHold(cell.cell(), cell.original(), unheld, planned)) {
+            && (!unheld.isEmpty() && losesItsHold(cell.cell(), cell.original(), unheld, planned)
+                || isOwedPastItsSupport(cell, planned))
+            && !airWouldStrand(cell, planned)) {
           unheld.add(cell.cell());
           planned.put(cell.cell(), AIR);
           grew = true;
@@ -531,7 +557,7 @@ public final class GroundHistory {
 
   /// Whether a leaf to put back would decay in what the plan leaves standing.
   private boolean wouldDecay(Cell at, BlockState original, Map<Cell, BlockState> planned) {
-    if (!Forest.needsALog(original)) {
+    if (!needsALog(original)) {
       return false;
     }
     var support =
@@ -555,26 +581,112 @@ public final class GroundHistory {
     return !support.isHeld();
   }
 
-  /// Whether a log at a given-back cell holds a leaf now that air there would leave with none. A
-  /// leaf that the plan itself writes is judged as such.
-  private boolean airWouldStrandLeaves(
+  /// Whether a plant, snow or vine that was owed would come back to something else than it stood
+  /// on: nothing that could hold it will show the block that history saved there, such as where
+  /// another structure has built over the leaf under the snow. It stays owed until that is back.
+  private boolean isOwedPastItsSupport(
       SolvedWriter.Restoration cell, Map<Cell, BlockState> planned) {
-    if (!Forest.supportsLeaves(cell.predecessor().block())) {
+    var original = cell.original();
+    if (!history.wasOwed(cell.cell()) || !standsOnAnother(original.block())) {
+      return false;
+    }
+    var at = new ForestCell(cell.cell().x(), cell.cell().y(), cell.cell().z());
+    return holdDirections(original)
+        .mapToObj(at::step)
+        .noneMatch(next -> showsItsOriginal(next, planned));
+  }
+
+  /// The faces that can hold a block up: the one below snow or a plant, and for a vine or lichen
+  /// each face that it holds on to, with the top one of a vine, which hangs from a vine above.
+  private static IntStream holdDirections(BlockState state) {
+    if (!CLINGING.contains(state.block())) {
+      return IntStream.of(Forest.DOWN);
+    }
+    boolean isVine = VINE.equals(state.block());
+    return IntStream.range(0, Forest.FACE_NEIGHBOURS)
+        .filter(direction ->
+            "true".equals(state.properties().get(FACES.get(direction)))
+                || isVine && direction == Forest.UP);
+  }
+
+  /// Whether the cell will show the block that history saved there, or is past the capture.
+  private boolean showsItsOriginal(ForestCell at, Map<Cell, BlockState> planned) {
+    var there = standing(at, planned);
+    if (there == null) {
+      return true;
+    }
+    var cell = new Cell(at.x(), at.z(), at.y());
+    return !Ground.air(there) && there.equals(history.rememberedState(rules, cell).block());
+  }
+
+  /// Whether air at a given-back cell would leave something that stands now with nothing to hold
+  /// it: a leaf with no log, a vine or lichen with no face left, a plant or snow with nothing under
+  /// it, or a plant that hangs from the cell. What the plan itself writes is judged as such.
+  private boolean airWouldStrand(SolvedWriter.Restoration cell, Map<Cell, BlockState> planned) {
+    if (Ground.air(cell.predecessor().block())) {
       return false;
     }
 
     var emptied = new HashMap<>(planned);
     emptied.put(cell.cell(), AIR);
-    Function<ForestCell, String> after = next -> standing(next, emptied);
     var at = new ForestCell(cell.cell().x(), cell.cell().y(), cell.cell().z());
+    return Forest.supportsLeaves(cell.predecessor().block()) && strandsLeaves(at, planned, emptied)
+        || strandsVines(at, planned, emptied)
+        || isUntouched(at.step(Forest.UP), planned, GroundCover::stands)
+        || isUntouched(at.step(Forest.DOWN), planned, GroundCover::hangs);
+  }
+
+  /// Whether a log at a cell holds a leaf now that air there would leave with none.
+  private boolean strandsLeaves(
+      ForestCell at, Map<Cell, BlockState> planned, Map<Cell, BlockState> emptied) {
+    Function<ForestCell, String> after = next -> standing(next, emptied);
     return Forest.leavesAround(at, after).stream()
         .filter(leaf -> !planned.containsKey(new Cell(leaf.x(), leaf.z(), leaf.y())))
         .anyMatch(leaf -> isHeldNow(leaf) && !Forest.support(leaf, after).isHeld());
   }
 
+  /// Whether a vine or lichen beside the cell has a face on a block now, and none with air there.
+  private boolean strandsVines(
+      ForestCell at, Map<Cell, BlockState> planned, Map<Cell, BlockState> emptied) {
+    return IntStream.range(0, Forest.FACE_NEIGHBOURS)
+        .mapToObj(at::step)
+        .filter(next -> isUntouched(next, planned, CLINGING::contains))
+        .anyMatch(next -> {
+          var state = problem.world().blockState(next.x(), next.y(), next.z());
+          return isHeldOn(next, state, Map.of()) && !isHeldOn(next, state, emptied);
+        });
+  }
+
+  /// Whether one of the faces of a vine or lichen is on a block, or a vine hangs from the one
+  /// above.
+  private boolean isHeldOn(ForestCell at, BlockState state, Map<Cell, BlockState> planned) {
+    return holdDirections(state)
+        .anyMatch(direction -> {
+          var there = standing(at.step(direction), planned);
+          if (there == null) {
+            return true;
+          }
+          return "true".equals(state.properties().get(FACES.get(direction)))
+              ? !Ground.air(there)
+              : VINE.equals(there);
+        });
+  }
+
+  /// Whether the captured block of a cell is one of a kind, and the plan neither writes nor clears
+  /// it.
+  private boolean isUntouched(
+      ForestCell at, Map<Cell, BlockState> planned, Predicate<String> kind) {
+    var cell = new Cell(at.x(), at.z(), at.y());
+    if (planned.containsKey(cell) || removals.contains(cell)) {
+      return false;
+    }
+    var block = standing(at, planned);
+    return block != null && kind.test(block);
+  }
+
   /// Whether a captured leaf needs a log and has one, apart from one that the plan clears.
   private boolean isHeldNow(ForestCell leaf) {
-    return Forest.needsALog(problem.world().blockState(leaf.x(), leaf.y(), leaf.z()))
+    return needsALog(problem.world().blockState(leaf.x(), leaf.y(), leaf.z()))
         && Forest.support(leaf, next -> standing(next, Map.of())).isHeld();
   }
 
