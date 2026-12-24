@@ -331,19 +331,31 @@ hand is no longer noticed. Any other block there stops the solve while you still
 half, as it does at a cell you write: `This block changed since the Saved solution was accepted.`
 That includes what an earthwork can put there besides ground, which is the water of a water body
 and the plants and trees of replanting. Roll back the plan that put it there. A second structure
-that you draw into the cell stops the earthwork that fits both, with `Two formations in Landforms
-to fit claim this block with different originals`. Move it out of the cell. A door is no plant:
-its uncovered half stays a write of air, and ground there stops the solve.
+that you draw into the empty cell stops the earthwork that fits both, with `Two formations in
+Landforms to fit claim this block with different originals`. Move it out of the cell.
+
+Once ground fills the cell, a second structure that you draw there is still built, and the next
+solve of the first one stops with `This block changed since the Saved solution was accepted.`
+Moving the second structure away does not clear that on its own: move it, break its block by hand
+and put the fill's block back in its place. Do not leave the cell empty, which stops the second
+structure and the earthwork too. A structure that only clears a filled cell, such as the headroom
+of a passage, can end in the conflict over different originals, and moving it out does not clear
+that on its own either. Move it out, put the ground block back by hand, then solve the structures
+and the earthwork. The plant is then lost.
+
+A door is no plant: its uncovered half stays a write of air, and ground there stops the solve.
 
 Where ground fills the cell and everything lets go, the plant comes back whole, unless an
 earthwork saved air for one half. It does that where another block stands in the other cell and no
 claim names the plant there, as when somebody's dirt fills the freed cell before the earthwork
-first writes at the half that is left. The plant is then lost and the ground stays. Solve a
-structure before the earthwork that fits it. Studio can solve the earthwork alone, and it then
-reads the structure's old claims: it may stop at a plant half as unsupported, which solving the
-structure clears. Once the structure has let the plant go, it can also put back one half alone,
-and every plan is then refused with `lone_half`. Set both halves of the plant back where it stood,
-by hand, then solve the structure and the earthwork.
+first writes at the half that is left. The plant is then lost and the ground stays. It is lost as
+well where the earthwork had already written in one of its two cells before the plant grew there.
+Solve a structure before the earthwork that fits it. Studio can solve the earthwork alone, and it
+then reads the structure's old claims: it may stop at a plant half as unsupported, which solving
+the structure clears. Once the structure has let the plant go, it can also put back one half
+alone, and each plan then leaves the earthwork out with `lone_half` (`AE5001`), while it still
+applies what the structures change. Set both halves of the plant back where it stood, by hand,
+then solve the structure and the earthwork.
 
 A leaf is not put back while nothing would hold it, as after the tree under it was felled: the
 game would let it decay, and the Engine refuses a plan that writes it. Snow or a plant on it,
