@@ -652,6 +652,32 @@ final class CapturedWorld {
     return changed;
   }
 
+  /// Puts what a plan of the accepted solution changes into the capture, keeping the solution
+  /// accepted, and returns the cells that changed.
+  Map<Position, String> build() throws Exception {
+    var changed = new HashMap<Position, BlockState>();
+    for (var form : lowerSolved()) {
+      var box = form instanceof Form.GuardedSolid solid ? solid.box() : ((Form.Removal) form).box();
+      BlockState target =
+          form instanceof Form.GuardedSolid solid
+              ? plannedState(solid.part().content())
+              : originalState(Ground.AIR);
+      List<String> removable =
+          form instanceof Form.GuardedSolid solid ? solid.over() : ((Form.Removal) form).blocks();
+      for (long y = box.min().y(); y <= box.max().y(); y++) {
+        var cell = new Position(box.min().x(), y, box.min().z());
+        String there = block(cell.x(), cell.y(), cell.z());
+        if (removable.contains(there) && !there.equals(target.block())) {
+          changed.put(cell, target);
+        }
+      }
+    }
+    changed.forEach(this::captureState);
+    var blocksChanged = new HashMap<Position, String>();
+    changed.forEach((cell, state) -> blocksChanged.put(cell, state.block()));
+    return blocksChanged;
+  }
+
   /// The two declarations used by solver and lowerer reads in this fixture.
   private record FixtureDeclarations(ElementKind earthwork, SettingsDeclaration settings) {}
 

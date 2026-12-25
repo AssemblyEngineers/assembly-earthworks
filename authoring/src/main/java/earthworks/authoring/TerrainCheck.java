@@ -601,7 +601,9 @@ final class TerrainCheck {
           y);
     }
     for (int offset = 1; offset <= clearanceAbove[column]; offset++) {
-      if (!air(blocks[y + offset - surveyedGround.minY])) {
+      // The clear space keeps earth out. A lake's water runs through it around a structure.
+      boolean isWater = water != null && water.isSourceCell(column, y + offset);
+      if (!isWater && !air(blocks[y + offset - surveyedGround.minY])) {
         throw surveyedGround
             .stop(
                 "Fitted surface data under Landforms to fit requires "
