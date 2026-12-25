@@ -61,6 +61,9 @@ final class EarthworkSolver implements Solver {
       var fitted = applyFittedFormations(fits, ground, rules);
       requireSealsOutsideClearSpace(fits, ground, rules);
       int[] candidate = prepareSurface(problem, element, ground, rules, fitted.geometry());
+      if (rules.water != null) {
+        rules.water.requireNoStrandedWater(history);
+      }
       var check = new TerrainCheck(ground, rules);
       job.progress(RULES_COMPLETE, TOTAL_PHASES);
 
@@ -155,6 +158,7 @@ final class EarthworkSolver implements Solver {
       var decoded = formation.get();
       var subject = fit.subject(ground);
       var outside = rules.formation(decoded.rows(), decoded.openings(), subject);
+      rules.markUnheldRows(decoded);
       if (outside.isEmpty()) {
         continue;
       }

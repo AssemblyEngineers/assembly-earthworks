@@ -154,14 +154,6 @@ final class SurveyClaims {
     return claim.isPresent() && claim.get().holding() == Formation.Holding.HELD;
   }
 
-  /// Whether a structure writes any cell of a column, at any height.
-  boolean holdsIn(int x, int z) {
-    var column = columns.get(key(x, z));
-    return column != null
-        && column.claims(x, z).stream()
-            .anyMatch(claim -> claim.holding() == Formation.Holding.HELD);
-  }
-
   /// Whether a structure fills this cell with a block that holds water back.
   boolean seals(int x, int y, int z) {
     var claim = at(x, y, z);

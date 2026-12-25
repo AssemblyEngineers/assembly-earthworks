@@ -16,6 +16,7 @@ import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.assemblyengine.authoring.api.SnapshotWorld;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
@@ -123,6 +124,12 @@ final class WaterBodies {
     }
   }
 
+  /// A lake with every column of its outline, those that structures take out of it too.
+  private record Outline(Body lake, BitSet columns) {}
+
+  private static final String TAKE_AWAY =
+      "take the structure away first (move it off the lake, or roll back the plans that built it)";
+
   static final BlockState SOURCE = new BlockState("minecraft:water", Map.of("level", "0"));
   private final Ground surveyedGround;
   // Both arrays use Ground's survey index. A bed and its banks share the same Body instance. A bank
@@ -134,6 +141,7 @@ final class WaterBodies {
   private final int[] bedTopByColumn;
   private final boolean[] stoodIn;
   private final List<Body> bodies = new ArrayList<>();
+  private final List<Outline> lakes = new ArrayList<>();
   private boolean footprintsFrozen;
 
   WaterBodies(Ground ground) {
@@ -202,6 +210,7 @@ final class WaterBodies {
         new Body(element.name(), shape, bedTopY, (int) level, new BlockState(shore, Map.of()));
     bodies.add(body);
     if (shape == BasinShape.LAKE) {
+      lakes.add(new Outline(body, (BitSet) footprint.clone()));
       standStructures(footprint, body, rules);
     }
     surveyFootprint(footprint, body, rules);
@@ -266,12 +275,14 @@ final class WaterBodies {
       if (!rules.isFittedFormation[i]) {
         continue;
       }
-      if (!standsOn(i, body, rules)) {
+      var obstacle = obstacleToStanding(i, body, rules);
+      if (obstacle.isPresent()) {
         throw surveyedGround
             .stop(
                 "The lake defined by Water body points for "
                     + body.name.text()
-                    + " overlaps a fitted road or other structure.",
+                    + " overlaps a fitted road or other structure. "
+                    + obstacle.get(),
                 i,
                 body.sourceTopY)
             .at(body.subject("points"));
@@ -284,18 +295,90 @@ final class WaterBodies {
     }
   }
 
-  /// Whether a fitted column of a lake is one that a structure stands in: it writes a cell there,
-  /// which may be a footing at or under the row as much as a leg over it. A row without a claim
-  /// says nothing about which cells the water may fill. The row's ground may not lie below the
-  /// lake's bed, which it would open, nor above the intact ground, which the lake would have to
-  /// build up. An opening would let the water through.
-  private boolean standsOn(int column, Body body, Grade rules) {
+  /// Why no structure stands in a fitted column of a lake, and what to do about it. A structure
+  /// stands where the formation that has the row writes a cell, which may be a footing at or under
+  /// the row as much as a leg over it: a row without one says nothing about which cells the water
+  /// may fill. The row's ground may not lie below the lake's bed, which it would open, nor above
+  /// the intact ground, which the lake would have to build up. An opening would let the water
+  /// through.
+  private Optional<String> obstacleToStanding(int column, Body body, Grade rules) {
     int groundY = rules.pinnedTopY[column];
-    return !rules.hasOpening[column]
-        && groundY >= body.bedTopY
-        && groundY <= surveyedGround.intactTopY[column]
-        && surveyedGround.claims.holdsIn(
-            surveyedGround.worldX[column], surveyedGround.worldZ[column]);
+    String move = "Move the structure or the lake so that they do not meet here.";
+    if (rules.hasOpening[column]) {
+      return Optional.of(
+          "It keeps an opening under its surface here, which the water would run through. " + move);
+    }
+    if (groundY < body.bedTopY) {
+      return Optional.of(
+          "Its ground here is at Y "
+              + groundY
+              + ", under the lake's bed at Y "
+              + body.bedTopY
+              + ". Keep the bed no higher than that ground, or "
+              + TAKE_AWAY
+              + ", change the lake, and then place the structure again.");
+    }
+    if (groundY > surveyedGround.intactTopY[column]) {
+      return Optional.of(
+          "Its ground here is at Y "
+              + groundY
+              + ", above the ground at Y "
+              + surveyedGround.intactTopY[column]
+              + ", and a lake builds no ground up. Solve the structure again on this ground, or move"
+              + " it off the lake.");
+    }
+    if (rules.hasUnheldRow[column]) {
+      return Optional.of(
+          "It holds no cell of this column, so the lake cannot tell where it stands. " + move);
+    }
+    return Optional.empty();
+  }
+
+  /// Stops where a lowered lake would leave its own water in a structure's block: a cell above the
+  /// new level that a structure holds, that holds water now, and that lies no higher than an
+  /// accepted solve filled this lake. The block would keep its water, which would then flow out.
+  /// Any other water is judged as ground is.
+  void requireNoStrandedWater(SolveHistory history) {
+    for (var outline : lakes) {
+      var columns = outline.columns();
+      int filledTopY = Integer.MIN_VALUE;
+      for (int i = columns.nextSetBit(0); i >= 0; i = columns.nextSetBit(i + 1)) {
+        var top = history.acceptedWaterTop(surveyedGround.worldX[i], surveyedGround.worldZ[i]);
+        filledTopY = Math.max(filledTopY, top.orElse(Integer.MIN_VALUE));
+      }
+      for (int i = columns.nextSetBit(0); i >= 0; i = columns.nextSetBit(i + 1)) {
+        requireNoStrandedWater(
+            outline.lake(), i, Math.min(filledTopY, surveyedGround.maxY), history);
+      }
+    }
+  }
+
+  private void requireNoStrandedWater(Body lake, int column, int filledTopY, SolveHistory history) {
+    int x = surveyedGround.worldX[column];
+    int z = surveyedGround.worldZ[column];
+    for (int y = lake.sourceTopY + 1; y <= filledTopY; y++) {
+      if (holds(column, y) && history.showsSource(Cell.fromWorldCoordinates(x, y, z))) {
+        throw surveyedGround
+            .stop(
+                "Water level Y "
+                    + lake.sourceTopY
+                    + " for "
+                    + lake.name.text()
+                    + " would leave water in the block at X "
+                    + x
+                    + ", Y "
+                    + y
+                    + ", Z "
+                    + z
+                    + ", which a structure holds, and the lake was filled that high before. To lower"
+                    + " it, "
+                    + TAKE_AWAY
+                    + ", lower the lake, and then place the structure again.",
+                column,
+                y)
+            .at(lake.subject("level"));
+      }
+    }
   }
 
   private boolean holds(int column, int y) {

@@ -16,8 +16,11 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
+import java.util.Set;
 import java.util.zip.CRC32;
 import org.assemblyengine.extension.api.space.BlockState;
 
@@ -83,6 +86,12 @@ final class AcceptedSolution {
   /// Identifies a cut interval in the paired payload, including cells consumed by its placements.
   boolean containsCut(Cell cell) {
     return evidence().containsCut(new ForestCell(cell.x(), cell.y(), cell.z()));
+  }
+
+  /// The highest water source that the payload places in a column.
+  OptionalInt waterTop(int x, int z) {
+    var top = evidence().waterTops.get(Ground.key(x, z));
+    return top == null ? OptionalInt.empty() : OptionalInt.of(top);
   }
 
   /// Carries the exact predecessor while an accepted planting removal is still pending.
@@ -158,6 +167,7 @@ final class AcceptedSolution {
     private final Map<ForestCell, String> removals = new HashMap<>();
     private final Map<Long, Cut> cuts = new HashMap<>();
     private final Map<ForestCell, BlockState> plantingGuards = new HashMap<>();
+    private final Map<Long, Integer> waterTops = new HashMap<>();
 
     private Evidence(int version) {
       this.version = version;
@@ -179,7 +189,12 @@ final class AcceptedSolution {
       switch (section) {
         case WATER_GUARDS -> readSourceGuard(palette, index, cell, false);
         case SOURCE_GUARDS -> readSourceGuard(palette, index, cell, true);
-        case PLACEMENTS -> keepPlant(plantings, palette, index, cell);
+        case PLACEMENTS -> {
+          keepPlant(plantings, palette, index, cell);
+          if (palette.water().contains(index)) {
+            waterTops.merge(Ground.key(cell.x(), cell.z()), cell.y(), Math::max);
+          }
+        }
         case CLEARS, UNIFORM_CLEARS -> keepPlant(removals, palette, index, cell);
         case RESTORATIONS -> {}
       }
@@ -322,7 +337,10 @@ final class AcceptedSolution {
   }
 
   private record Palette(
-      int size, Map<Integer, String> barePlants, Map<Integer, BlockState> sourceStates) {
+      int size,
+      Set<Integer> water,
+      Map<Integer, String> barePlants,
+      Map<Integer, BlockState> sourceStates) {
     int index(ByteBuffer data) {
       int index = data.getInt();
       if (index < 0 || index >= size) throw invalid("material index out of range");
@@ -333,11 +351,15 @@ final class AcceptedSolution {
   /// Preserve indexes and validate the wire tokens without materializing unrelated block states.
   private static Palette readPalette(ByteBuffer data, int version) {
     int states = count(data, 6);
+    var water = new HashSet<Integer>();
     var barePlants = new HashMap<Integer, String>();
     var sourceStates = new HashMap<Integer, BlockState>();
     for (int i = 0; i < states; i++) {
       String block = token(data);
       int propertyCount = count(data, 4);
+      if (WaterBodies.SOURCE.block().equals(block)) {
+        water.add(i);
+      }
       if (version >= LAYERED_EXACT_VERSION && propertyCount == 0 && Forest.organism(block)) {
         barePlants.put(i, block);
       }
@@ -348,7 +370,7 @@ final class AcceptedSolution {
         if (guardable.admits(state)) sourceStates.put(i, state);
       }
     }
-    return new Palette(states, barePlants, sourceStates);
+    return new Palette(states, water, barePlants, sourceStates);
   }
 
   /// Which states of a block a source guard can name as evidence.
