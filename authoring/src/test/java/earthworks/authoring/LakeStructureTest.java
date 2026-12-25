@@ -417,6 +417,21 @@ final class LakeStructureTest {
       assertEquals(16 * 4 - 3, water());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {LEVEL - 2, LEVEL})
+    void aSpillInTheRaisedBedOrOverItStops(int y) throws Exception {
+      var spill = new Position(4, y, 4);
+      var formation = bridge().column(4, 4, LEVEL - 1, DECK_Y - LEVEL);
+      new Pier(4, 4, LEVEL).cells().forEach(cell -> hold(formation, cell, AIR));
+      hold(formation, spill, originalState("minecraft:dirt"));
+      formation.spill(4, 4, y, y);
+      fit(formation);
+
+      var stop = stop();
+
+      assertEquals(Ground.cell(4, y, 4), stop.box());
+    }
+
     @Test
     void aHollowInTheRaisedGroundBesideTheWaterStops() {
       place(new Position(4, DEEP_BED_Y + 1, 4), Ground.AIR);
@@ -441,10 +456,15 @@ final class LakeStructureTest {
 
     @Test
     void aLakePutsNoSourceThere() throws Exception {
-      fit(holding(held));
+      var formation = Formation.builder();
+      hold(formation, held, originalState("minecraft:grass_block"));
+      fit(formation);
 
-      build(solved(), List.of(held));
+      world.acceptProposal(solved());
+      var changed = world.build();
+      place(held, BRICKS);
 
+      assertEquals(Ground.AIR, changed.get(held));
       assertEquals(SOURCES - 1, water());
       assertEquals(BRICKS, world.block(held.x(), held.y(), held.z()));
       assertEquals(Map.of(), solveAgain());
