@@ -4,7 +4,7 @@ import itertools
 import json
 from pathlib import Path
 import shutil
-from hills_gate import SITE,ROOT,TARGET,PROFILE,SEED,ae,accept,solve,plans,writes,snap,Capture
+from hills_gate import SITE,ROOT,TARGET,PROFILE,SEED,ae,accept,solve,plans,waits,writes,snap,Capture
 from fixture import canonical, physics_pack, PACK_DIGEST, sha
 from berm_gate import archive_ledger,render
 from landscape_cases import CASES,Case,area,box,design,knoll,house
@@ -126,13 +126,16 @@ def execute(c):
             assert 'Independent terrain checks passed' in e['report']['summary'] and (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes();e['solution_sha256']=accept(first)
         if c.name=='built-since':
             pre,path,_=plans(sel);original=writes(path);house_cells=house(b);e['original_house_intersections']=len(set(original)&house_cells.keys());assert e['original_house_intersections']>0
-            solved=SITE/'data/solved/grade.solved'; saved=solved.rename(SITE/'grade.frozen')
+            # The whole earthwork stands aside: unsolved it would hold the plan, and the Engine refuses
+            # a solved file that no element owns.
+            doc=SITE/'grade.ae'; solved=SITE/'data/solved/grade.solved'
+            design_aside=doc.rename(SITE/'grade.aside'); saved=solved.rename(SITE/'grade.frozen')
             try: built,hd=stamp('later_house',house_cells,sel)
-            finally: saved.rename(solved)
+            finally: design_aside.rename(doc); saved.rename(solved)
             b=capture(c);assert initial.diff(b)==hd;e['house_receipt']=built;sel=selectors(reg,b)
-        pid,path,digests=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=digests,plan_snapshot=b.path.stem)
-        if stop:assert not delta
+        if stop:waits(sel)
         else:
+            pid,path,digests=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=digests,plan_snapshot=b.path.stem)
             implicit=canopy_delta(b,delta);predicted=delta|implicit
             assert delta and all(c.box[0]<=x<=c.box[2] and c.box[1]<=z<=c.box[3] and (38 if c.name=='drained-sea' else 54)<=y<=94 for x,y,z in predicted)
             e['predicted_neighbour_updates']=len(implicit);e['apply']=ae('apply',pid,*TARGET)

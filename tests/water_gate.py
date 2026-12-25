@@ -12,7 +12,7 @@ import shutil
 import time
 from berm_gate import archive_ledger, render
 from fixture import physics_pack, sha
-from hills_gate import ROOT, SITE, PROFILE, TARGET, SEED, ae, accept, plans, solve, snap, writes
+from hills_gate import ROOT, SITE, PROFILE, TARGET, SEED, ae, accept, plans, solve, snap, waits, writes
 from hills_cases import Case, box
 from landscape_gate import selectors
 
@@ -180,12 +180,12 @@ def run_case(case):
     assert first['report']==second['report'];e.update(report=first['report'],outcome=first['outcome'])
     if not expected_stop:
         assert (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes();e['solution_sha256']=accept(first)
-    pid,path,files=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=files,writes=len(delta))
     if expected_stop:
-        untouched=snap(CAPTURE);assert not delta and not b.diff(untouched)
-        e.update(applied=False,untouched_snapshot=untouched.path.stem,untouched_content_sha256=untouched.digest())
+        waits(sel);untouched=snap(CAPTURE);assert not b.diff(untouched)
+        e.update(writes=0,applied=False,untouched_snapshot=untouched.path.stem,untouched_content_sha256=untouched.digest())
         if case=='bank-gap':assert 'bank_gap' in first['report']['stops'][0]['reason']
     else:
+        pid,path,files=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=files,writes=len(delta))
         assert delta and all(REGION[0]<=x<=REGION[2] and REGION[1]<=z<=REGION[3] and 50<=y<=99 for x,y,z in delta)
         wet={p for p,(old,new) in delta.items() if contains_water(old) or contains_water(new)}
         expected={(x,y,z) for x,z in footprint(case) for y in range(LEVEL-DEPTH+1,LEVEL+1)}

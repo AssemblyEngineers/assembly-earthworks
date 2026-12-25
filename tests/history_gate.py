@@ -61,10 +61,10 @@ def prepare(case,offline):
     return e,b,reg
 
 def refusal(sel,code):
-    event=ae('plan',*sel);path=SITE/event['path'];findings=[f for f in event['findings'] if f['code']==code]
-    assert json.loads((path/'manifest.json').read_bytes())['blocking'] and not writes(path) and findings,event
+    event=ae('plan',*sel,expect=1);findings=[f for f in event['findings'] if f['code']==code]
+    assert event['event']=='refused' and event['reason']=='needs_solve' and findings,event
     assert all(f['cause']=='stale' for f in findings),findings
-    return {'plan':event['plan_id'],'code':code,'message':findings[0]['message'],'written_cells':0}
+    return {'code':code,'message':findings[0]['message'],'written_cells':0}
 
 def stale_inputs(sel):
     cases=[('pad','grade.ae','level = 70','level = 71'),('terrace','grade.ae','step = 2','step = 3'),

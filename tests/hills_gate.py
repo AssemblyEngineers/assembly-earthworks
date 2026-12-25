@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
-from fixture import ROOT, accept_fixture, hashes, run, physics_pack
+from fixture import ROOT, accept_fixture, hashes, run, physics_pack, waits_for
 from fixture_runtime import DEFAULT_RUNTIME
 from hills_capture import Capture
 from hills_cases import CASES, earth
@@ -31,6 +31,13 @@ def plans(selectors):
     first,path=plan(); original=hashes(path);archive=SITE/('first-'+first);shutil.move(path,archive)
     repeat,path=plan();assert first==repeat and original==hashes(path)
     return first,path,original
+
+def waits(selectors):
+    """A stopped earthwork stays unsolved, so planning waits for its solve and writes nothing."""
+    event=ae('plan',*selectors,expect=1)
+    # A fixture road writes nothing, which the plan notes beside the wait.
+    event['findings']=[f for f in event['findings'] if f['code']!='AE5007']
+    assert waits_for(event,'grade'),event
 
 def snap(case):
     x1,z1,x2,z2=case.box;halo=getattr(case,'halo',0);cx=(x1-halo)//16;cz=(z1-halo)//16;x2+=halo;z2+=halo
@@ -92,9 +99,9 @@ def execute(case):
             assert 'Independent terrain checks passed' in first['report']['summary']
             f=(SITE/first['files'][0]).read_bytes();s=(SITE/second['files'][0]).read_bytes();assert f==s
             result['solution_sha256']=accept(first)
-        pid,path,digests=plans(selectors);expected=writes(path);result.update(plan=pid,plan_files_sha256=digests)
         if case.stop:
-            assert not expected,'stopped solve must leave no terrain writes';return result
+            waits(selectors);return result
+        pid,path,digests=plans(selectors);expected=writes(path);result.update(plan=pid,plan_files_sha256=digests)
         assert expected and all(case.box[0]<=x<=case.box[2] and case.box[1]<=z<=case.box[3] and 50<=y<=99 for x,y,z in expected)
         result['apply']=ae('apply',pid,*TARGET)
         try:
