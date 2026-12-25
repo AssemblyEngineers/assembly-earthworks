@@ -1719,7 +1719,8 @@ the Y of the top source block. The bed sits at `level - depth`, and `shore` defa
 to clay. Include a complete ring of banks inside `areas`: captured ground, cells that a
 fitted structure [seals](#seal-the-cells-that-hold-water-back), or both. A structure can also
 leave a side open on purpose with a [spill](#let-water-leave-through-a-spill). A channel can
-cross a fitted road only where an opening in the formation holds it.
+cross a fitted road only where an opening in the formation holds it. A lake can fit a
+[structure that stands in it](#stand-a-structure-in-a-lake).
 
 Two bodies can stand on the two sides of one wall, at the same level or not, as at a lock gate or
 a weir. They may share a column of bank only where structures seal or spill every cell of it that
@@ -1731,3 +1732,42 @@ least two columns of ground.
 The solver checks captured biome evidence for freezing risk. It refuses bank gaps,
 excavations that would temporarily unseat falling terrain, and connections to
 existing water whose safety it cannot establish.
+
+#### Stand a structure in a lake
+
+To give a lake a bridge, list both in the earthwork's `fits`, such as
+`fits = [pond, crossing]`. The order does not matter. The lake reads the bridge's formation,
+so solve and accept the bridge first. The same holds for any structure on piers.
+
+The formation says where the structure stands. In each column of the lake where it has a row,
+the row is the ground under it, and the formation has to [hold](#claim-the-cells-a-structure-holds)
+a cell of that column: at the row or under it, as a footing does, or over it, as a leg, a cap or
+a deck does. The lake then does the following.
+
+- A cell that the structure holds gets no water, with or without a row in its column. The
+  water around it stays, and the banks beside it have to hold as beside water. The clear space
+  of a row may hold the lake's water.
+- A row below the water raises the bed of its column to the row, and `shore` lines it there. A
+  row at the bed changes nothing below. The sides of a raised bed have to hold the water beside
+  it, so a hollow in that ground stops the solve as a gap in bank containment.
+- A row at the water level or above it takes its column out of the water. The column is a
+  bank like any other, so the lake keeps that ground.
+- A column with a row and no held cell stops the solve. So does a column with an opening, and
+  a row below the bed or above the intact ground. The lake neither opens its bed for a
+  structure nor builds ground up to one.
+
+A road that claims its cells and has no opening is a structure like any other here, so it
+crosses the lake as a causeway and divides the water.
+
+A structure reads the world and not the lake, so where its supports end depends on what was
+there when it was solved. Solved over dry ground, a bridge stands on that ground, and the lake
+keeps it under each pier, as a block of bank in the water where the ground reaches the water
+level. For piers that go down to the bed, build the lake first, then add the bridge and solve
+it over the water. A structure that fills cells in water has to write what belongs there
+itself, such as a waterlogged wall. The earthwork's own write at a held cell is a cut, which
+does not replace water, so the plan can report `AE5008` for it before the structure is built
+as well as after.
+
+After the structure is built, the unchanged design solves again. A moved or removed support
+gives its cells back, and the next solve of the lake fills them with water again, once the
+structure is solved and accepted anew.
