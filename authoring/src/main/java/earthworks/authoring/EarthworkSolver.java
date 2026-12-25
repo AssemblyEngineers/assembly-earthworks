@@ -61,9 +61,6 @@ final class EarthworkSolver implements Solver {
       var fitted = applyFittedFormations(fits, ground, rules);
       requireSealsOutsideClearSpace(fits, ground, rules);
       int[] candidate = prepareSurface(problem, element, ground, rules, fitted.geometry());
-      if (rules.water != null) {
-        rules.water.requireNoStrandedWater(history);
-      }
       var check = new TerrainCheck(ground, rules);
       job.progress(RULES_COMPLETE, TOTAL_PHASES);
 
@@ -96,6 +93,8 @@ final class EarthworkSolver implements Solver {
       history.checkSupport(problem, claims, historyEdits.restorations());
       var footprint = verify(check, landscape, edits, surfaceClimate);
       check.verifyRestorations(footprint, historyEdits.restorations(), historyEdits.heldBack());
+      var written = new RefilledSpills.Written(rows, historyEdits.clears(), placements);
+      new KeptWater(ground, history, rules.water, written, historyEdits).require();
       job.progress(CHECKS_COMPLETE, TOTAL_PHASES);
 
       history.recordSurvey(ground, candidate, rules.terracePins);

@@ -11,10 +11,13 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Stop;
+import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
@@ -507,11 +510,47 @@ final class LakeStructureTest {
     }
   }
 
+  /// Registers the lake again with its water at `level`, over the same bed.
+  private void relay(int level) {
+    var points =
+        List.of(
+            new Position(3, 0, 3),
+            new Position(6, 0, 3),
+            new Position(6, 0, 6),
+            new Position(3, 0, 6));
+    var name = BasinShape.LAKE.name.text();
+    world.registerBody(name, BasinShape.LAKE, points, 0, level, level - BED_Y, "minecraft:sand");
+  }
+
+  private void waterlog(Position cell) {
+    world.captureState(
+        cell, new BlockState("minecraft:stone_brick_wall", Map.of("waterlogged", "true")));
+  }
+
+  private static StopSubject lakeLevel() {
+    return new StopSubject(BasinShape.LAKE.name, new Name("level"));
+  }
+
+  private static StopSubject fits() {
+    return new StopSubject(new Name("grade"), new Name("fits"));
+  }
+
+  /// Expects the stop for water taken away beside what a structure keeps at `cell`.
+  private void assertDrains(String change, Position cell, StopSubject subject) {
+    var stop = stop();
+
+    var starts = change + " takes away the water beside the ";
+    var at = " at X " + cell.x() + ", Y " + cell.y() + ", Z " + cell.z() + ", which a structure";
+    assertTrue(stop.reason().startsWith(starts), stop::reason);
+    assertTrue(stop.reason().contains(at), stop::reason);
+    assertEquals(Ground.cell((int) cell.x(), (int) cell.y(), (int) cell.z()), stop.box());
+    assertEquals(Optional.of(subject), stop.subject());
+  }
+
   /// A built lake and bridge, with walls that stand waterlogged in the water, and then a lake
   /// lowered to Y 4.
   @Nested
   class LoweredLake {
-    private static final String POND = "lake";
     private final Pier pier = new Pier(4, 4, BED_Y);
     private final Position wall = new Position(4, LEVEL, 4);
 
@@ -523,34 +562,8 @@ final class LakeStructureTest {
       build(solved(), built(pier));
     }
 
-    private void waterlog(Position cell) {
-      world.captureState(
-          cell, new BlockState("minecraft:stone_brick_wall", Map.of("waterlogged", "true")));
-    }
-
     private void lower() {
-      var points =
-          List.of(
-              new Position(3, 0, 3),
-              new Position(6, 0, 3),
-              new Position(6, 0, 6),
-              new Position(3, 0, 6));
-      world.registerBody(
-          BasinShape.LAKE.name.text(), BasinShape.LAKE, points, 0, LEVEL - 1, 1, "minecraft:sand");
-    }
-
-    private void assertLeavesWater(Position cell) {
-      var stop = stop();
-
-      String starts =
-          "Water level Y 4 for "
-              + BasinShape.LAKE.name.text()
-              + " would leave water in the block at X 4, Y "
-              + cell.y()
-              + ", Z 4, which a structure holds";
-      assertTrue(stop.reason().startsWith(starts), stop::reason);
-      assertTrue(stop.reason().contains("take the structure away first"), stop::reason);
-      assertEquals(Ground.cell(4, (int) cell.y(), 4), stop.box());
+      relay(LEVEL - 1);
     }
 
     @Test
@@ -558,19 +571,21 @@ final class LakeStructureTest {
       waterlog(wall);
       lower();
 
-      assertLeavesWater(wall);
+      assertDrains("Lowering pond", wall, lakeLevel());
+      assertTrue(stop().reason().contains("take the structure away first"));
     }
 
-    /// The column of a row at the new level leaves the lake, and its wall still holds the water.
+    /// Water flows down too, so a source under a kept cell counts as one beside it.
     @Test
-    void stopsAtAWallOverARowThatReachesTheNewLevel() throws Exception {
-      var formation = bridge().column(4, 4, LEVEL - 1, DECK_Y - LEVEL);
-      new Pier(4, 4, LEVEL - 1).cells().forEach(cell -> hold(formation, cell, overTheLake(cell)));
+    void stopsAtWaterTakenFromUnderAKeptCell() throws Exception {
+      var slab = new Position(6, LEVEL + 1, 4);
+      var formation = wetBridge(pier);
+      hold(formation, slab, AIR);
       fit(formation);
-      waterlog(wall);
+      waterlog(slab);
       lower();
 
-      assertLeavesWater(wall);
+      assertDrains("Lowering pond", slab, lakeLevel());
     }
 
     @Test
@@ -580,10 +595,29 @@ final class LakeStructureTest {
       solved();
     }
 
-    /// The lake never stood at Y 6, so a block that holds water there has it from elsewhere.
+    /// The wall stands over all the water, with air on its four sides and the pier under it.
     @Test
-    void leavesWaterThatItNeverFilledSoHigh() {
+    void goesDownPastAWallWithNoWaterToLose() {
       waterlog(new Position(4, LEVEL + 1, 4));
+      lower();
+
+      solved();
+    }
+
+    /// The structure's own blocks stand between the wall and the rest of the water.
+    @Test
+    void goesDownWhereSolidCellsStandBetween() throws Exception {
+      var formation = wetBridge(pier);
+      var around =
+          List.of(
+              new Position(3, LEVEL, 4),
+              new Position(5, LEVEL, 4),
+              new Position(4, LEVEL, 3),
+              new Position(4, LEVEL, 5));
+      around.forEach(cell -> hold(formation, cell, WATER));
+      fit(formation);
+      build(solved(), around);
+      waterlog(wall);
       lower();
 
       solved();
@@ -612,6 +646,157 @@ final class LakeStructureTest {
 
       solved();
     }
+  }
+
+  /// A structure that holds one cell of the built lake, in no column of its own.
+  private Position holdOneCell(boolean isSealed) throws Exception {
+    var cell = new Position(6, LEVEL, 4);
+    var formation = Formation.builder();
+    hold(formation, cell, WATER);
+    if (isSealed) {
+      formation.seal(6, 4, LEVEL, LEVEL);
+    }
+    fitLakeAlone();
+    build(solved(), List.of());
+    fit(formation);
+    waterlog(cell);
+    return cell;
+  }
+
+  /// A structure may hold a cell with a block that lets no water through, and says so by sealing
+  /// it.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aSealingCellHoldsTheWaterBackWhileTheLakeGoesDown(boolean isSealed) throws Exception {
+    var cell = holdOneCell(isSealed);
+    relay(LEVEL - 1);
+
+    if (isSealed) {
+      solved();
+    } else {
+      assertDrains("Lowering pond", cell, lakeLevel());
+    }
+  }
+
+  /// A structure may keep a spill open, and water passes through it instead of staying.
+  @Test
+  void aSpillKeepsNoWaterWhileTheLakeGoesDown() throws Exception {
+    var cell = new Position(6, LEVEL, 4);
+    fitLakeAlone();
+    build(solved(), List.of());
+    var formation = Formation.builder();
+    hold(formation, cell, WATER);
+    formation.spill(6, 4, LEVEL, LEVEL);
+    fit(formation);
+    waterlog(cell);
+    relay(LEVEL - 1);
+
+    solved();
+  }
+
+  /// Plain water in a held cell says nothing about the block that will go there, so a structure
+  /// that is not built yet stops no change of the lake.
+  @Nested
+  class BeforeTheStructureIsBuilt {
+    private final Pier pier = new Pier(4, 4, BED_Y);
+
+    @BeforeEach
+    void buildTheLake() throws Exception {
+      fitLakeAlone();
+      build(solved(), List.of());
+    }
+
+    @Test
+    void aBridgeAddedBeforeTheLoweredLakeIsBuiltSolves() throws Exception {
+      relay(LEVEL - 1);
+      world.acceptProposal(solved());
+      fit(wetBridge(pier));
+
+      solved();
+    }
+
+    @Test
+    void aBridgeAddedAsTheLakeGoesDownSolves() throws Exception {
+      relay(LEVEL - 1);
+      fit(wetBridge(pier));
+
+      solved();
+    }
+  }
+
+  /// The cells that a moved bridge gives back keep no water, though its blocks still stand there.
+  @Test
+  void aBuiltBridgeMovesAsTheLakeGoesDown() throws Exception {
+    var pier = new Pier(4, 4, BED_Y);
+    fitLakeAlone();
+    build(solved(), List.of());
+    fit(wetBridge(pier));
+    build(solved(), built(pier));
+    waterlog(new Position(4, LEVEL, 4));
+    var next = wetBridge(new Pier(5, 5, BED_Y));
+    pier.cells().forEach(cell -> giveBack(next, cell, overTheLake(cell)));
+    fit(next);
+    relay(LEVEL - 1);
+
+    solved();
+  }
+
+  /// A lake with a hollow under one corner, beside the pier, so that taking the water away from
+  /// there leaves air.
+  @Nested
+  class LakeOverAHollow {
+    private final Pier pier = new Pier(3, 4, BED_Y);
+    private final Position wall = new Position(3, LEVEL, 4);
+
+    @BeforeEach
+    void buildBoth() throws Exception {
+      place(new Position(3, LEVEL, 3), Ground.AIR);
+      place(new Position(3, LEVEL - 1, 3), Ground.AIR);
+      fitLakeAlone();
+      build(solved(), List.of());
+      fit(wetBridge(pier));
+      build(solved(), built(pier));
+      waterlog(wall);
+    }
+
+    @Test
+    void stopsWhereTheLakeIsMadeSmaller() {
+      var points =
+          List.of(
+              new Position(5, 0, 3),
+              new Position(6, 0, 3),
+              new Position(6, 0, 6),
+              new Position(5, 0, 6));
+      var name = BasinShape.LAKE.name.text();
+      world.registerBody(name, BasinShape.LAKE, points, 0, LEVEL, LEVEL - BED_Y, "minecraft:sand");
+
+      assertDrains("Making pond smaller", wall, lakeLevel());
+    }
+
+    @Test
+    void stopsWhereTheLakeIsRemoved() throws Exception {
+      world.fitFormations(world.registerFormation("bridge", wetBridge(pier)));
+
+      assertDrains("Removing the water body", wall, fits());
+      var reason = stop().reason();
+      assertTrue(reason.contains("take the structure away first"), reason);
+    }
+
+    @Test
+    void keepsItsWaterWhereNothingChanges() throws Exception {
+      assertEquals(Map.of(), solveAgain());
+    }
+  }
+
+  /// Ground that comes back where the lake was fills the cells beside the wall, so nothing flows.
+  @Test
+  void aLakeThatGroundReplacesCanBeRemoved() throws Exception {
+    holdOneCell(false);
+    var alone = Formation.builder();
+    hold(alone, new Position(6, LEVEL, 4), WATER);
+    world.fitFormations(world.registerFormation("bridge", alone));
+
+    solved();
   }
 
   @Nested
