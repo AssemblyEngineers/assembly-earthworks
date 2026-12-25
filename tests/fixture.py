@@ -1,5 +1,6 @@
 """Independent golden payload, a one-chunk offline site, and real ae plan assertions."""
 
+import functools
 import hashlib
 import json
 import os
@@ -23,6 +24,7 @@ from fixture_capture import (
     replaced_states,
     world,
 )
+from fixture_parallel import on_private_site, run_checks
 from fixture_publication import private_site, staging_site
 from fixture_runtime import (
     PACK_DIGEST,
@@ -97,13 +99,18 @@ def golden(*, record_defaults=True):
     return b"AEJOBDAT\1" + word(len(context)) + context + payload
 
 
+# Ends a command that hangs. The checks run side by side, on GitHub with four cores between them, so
+# this is far more than one takes when nothing else runs.
+TIMEOUT = 600
+
+
 def run(ae, site, *args, expect=0):
     result = subprocess.run(
         [str(ae), "--json", *args],
         cwd=site,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=TIMEOUT,
         check=False,
     )
     if result.returncode != expect:
@@ -664,7 +671,7 @@ def build_formation_example(
                 "-cp", classpath, "-d", scratch, source,
             ],
             check=True,
-            timeout=120,
+            timeout=TIMEOUT,
         )
 
     authoring = BytesIO()
@@ -779,14 +786,14 @@ def run_studio_preview(runtime, site, scratch, probe, *arguments):
     subprocess.run(
         [jdk / "javac", "-cp", studio_jar, "-d", scratch, ROOT / "tests" / f"{probe}.java"],
         check=True,
-        timeout=120,
+        timeout=TIMEOUT,
     )
     classpath = os.pathsep.join((str(scratch), str(studio_jar)))
     solved = site / "data/solved/grade.solved"
     return subprocess.check_output(
         [jdk / "java", "-cp", classpath, f"earthworks.studio.{probe}", solved, *arguments],
         text=True,
-        timeout=120,
+        timeout=TIMEOUT,
     )
 
 
@@ -2417,7 +2424,7 @@ def engine_band(runtime, low, high, corners):
         capture_output=True,
         text=True,
         check=True,
-        timeout=120,
+        timeout=TIMEOUT,
     ).stdout
     return {tuple(map(int, line.split())) for line in out.splitlines()}
 
@@ -3060,36 +3067,62 @@ def verify_new_earthworks(runtime, target, road_jar):
         print("new earthwork: one that fits an unsolved road is solved by name after the road")
 
 
+# Each works on a copy of the site of its own, so they can run side by side.
+SITE_CHECKS = (
+    verify_curved_channel,
+    verify_platform_moved_down,
+    verify_cover_on_raised_pad,
+)
+ROAD_CHECKS = (
+    verify_older_levels,
+    verify_opening_crossing,
+    verify_dependent_exports,
+    verify_dependent_clearing,
+    verify_clearing_under_snow,
+    verify_clearing_stops_at_a_vine,
+    verify_planting_into_a_room,
+    verify_dependent_history,
+    verify_staged_pier,
+    verify_claimed_cells,
+    verify_running_water,
+    verify_raised_formation,
+    verify_opening_after_build,
+    verify_opening_through_cave_plants,
+    verify_structure_where_a_plant_was_cleared,
+    verify_plant_a_structure_splits,
+    verify_structure_moved_over_a_plant,
+    verify_plant_grown_in_a_saved_column,
+    verify_long_road,
+    verify_given_up_end,
+    verify_new_earthworks,
+)
+
+
 def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, road_jar=None):
-    verify_formation_example(runtime, target, extension_api, authoring_api, earthworks_authoring)
-    ae = runtime / "ae"
-    verify_landform_point_elevations(ae, target)
+    checks = [
+        functools.partial(
+            verify_formation_example,
+            runtime,
+            target,
+            extension_api,
+            authoring_api,
+            earthworks_authoring,
+        ),
+        functools.partial(verify_landform_point_elevations, runtime / "ae", target),
+        functools.partial(verify_edits_of_the_example, runtime / "ae", target),
+    ]
+    checks += [functools.partial(on_private_site, check, runtime, target) for check in SITE_CHECKS]
+    if road_jar is not None:
+        checks += [
+            functools.partial(on_private_site, check, runtime, target, road_jar)
+            for check in ROAD_CHECKS
+        ]
+    run_checks(checks)
+
+
+def verify_edits_of_the_example(ae, target):
+    """One site through all of these, in this order: each starts from what the last one left."""
     with private_site(target) as site:
-        verify_curved_channel(runtime, site)
-        verify_platform_moved_down(runtime, site)
-        verify_cover_on_raised_pad(runtime, site)
-        if road_jar is not None:
-            verify_older_levels(runtime, site, road_jar)
-            verify_opening_crossing(runtime, site, road_jar)
-            verify_dependent_exports(runtime, site, road_jar)
-            verify_dependent_clearing(runtime, site, road_jar)
-            verify_clearing_under_snow(runtime, site, road_jar)
-            verify_clearing_stops_at_a_vine(runtime, site, road_jar)
-            verify_planting_into_a_room(runtime, site, road_jar)
-            verify_dependent_history(runtime, site, road_jar)
-            verify_staged_pier(runtime, site, road_jar)
-            verify_claimed_cells(runtime, site, road_jar)
-            verify_running_water(runtime, site, road_jar)
-            verify_raised_formation(runtime, site, road_jar)
-            verify_opening_after_build(runtime, site, road_jar)
-            verify_opening_through_cave_plants(runtime, site, road_jar)
-            verify_structure_where_a_plant_was_cleared(runtime, site, road_jar)
-            verify_plant_a_structure_splits(runtime, site, road_jar)
-            verify_structure_moved_over_a_plant(runtime, site, road_jar)
-            verify_plant_grown_in_a_saved_column(runtime, site, road_jar)
-            verify_long_road(runtime, site, road_jar)
-            verify_given_up_end(runtime, site, road_jar)
-            verify_new_earthworks(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)

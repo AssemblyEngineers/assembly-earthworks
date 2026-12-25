@@ -201,6 +201,9 @@ tasks.register('planTest', Exec) {
     dependsOn 'fixtureSite', ':roadEngine:roadJar', ':authoring:publishAllPublicationsToStagingRepository'
     inputs.files(formationFiles, formationExtensionApi, formationAuthoringApi, stagedAuthoringJar)
     commandLine 'python3', 'tests/fixture.py', 'verify', runtime, fixtureDirectory.get().asFile
+    // The checks run side by side, three for every four tasks Gradle may run: the `ae` that each one
+    // waits for keeps more than one processor busy.
+    environment 'AE_PLAN_WORKERS', Math.max(1, gradle.startParameter.maxWorkerCount.intdiv(4) * 3)
     argumentProviders.add({
         [formationExtensionApi.get().singleFile.absolutePath,
          formationAuthoringApi.get().singleFile.absolutePath,
