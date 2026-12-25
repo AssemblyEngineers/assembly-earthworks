@@ -1245,20 +1245,6 @@ class AbutmentSite:
         return changes, changed_capture(self.site, capture, changes)
 
 
-def verify_claimed_cells(runtime, target, road_jar):
-    """An earthwork solves again after the structure it fits has been built, moved or removed.
-
-    The road fixture's abutment wins the cells it shares with the earthwork. It stands partly in the
-    ground, partly above its platform and partly inside an opening, and publishes its claims from
-    its ground history.
-    """
-    verify_built_and_moved_abutment(runtime, target, road_jar)
-    verify_removed_abutment(runtime, target, road_jar)
-    verify_support_left_to_the_plan(runtime, target, road_jar)
-    verify_leaf_of_a_felled_tree(runtime, target, road_jar)
-    verify_leaf_of_a_lone_structure(runtime, target, road_jar)
-
-
 def verify_support_left_to_the_plan(runtime, target, road_jar):
     """Blocks that only the structure's own will support do not stop the earthwork.
 
@@ -2003,7 +1989,24 @@ def verify_structure_where_a_plant_was_cleared(runtime, target, road_jar):
             print("cleared plant: stays gone under a structure with its brick at Y", brick[1])
 
 
-def verify_plant_a_structure_splits(runtime, target, road_jar):
+def split_plant_cases():
+    # Each case names the structure's cells and the cell that has to stay empty. A post beside the
+    # tall grass under the fill holds up the brick in the upper half's cell once the fill has gone.
+    lower, upper = (8, -60, 6), (8, -59, 6)
+    post = [(9, -60, 6), (9, -59, 6)]
+    culvert = [[x, -62, z] for x, z in RAISED_ROAD if x in (7, 8)]
+    filled = (PLANTS_UNDER_ROAD, -61, ())
+    opened = (PLANTS_BESIDE_AN_OPENING, -57, culvert)
+    return {
+        "tall grass under fill, upper held": (filled, [upper, *post], lower),
+        "tall grass under fill, lower held": (filled, [lower], upper),
+        "tall grass in an opening, upper held": (opened, [(7, -62, 7)], (7, -63, 7)),
+        "tall grass in an opening, lower held": (opened, [(7, -63, 7)], (7, -62, 7)),
+        "sugar cane in an opening, base held": (opened, [(8, -60, 7)], (8, -59, 7)),
+    }
+
+
+def verify_plant_a_structure_splits(label, runtime, target, road_jar):
     """An earthwork that goes while a structure holds part of a plant puts back no part that needs it.
 
     A road is raised over tall grass, or opens a cave under itself where tall grass and sugar cane
@@ -2012,26 +2015,12 @@ def verify_plant_a_structure_splits(runtime, target, road_jar):
     goes too, the plant comes back whole and the ground is as it first was. The pinned Engine
     refuses a plan that leaves half of a two-block plant.
     """
-    # Each case names the structure's cells and the cell that has to stay empty. A post beside the
-    # tall grass under the fill holds up the brick in the upper half's cell once the fill has gone.
-    lower, upper = (8, -60, 6), (8, -59, 6)
-    post = [(9, -60, 6), (9, -59, 6)]
-    culvert = [[x, -62, z] for x, z in RAISED_ROAD if x in (7, 8)]
-    filled = (PLANTS_UNDER_ROAD, -61, ())
-    opened = (PLANTS_BESIDE_AN_OPENING, -57, culvert)
-    cases = (
-        ("tall grass under fill, upper held", filled, [upper, *post], lower),
-        ("tall grass under fill, lower held", filled, [lower], upper),
-        ("tall grass in an opening, upper held", opened, [(7, -62, 7)], (7, -63, 7)),
-        ("tall grass in an opening, lower held", opened, [(7, -63, 7)], (7, -62, 7)),
-        ("sugar cane in an opening, base held", opened, [(8, -60, 7)], (8, -59, 7)),
-    )
-    for label, (plants, ground_y, openings), cells, emptied in cases:
-        with tempfile.TemporaryDirectory() as tmp:
-            road = RaisedRoad(runtime / "ae", target, Path(tmp), road_jar, plants, ground_y)
-            road.publish(road.pristine, -57, openings, -60 if openings else None)
-            _plan_split_plant(road, cells, emptied, narrowed="sugar cane" in label)
-            print("split plant:", label, "comes back whole once the structure goes")
+    (plants, ground_y, openings), cells, emptied = split_plant_cases()[label]
+    with tempfile.TemporaryDirectory() as tmp:
+        road = RaisedRoad(runtime / "ae", target, Path(tmp), road_jar, plants, ground_y)
+        road.publish(road.pristine, -57, openings, -60 if openings else None)
+        _plan_split_plant(road, cells, emptied, narrowed="sugar cane" in label)
+        print("split plant:", label, "comes back whole once the structure goes")
 
 
 def _plan_split_plant(road, cells, emptied, narrowed):
@@ -2090,7 +2079,7 @@ def _plan_split_plant(road, cells, emptied, narrowed):
     assert changed_capture(road.site, dropped, changes) == road.pristine, changes
 
 
-def verify_structure_moved_over_a_plant(runtime, target, road_jar):
+def verify_structure_moved_over_a_plant(way, plant, runtime, target, road_jar):
     """A structure moves a block up or down off a plant of two blocks, and the earthwork fills the
     cell that it frees.
 
@@ -2104,50 +2093,48 @@ def verify_structure_moved_over_a_plant(runtime, target, road_jar):
     # A leg beside the plant, so that the structure stands while the cell under it is empty.
     leg = [(x + 1, y, z) for y in (-61, -60, -59)]
     # The platform's level fills the cell that each move frees.
-    ways = (
-        ("up", -60, [upper, (x, -58, z)], lower),
-        ("down", -59, [(x, -61, z), lower], upper),
-    )
-    for plant in (TALL_GRASS, "minecraft:peony"):
-        for way, level, moved, freed in ways:
-            with tempfile.TemporaryDirectory() as tmp:
-                fixture = AbutmentSite(
-                    runtime / "ae", target, Path(tmp), road_jar, {plant: TALL_PLANT_FAMILY}
-                )
-                halves = {
-                    lower: {"block": plant, "properties": {"half": "lower"}},
-                    upper: {"block": plant, "properties": {"half": "upper"}},
-                }
-                pristine = changed_capture(fixture.site, fixture.pristine, halves)
-                platform = [[i, level, k] for i in range(x - 1, x + 2) for k in range(z - 1, z + 2)]
-                fixture.design([lower, upper, *leg], stations=platform)
-                fixture.solve_both(pristine)
-                _, built = fixture.plan(pristine)
+    level, moved, freed = {
+        "up": (-60, [upper, (x, -58, z)], lower),
+        "down": (-59, [(x, -61, z), lower], upper),
+    }[way]
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(
+            runtime / "ae", target, Path(tmp), road_jar, {plant: TALL_PLANT_FAMILY}
+        )
+        halves = {
+            lower: {"block": plant, "properties": {"half": "lower"}},
+            upper: {"block": plant, "properties": {"half": "upper"}},
+        }
+        pristine = changed_capture(fixture.site, fixture.pristine, halves)
+        platform = [[i, level, k] for i in range(x - 1, x + 2) for k in range(z - 1, z + 2)]
+        fixture.design([lower, upper, *leg], stations=platform)
+        fixture.solve_both(pristine)
+        _, built = fixture.plan(pristine)
 
-                fixture.design([*moved, *leg], stations=platform)
-                fixture.solve_both(built)
-                # AE5008 names the structure's cell that the earthwork leaves to the structure.
-                changes, filled = fixture.plan(built, findings=[("AE5008", "grade")])
-                assert changes[freed] == DIRT, changes
-                fixture.solve_both(filled)
-                again, unchanged = fixture.plan(filled, findings=STANDING)
-                assert unchanged == filled, again
+        fixture.design([*moved, *leg], stations=platform)
+        fixture.solve_both(built)
+        # AE5008 names the structure's cell that the earthwork leaves to the structure.
+        changes, filled = fixture.plan(built, findings=[("AE5008", "grade")])
+        assert changes[freed] == DIRT, changes
+        fixture.solve_both(filled)
+        again, unchanged = fixture.plan(filled, findings=STANDING)
+        assert unchanged == filled, again
 
-                obstructed = changed_capture(fixture.site, filled, {freed: PLANKS})
-                stopped = fixture.solve(
-                    "abutment", "abutment", "roadfixture", obstructed, expect=1
-                )
-                (stop,) = stopped["report"]["stops"]
-                assert stop["reason"].startswith(
-                    "This block changed since the Saved solution was accepted."
-                ), stop
-                assert stop["box"] == {"min": list(freed), "max": list(freed)}, stop
+        obstructed = changed_capture(fixture.site, filled, {freed: PLANKS})
+        stopped = fixture.solve(
+            "abutment", "abutment", "roadfixture", obstructed, expect=1
+        )
+        (stop,) = stopped["report"]["stops"]
+        assert stop["reason"].startswith(
+            "This block changed since the Saved solution was accepted."
+        ), stop
+        assert stop["box"] == {"min": list(freed), "max": list(freed)}, stop
 
-                fixture.design([], stations=[])
-                fixture.solve_both(filled)
-                changes, restored = fixture.plan(filled)
-                assert restored == pristine, changes
-                print("plant under a structure moved", way, "comes back whole:", plant)
+        fixture.design([], stations=[])
+        fixture.solve_both(filled)
+        changes, restored = fixture.plan(filled)
+        assert restored == pristine, changes
+        print("plant under a structure moved", way, "comes back whole:", plant)
 
 
 def verify_plant_grown_in_a_saved_column(runtime, target, road_jar):
@@ -3073,7 +3060,29 @@ SITE_CHECKS = (
     verify_platform_moved_down,
     verify_cover_on_raised_pad,
 )
+# An earthwork solves again after the structure it fits has been built, moved or removed. The road
+# fixture's abutment wins the cells it shares with the earthwork. It stands partly in the ground,
+# partly above its platform and partly inside an opening, and publishes its claims from its ground
+# history.
+CLAIMED_CELL_CHECKS = (
+    verify_built_and_moved_abutment,
+    verify_removed_abutment,
+    verify_support_left_to_the_plan,
+    verify_leaf_of_a_felled_tree,
+    verify_leaf_of_a_lone_structure,
+)
+# The slowest come first, so that none of them runs on alone at the end.
 ROAD_CHECKS = (
+    *CLAIMED_CELL_CHECKS,
+    *(functools.partial(verify_plant_a_structure_splits, label) for label in split_plant_cases()),
+    verify_running_water,
+    *(
+        functools.partial(verify_structure_moved_over_a_plant, way, plant)
+        for plant in (TALL_GRASS, "minecraft:peony")
+        for way in ("up", "down")
+    ),
+    verify_structure_where_a_plant_was_cleared,
+    verify_plant_grown_in_a_saved_column,
     verify_older_levels,
     verify_opening_crossing,
     verify_dependent_exports,
@@ -3083,15 +3092,9 @@ ROAD_CHECKS = (
     verify_planting_into_a_room,
     verify_dependent_history,
     verify_staged_pier,
-    verify_claimed_cells,
-    verify_running_water,
     verify_raised_formation,
     verify_opening_after_build,
     verify_opening_through_cave_plants,
-    verify_structure_where_a_plant_was_cleared,
-    verify_plant_a_structure_splits,
-    verify_structure_moved_over_a_plant,
-    verify_plant_grown_in_a_saved_column,
     verify_long_road,
     verify_given_up_end,
     verify_new_earthworks,
