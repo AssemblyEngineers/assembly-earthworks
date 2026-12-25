@@ -1782,9 +1782,18 @@ After the structure is built, the unchanged design solves again. A moved or remo
 gives its cells back, and the next solve of the lake fills them with water again, once the
 structure is solved and accepted anew.
 
-A lake can't be made shallower, be made smaller, be raised or be removed while a structure
-stands on its bed. Nor can it be lowered below water that it left in a block that the
-structure holds, such as a waterlogged wall: the block would keep that water and let it flow
-out. In each case take the structure away first, change the lake, and then place the structure
-again. To take it away, move it off the lake or roll back the plans that built it. Deleting its
-element leaves its blocks.
+The bed can't be raised above the ground that a structure stands on. So a lake can't be made
+shallower while a structure stands on its bed, and it can be raised only where the bed stays:
+raise the water level and add as many blocks to the depth.
+
+A solve also stops where it would take away water beside or under a waterlogged block that a
+structure holds, such as a wall that stands in the water. Lowering a lake can do that, and so
+can making it smaller or removing it. The block would keep its water and let it flow out. Take
+the structure away first, change the lake, and then place the structure again. To take it
+away, move it off the lake or roll back the plans that built it. Deleting its element leaves
+its blocks. A cell that the structure [seals](#seal-the-cells-that-hold-water-back) holds
+water back and stops nothing, and neither does a spill.
+
+The stop sees only blocks that already stand, so change and build a lake before you add or move
+a structure on it. A structure solved while the old water still stands can write waterlogged
+walls, and the change then leaves them with open sides.
