@@ -445,9 +445,8 @@ def verify_unreadable_solution(ae, source):
 
     A file of a later version is whole, so beside the ground of another solve it stops. A second
     earthwork solves once the damaged one has, and the plan comes out as it did before the
-    damage. When both files are unreadable, as after a downgrade, the Engine solves neither alone
-    and solves both as its stale review set. The ground saved with a file is still read, and stops
-    the solve when it is damaged too.
+    damage. When both files are unreadable, as after a downgrade, the stale review set solves
+    both. The ground saved with a file is still read, and stops the solve when it is damaged too.
     """
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp) / "site"
@@ -474,7 +473,7 @@ def verify_unreadable_solution(ae, source):
             accept_fixture(site, result, element, "solved", "earthworks")
 
         def solve_stale(capture):
-            """The Engine solves two or more stale elements only together."""
+            """Solve what is out of date as one review set, and accept each proposal."""
             event = run(ae, site, "solve", "--stale", *inputs[:-1], capture)[-1]
             assert event["event"] == "finished", event
             solved = []
@@ -491,7 +490,6 @@ def verify_unreadable_solution(ae, source):
             findings = sorted((f["code"], f["name"]) for f in event["findings"])
             return planned_changes(site / event["path"]), findings
 
-        # The new yard goes first: no other earthwork is solved by name while it waits.
         solve_and_accept("yard", inputs[-1])
         solve_and_accept("grade", inputs[-1])
 
@@ -2283,7 +2281,6 @@ def verify_long_road(runtime, target, road_jar):
                 "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
             )
         road(LONG_ROAD)
-        # Neither is solved by name while the other waits for its first solve.
         before = solve_ends({end: box for end, (_, _, box) in LONG_ROAD_ENDS.items()})
         changes = planned()
         raised = {
@@ -2307,11 +2304,13 @@ def verify_long_road(runtime, target, road_jar):
         # The road moves over the middle and at one column of the east end, far from the west one.
         road({**LONG_ROAD, (8, 8): -54, (13, 8): -61})
         assert_both_ends_stale(ae, site, inputs)
-        refused = run(
+        # One end is solved by name while the other is stale too.
+        alone = run(
             ae, site, "solve", "west", "--component", "earthworks", "--solver", "earthwork",
-            *inputs, expect=1,
-        )[-1]
-        assert refused["event"] == "refused" and refused["result"] is None, refused
+            *inputs,
+        )[-1]["result"]
+        assert alone["outcome"] == "done" and not alone["report"]["stops"], alone
+        assert alone["report"]["summary"].endswith(" from 6 -61 7 to 14 -54 9."), alone["report"]
         after = solve_ends(
             {"west": "from 6 -61 7 to 14 -54 9", "east": "from 1 -61 7 to 9 -54 9"}
         )
@@ -2960,7 +2959,8 @@ def verify_new_earthworks(runtime, target, road_jar):
     """An earthwork waits for its first solve, and a solve of the stale set picks it up.
 
     It waits for nothing else to be picked up: a water body is never solved, and a solved road
-    stays as it is. One that fits a road with no formation stops until the road is solved.
+    stays as it is. Each of two that wait is solved by name beside the other. One that fits a road
+    with no formation stops until the road is solved.
     """
     with tempfile.TemporaryDirectory() as tmp:
         ae = runtime / "ae"
@@ -3030,14 +3030,17 @@ def verify_new_earthworks(runtime, target, road_jar):
 
         earthwork("north", (11, 0), (15, 4), pad(13, 2))
         earthwork("south", (0, 11), (4, 15), pad(2, 13))
-        refused = solve("north", "earthwork", "earthworks", expect=1)
-        assert refused["result"] is None, refused
-        assert [(f["cause"], f["name"]) for f in refused["findings"]] == [
-            ("absent", "north"),
-            ("absent", "south"),
-        ], refused
-        assert solve_stale() == ["north", "south"]
-        print("new earthwork: two of them are not solved by name, and one stale set solves both")
+        # South is offered before either is accepted, so each of the two solves while the other
+        # waits. That offer read the store from before north, so south is solved again to accept it.
+        offer = solve("south", "earthwork", "earthworks")["result"]
+        assert offer["outcome"] == "done" and not offer["report"]["stops"], offer
+        accept("north", solve("north", "earthwork", "earthworks")["result"])
+        accept("south", solve("south", "earthwork", "earthworks")["result"])
+        event = run(ae, site, "plan", *inputs)[-1]
+        assert event["event"] == "finished", event
+        # The fixture road lowers no forms, so its only finding is that it wrote nothing.
+        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+        print("new earthwork: each of two is solved by name while the other waits")
 
         (site / "lane.ae").write_text("fixture_road lane { stations = [[7, -60, 13]] }\n")
         earthwork("verge", (5, 11), (9, 15), "fits = [lane]")

@@ -21,7 +21,7 @@ The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.25`, `authoring-api:0.2.6` |
+| Assembly Engine | `extension-api:0.5.25`, `authoring-api:0.2.7` |
 | Assembly Studio | `studio-api:2.0.0`, `studio-testkit:2.0.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
@@ -220,7 +220,7 @@ configurations {
 dependencies {
     compileOnly('org.assemblyengine:earthworks-authoring:0.1.3') { transitive = false }
     compileOnly('org.assemblyengine:extension-api:0.5.25') { transitive = false }
-    compileOnly('org.assemblyengine:authoring-api:0.2.6') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.7') { transitive = false }
     earthworksComponent 'org.assemblyengine:earthworks:0.1.3'
 }
 ```
@@ -1093,7 +1093,7 @@ through a solved data-file member named `formation`.
   proposes the formation with zero clearance above each station.
 
 Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.25`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.6` and
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.7` and
 `org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` compiles it against the version
 this checkout builds instead. It takes that jar from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring

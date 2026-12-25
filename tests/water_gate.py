@@ -107,7 +107,7 @@ def require_fluid_ticks(reg,case):
     The game time that settled_capture waits on goes on whether or not a chunk ticks, so a case
     could otherwise find no spread of water that never ticked. Over each chunk of the work box, a
     plan builds a closed stone trough with a source beside one empty cell, which only a fluid tick
-    fills. Each trough stands on a pillar, since a plan may not leave blocks floating.
+    fills. Each trough stands on a pillar, so that the plan leaves nothing in the air.
     """
     x1,z1,x2,z2=REGION
     before=snap(CAPTURE)

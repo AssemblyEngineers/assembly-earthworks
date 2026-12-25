@@ -93,22 +93,25 @@ def probe_moving_peer(ae, fixture):
         peer = accepted_pair(site, "peer")
         neighbor.write_text(peer_design(10))
         assert_stale_plan(ae, site, inputs)
-        refusal = run(ae, site, "solve", "grade", *solve, expect=1)[-1]
-        assert refusal["event"] == "refused" and refusal["result"] is None, refusal
-        assert [(f["code"], f["cause"], f["name"]) for f in refusal["findings"]] == [
-            ("AE3005", "stale", "grade"),
-            ("AE3005", "stale", "peer"),
-        ], refusal
+        # Grade is solved by name while the peer is stale too, and its solve finds the column.
+        result = run(ae, site, "solve", "grade", *solve, expect=1)[-1]["result"]
+        assert_shared_column_stop(result)
         assert accepted_pair(site, "grade") == grade
         assert accepted_pair(site, "peer") == peer
         print("Accepted adjacent areas stayed current until they shared a column")
 
 
+def assert_shared_column_stop(result):
+    assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
+    (stop,) = result["report"]["stops"]
+    assert "peer.areas[0].box" in stop["reason"], stop
+    assert stop["box"] == {"min": [10, -64, 10], "max": [10, -56, 10]}, stop
+
+
 def probe_new_peer(ae, fixture):
     """An unaccepted neighbor lets the solver report the shared column directly.
 
-    Neither earthwork is solved by name while the other is out of date, so both are solved as the
-    stale set, which stops at the first.
+    The stale set holds both earthworks and stops at the first.
     """
     with private_site(fixture) as site:
         inputs = selectors(site, "stone")
@@ -118,14 +121,11 @@ def probe_new_peer(ae, fixture):
         assert_stale_plan(ae, site, inputs)
         result = run(ae, site, "solve", "--stale", *inputs, expect=1)[-1]["result"]
 
-        assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
-        (stop,) = result["report"]["stops"]
-        assert "peer.areas[0].box" in stop["reason"], stop
-        assert stop["box"] == {"min": [10, -64, 10], "max": [10, -56, 10]}, stop
+        assert_shared_column_stop(result)
         assert accepted_pair(site, "grade") == grade
         assert not (site / "data/solved/peer.solved").exists()
         assert not (site / "data/stores/earthworks/peer").exists()
-        print("A new peer stopped the solve at", stop["box"])
+        print("A new peer stopped the solve at its shared column")
 
 
 if __name__ == "__main__":
