@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.rule.WorldView;
@@ -192,13 +193,22 @@ final class SurveyClaims {
   /// The cells whose structure blocks still await replacement, given back or owed, ordered by X, Z
   /// and Y.
   List<Position> givingBack() {
+    return cells(holding -> holding != Formation.Holding.HELD);
+  }
+
+  /// The cells that a structure writes, ordered by X, Z and Y.
+  List<Position> held() {
+    return cells(holding -> holding == Formation.Holding.HELD);
+  }
+
+  private List<Position> cells(Predicate<Formation.Holding> wanted) {
     var cells = new ArrayList<Position>();
     for (var entry : columns.entrySet()) {
       long column = entry.getKey();
       int x = (int) (column >> 32);
       int z = (int) column ^ Integer.MIN_VALUE;
       for (var run : entry.getValue().claims(x, z)) {
-        if (run.holding() == Formation.Holding.HELD) {
+        if (!wanted.test(run.holding())) {
           continue;
         }
         for (long y = run.fromY(); y <= run.toY(); y++) {

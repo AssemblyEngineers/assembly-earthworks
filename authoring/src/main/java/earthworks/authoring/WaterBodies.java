@@ -118,14 +118,11 @@ final class WaterBodies {
   }
 
   /// Describes one water body's shape, bed elevation, highest source elevation and lining.
-  private record Body(Name name, BasinShape shape, int bedTopY, int sourceTopY, BlockState shore) {
+  record Body(Name name, BasinShape shape, int bedTopY, int sourceTopY, BlockState shore) {
     StopSubject subject(String member) {
       return new StopSubject(name, Ground.name(member));
     }
   }
-
-  /// A lake with every column of its outline, those that structures take out of it too.
-  private record Outline(Body lake, BitSet columns) {}
 
   private static final String TAKE_AWAY =
       "take the structure away first (move it off the lake, or roll back the plans that built it)";
@@ -141,7 +138,6 @@ final class WaterBodies {
   private final int[] bedTopByColumn;
   private final boolean[] stoodIn;
   private final List<Body> bodies = new ArrayList<>();
-  private final List<Outline> lakes = new ArrayList<>();
   private boolean footprintsFrozen;
 
   WaterBodies(Ground ground) {
@@ -210,7 +206,6 @@ final class WaterBodies {
         new Body(element.name(), shape, bedTopY, (int) level, new BlockState(shore, Map.of()));
     bodies.add(body);
     if (shape == BasinShape.LAKE) {
-      lakes.add(new Outline(body, (BitSet) footprint.clone()));
       standStructures(footprint, body, rules);
     }
     surveyFootprint(footprint, body, rules);
@@ -257,6 +252,11 @@ final class WaterBodies {
   /// Hands the footprints to the verifier without exposing mutable arrays or cloning them.
   void freezeFootprints() {
     footprintsFrozen = true;
+  }
+
+  /// The body whose water lies over a column, or empty at a column that is no body's bed.
+  Optional<Body> bodyOver(int column) {
+    return Optional.ofNullable(bodyByBedColumn[column]);
   }
 
   boolean isBedColumn(int column) {
@@ -332,53 +332,6 @@ final class WaterBodies {
           "It holds no cell of this column, so the lake cannot tell where it stands. " + move);
     }
     return Optional.empty();
-  }
-
-  /// Stops where a lowered lake would leave its own water in a structure's block: a cell above the
-  /// new level that a structure holds, that holds water now, and that lies no higher than an
-  /// accepted solve filled this lake. The block would keep its water, which would then flow out.
-  /// Any other water is judged as ground is.
-  void requireNoStrandedWater(SolveHistory history) {
-    for (var outline : lakes) {
-      var columns = outline.columns();
-      int filledTopY = Integer.MIN_VALUE;
-      for (int i = columns.nextSetBit(0); i >= 0; i = columns.nextSetBit(i + 1)) {
-        var top = history.acceptedWaterTop(surveyedGround.worldX[i], surveyedGround.worldZ[i]);
-        filledTopY = Math.max(filledTopY, top.orElse(Integer.MIN_VALUE));
-      }
-      for (int i = columns.nextSetBit(0); i >= 0; i = columns.nextSetBit(i + 1)) {
-        requireNoStrandedWater(
-            outline.lake(), i, Math.min(filledTopY, surveyedGround.maxY), history);
-      }
-    }
-  }
-
-  private void requireNoStrandedWater(Body lake, int column, int filledTopY, SolveHistory history) {
-    int x = surveyedGround.worldX[column];
-    int z = surveyedGround.worldZ[column];
-    for (int y = lake.sourceTopY + 1; y <= filledTopY; y++) {
-      if (holds(column, y) && history.showsSource(Cell.fromWorldCoordinates(x, y, z))) {
-        throw surveyedGround
-            .stop(
-                "Water level Y "
-                    + lake.sourceTopY
-                    + " for "
-                    + lake.name.text()
-                    + " would leave water in the block at X "
-                    + x
-                    + ", Y "
-                    + y
-                    + ", Z "
-                    + z
-                    + ", which a structure holds, and the lake was filled that high before. To lower"
-                    + " it, "
-                    + TAKE_AWAY
-                    + ", lower the lake, and then place the structure again.",
-                column,
-                y)
-            .at(lake.subject("level"));
-      }
-    }
   }
 
   private boolean holds(int column, int y) {
