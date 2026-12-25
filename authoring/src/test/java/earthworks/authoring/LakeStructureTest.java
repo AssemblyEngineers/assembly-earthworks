@@ -1,0 +1,512 @@
+package earthworks.authoring;
+
+import static earthworks.authoring.CapturedWorld.originalState;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import earthworks.authoring.CapturedWorld.BasinShape;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.authoring.api.Outcome;
+import org.assemblyengine.authoring.api.Solution;
+import org.assemblyengine.authoring.api.Stop;
+import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/// Solves a lake with a bridge standing in it, as a bridge publishes itself: a row at the ground
+/// under each support, clear up to the deck, a claim on each cell that the bridge fills, and a row
+/// under each abutment on the banks.
+///
+/// The ground is the control plain: grass at Y 5 over dirt at Y 4 over stone. The lake covers x 3
+/// to 6 and z 3 to 6, with its bed at Y 3 and water at Y 4 and 5, which makes 32 sources. The deck
+/// runs along x over z 4 at Y 8, between abutments at x 1 and x 9.
+final class LakeStructureTest {
+  private static final BlockState AIR = originalState(Ground.AIR);
+  private static final BlockState WATER = WaterBodies.SOURCE;
+  private static final String BRICKS = "minecraft:stone_bricks";
+  private static final int BED_Y = 3;
+  private static final int LEVEL = 5;
+  private static final int DECK_Y = 8;
+  private static final int SOURCES = 32;
+
+  private final CapturedWorld world = new CapturedWorld();
+  private final EarthworkSolver warm = new EarthworkSolver((_, _, _) -> WaterBodies.Climate.STABLE);
+
+  @BeforeEach
+  void allowTheRiseToAnAbutment() {
+    world.allowSlopes(2);
+    world.setDefaultState(WATER);
+    world.fitBasin(BasinShape.LAKE);
+  }
+
+  /// A column of a support: the ground it stands on, and what each cell over it held before.
+  private record Pier(int x, int z, int groundY) {
+    List<Position> cells() {
+      var cells = new ArrayList<Position>();
+      for (int y = groundY + 1; y <= DECK_Y; y++) {
+        cells.add(new Position(x, y, z));
+      }
+      return cells;
+    }
+  }
+
+  /// What stood in a cell before a bridge built over the built lake.
+  private static BlockState overTheLake(Position cell) {
+    return cell.y() <= LEVEL ? WATER : AIR;
+  }
+
+  private static void hold(Formation.Builder formation, Position cell, BlockState original) {
+    int y = (int) cell.y();
+    formation.hold((int) cell.x(), (int) cell.z(), y, y, original);
+  }
+
+  private static void giveBack(Formation.Builder formation, Position cell, BlockState original) {
+    int y = (int) cell.y();
+    formation.giveBack((int) cell.x(), (int) cell.z(), y, y, original);
+  }
+
+  private static void stand(Formation.Builder formation, Pier pier, boolean isOverWater) {
+    formation.column(pier.x(), pier.z(), pier.groundY(), DECK_Y - 1 - pier.groundY());
+    for (var cell : pier.cells()) {
+      hold(formation, cell, isOverWater ? overTheLake(cell) : AIR);
+    }
+  }
+
+  private static List<Position> abutmentCells() {
+    return List.of(new Position(1, LEVEL + 1, 4), new Position(9, LEVEL + 1, 4));
+  }
+
+  private static Formation.Builder bridge() {
+    var formation = Formation.builder();
+    for (var cell : abutmentCells()) {
+      formation.column((int) cell.x(), (int) cell.z(), LEVEL, DECK_Y - LEVEL);
+      hold(formation, cell, AIR);
+    }
+    return formation;
+  }
+
+  /// A bridge solved over the built lake, so that its pier stands on the bed.
+  private static Formation.Builder wetBridge(Pier pier) {
+    var formation = bridge();
+    stand(formation, pier, true);
+    return formation;
+  }
+
+  /// A bridge solved over dry ground, so that its pier stands on the plain.
+  private static Formation.Builder dryBridge(Pier pier) {
+    var formation = bridge();
+    stand(formation, pier, false);
+    return formation;
+  }
+
+  private void fit(Formation.Builder structure) throws IOException {
+    var bridge = world.registerFormation("bridge", structure);
+    world.fitFormations(bridge, BasinShape.LAKE.name);
+  }
+
+  private void fitLakeAlone() {
+    world.fitFormations(BasinShape.LAKE.name);
+  }
+
+  private Solution solved() {
+    Outcome outcome = world.solve(warm);
+    if (outcome instanceof Stopped stopped) {
+      throw new AssertionError(stopped.summary() + " " + stopped.stops());
+    }
+    return assertInstanceOf(Solution.class, outcome);
+  }
+
+  private Stop stop() {
+    var stopped = assertInstanceOf(Stopped.class, world.solve(warm));
+    return stopped.stops().getFirst();
+  }
+
+  private void place(Position cell, String block) {
+    world.captureState(cell, originalState(block));
+  }
+
+  /// Accepts a solution, applies it to the capture and then places the structure's blocks, which
+  /// win the cells that the structure holds.
+  private void build(Solution solution, List<Position> structure) throws Exception {
+    world.acceptProposal(solution);
+    world.build();
+    structure.forEach(cell -> place(cell, BRICKS));
+  }
+
+  private static List<Position> built(Pier pier) {
+    var cells = new ArrayList<>(abutmentCells());
+    cells.addAll(pier.cells());
+    return cells;
+  }
+
+  private int water() {
+    int count = 0;
+    for (int x = 0; x <= 10; x++) {
+      for (int y = 0; y <= 12; y++) {
+        for (int z = 0; z <= 10; z++) {
+          if (world.block(x, y, z).equals("minecraft:water")) {
+            count++;
+          }
+        }
+      }
+    }
+    return count;
+  }
+
+  /// Accepts a second solve of the same design and returns what its plan would change.
+  private Map<Position, String> solveAgain() throws Exception {
+    world.acceptProposal(solved());
+    return world.build();
+  }
+
+  /// The lake is built first, and the bridge is solved over its water.
+  @Nested
+  class BridgeOverALake {
+    private final Pier pier = new Pier(4, 4, BED_Y);
+
+    @BeforeEach
+    void buildTheLake() throws Exception {
+      fitLakeAlone();
+      build(solved(), List.of());
+      assertEquals(SOURCES, water());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theFittedBridgeStandsInTheWaterAndThePlanThenEmpties(boolean areAbutmentsInTheArea)
+        throws Exception {
+      if (!areAbutmentsInTheArea) {
+        world.limitAreaTo(new Box(new Position(2, 0, 2), new Position(8, 12, 8)));
+      }
+      fit(wetBridge(pier));
+      var structure = areAbutmentsInTheArea ? built(pier) : new ArrayList<>(pier.cells());
+      build(solved(), structure);
+      abutmentCells().forEach(cell -> place(cell, BRICKS));
+
+      var changed = solveAgain();
+
+      assertEquals(Map.of(), changed);
+      assertEquals(SOURCES - 2, water());
+    }
+
+    /// Nothing but its formation tells the lake about a bridge.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theBuiltBridgeStopsTheLakeThatDoesNotFitIt(boolean areAbutmentsInTheArea)
+        throws Exception {
+      if (!areAbutmentsInTheArea) {
+        world.limitAreaTo(new Box(new Position(2, 0, 2), new Position(8, 12, 8)));
+      }
+      built(pier).forEach(cell -> place(cell, BRICKS));
+
+      var stop = stop();
+
+      assertTrue(stop.reason().contains("built or unknown block"), stop::reason);
+    }
+
+    /// A column under a cap holds only the cap, clear of the water that fills the column.
+    @Test
+    void waterRunsUnderACapThatStandsOnTheBed() throws Exception {
+      var formation = wetBridge(pier).column(5, 4, BED_Y, DECK_Y - 1 - BED_Y);
+      var cap = new Position(5, DECK_Y - 1, 4);
+      hold(formation, cap, AIR);
+      fit(formation);
+      var structure = new ArrayList<>(built(pier));
+      structure.add(cap);
+      build(solved(), structure);
+
+      assertEquals(Map.of(), solveAgain());
+      assertEquals(SOURCES - 2, water());
+    }
+
+    /// The bridge was solved over dry ground and built with the lake, which left its pier in air.
+    @Test
+    void aBridgeThatStandsOnDryGroundGetsItsGroundBack() throws Exception {
+      var dry = new Pier(4, 4, LEVEL);
+      built(dry).forEach(cell -> place(cell, BRICKS));
+      fit(dryBridge(dry));
+
+      build(solved(), List.of());
+
+      assertEquals("minecraft:dirt", world.block(4, LEVEL - 1, 4));
+      assertEquals("minecraft:grass_block", world.block(4, LEVEL, 4));
+      assertEquals(SOURCES - 2, water());
+      assertEquals(Map.of(), solveAgain());
+    }
+
+    @Test
+    void aMovedPierLeavesWaterWhereItStood() throws Exception {
+      fit(wetBridge(pier));
+      build(solved(), built(pier));
+      var moved = new Pier(5, 5, BED_Y);
+      var next = wetBridge(moved);
+      pier.cells().forEach(cell -> giveBack(next, cell, overTheLake(cell)));
+      fit(next);
+
+      var solution = solved();
+      build(solution, moved.cells());
+      pier.cells().stream()
+          .filter(cell -> cell.y() > LEVEL)
+          .forEach(cell -> place(cell, Ground.AIR));
+
+      assertEquals(SOURCES - 2, water());
+      for (int y = BED_Y + 1; y <= LEVEL; y++) {
+        assertEquals("minecraft:water", world.block(pier.x(), y, pier.z()));
+        assertEquals(BRICKS, world.block(moved.x(), y, moved.z()));
+      }
+      assertEquals(Map.of(), solveAgain());
+    }
+  }
+
+  /// The bridge is solved before there is water, so its pier stands on the plain.
+  @Nested
+  class LakeUnderABridge {
+    private final Pier pier = new Pier(4, 4, LEVEL);
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theLakeKeepsTheGroundUnderThePier(boolean isBuiltFirst) throws Exception {
+      if (isBuiltFirst) {
+        built(pier).forEach(cell -> place(cell, BRICKS));
+      }
+      fit(dryBridge(pier));
+
+      build(solved(), built(pier));
+
+      assertEquals(SOURCES - 2, water());
+      assertEquals("minecraft:grass_block", world.block(4, LEVEL, 4));
+      assertEquals(Map.of(), solveAgain());
+    }
+
+    @Test
+    void theLakeReadsTheBridgeInEitherFitOrder() throws Exception {
+      fit(dryBridge(pier));
+      var first = solved();
+      var bridge = world.registerFormation("bridge", dryBridge(pier));
+      world.fitFormations(BasinShape.LAKE.name, bridge);
+
+      var second = solved();
+
+      assertArrayEquals(bytes(first), bytes(second));
+    }
+
+    /// The ground under a cap lies under the water here, so the water runs over it, up to the cap.
+    /// Sand above that ground is dug as in any other column of the lake.
+    @ParameterizedTest
+    @ValueSource(strings = {Ground.AIR, "minecraft:sand"})
+    void waterStandsOverGroundThatARowHoldsUnderTheSurface(String atTheSurface) throws Exception {
+      place(new Position(4, LEVEL, 4), atTheSurface);
+      var cap = new Pier(4, 4, LEVEL);
+      var formation = bridge().column(4, 4, LEVEL - 1, DECK_Y - LEVEL);
+      cap.cells().forEach(cell -> hold(formation, cell, AIR));
+      fit(formation);
+
+      build(solved(), cap.cells());
+
+      assertEquals(SOURCES - 1, water());
+      assertEquals("minecraft:sand", world.block(4, LEVEL - 1, 4));
+      assertEquals("minecraft:water", world.block(4, LEVEL, 4));
+      assertEquals(Map.of(), solveAgain());
+    }
+
+    /// A footing that seals water stands under the row, where no water goes.
+    @Test
+    void aSealedFootingUnderTheRowIsNoPlaceForWater() throws Exception {
+      place(new Position(4, LEVEL, 4), Ground.AIR);
+      var cap = new Pier(4, 4, LEVEL);
+      var formation = bridge().column(4, 4, LEVEL - 1, DECK_Y - LEVEL);
+      cap.cells().forEach(cell -> hold(formation, cell, AIR));
+      formation.hold(4, 4, LEVEL - 1, LEVEL - 1, originalState("minecraft:dirt"));
+      formation.seal(4, 4, LEVEL - 1, LEVEL - 1);
+      fit(formation);
+
+      build(solved(), cap.cells());
+
+      assertEquals(SOURCES - 1, water());
+    }
+  }
+
+  /// A lake 4 deep, with its bed at Y 1, and a cap in the column (4, 4) over ground at Y 4.
+  @Nested
+  class DeepLake {
+    private static final int DEEP_BED_Y = 1;
+
+    @BeforeEach
+    void deepen() throws IOException {
+      var points =
+          List.of(
+              new Position(3, 0, 3),
+              new Position(6, 0, 3),
+              new Position(6, 0, 6),
+              new Position(3, 0, 6));
+      world.registerBody("pond", BasinShape.LAKE, points, 0, LEVEL, 4, "minecraft:sand");
+      var cap = new Pier(4, 4, LEVEL);
+      var formation = bridge().column(4, 4, LEVEL - 1, DECK_Y - LEVEL);
+      cap.cells().forEach(cell -> hold(formation, cell, AIR));
+      fit(formation);
+    }
+
+    /// The raised bed stands three blocks over the lake's, which its own slope would not allow.
+    @Test
+    void aRowRaisesTheBedOfItsColumnAlone() throws Exception {
+      build(solved(), new Pier(4, 4, LEVEL).cells());
+
+      assertEquals("minecraft:sand", world.block(4, LEVEL - 1, 4));
+      assertEquals("minecraft:sand", world.block(5, DEEP_BED_Y, 4));
+      assertEquals(16 * 4 - 3, water());
+    }
+
+    @Test
+    void aHollowInTheRaisedGroundBesideTheWaterStops() {
+      place(new Position(4, DEEP_BED_Y + 1, 4), Ground.AIR);
+
+      var stop = stop();
+
+      assertTrue(stop.reason().contains("gap in bank containment"), stop::reason);
+      assertEquals(Ground.cell(4, DEEP_BED_Y + 1, 4), stop.box());
+    }
+  }
+
+  /// What a structure holds in the water without a row under it.
+  @Nested
+  class HeldInTheWater {
+    private final Position held = new Position(6, LEVEL, 4);
+
+    private static Formation.Builder holding(Position cell) {
+      var formation = Formation.builder();
+      hold(formation, cell, AIR);
+      return formation;
+    }
+
+    @Test
+    void aLakePutsNoSourceThere() throws Exception {
+      fit(holding(held));
+
+      build(solved(), List.of(held));
+
+      assertEquals(SOURCES - 1, water());
+      assertEquals(BRICKS, world.block(held.x(), held.y(), held.z()));
+      assertEquals(Map.of(), solveAgain());
+    }
+
+    /// The block may be waterlogged, so the bank beside it has to hold as beside water.
+    @Test
+    void theBankBesideItStillHasToHold() throws Exception {
+      world.captureBlock(7, LEVEL, 4, Ground.AIR);
+      fit(holding(held));
+
+      var stop = stop();
+
+      assertEquals(Ground.cell(7, LEVEL, 4), stop.box());
+    }
+
+    @Test
+    void aChannelKeepsItsSource() throws Exception {
+      world.fitBasin(BasinShape.CHANNEL);
+      var cell = new Position(5, LEVEL, 5);
+      var bridge = world.registerFormation("bridge", holding(cell));
+      world.fitFormations(bridge, BasinShape.CHANNEL.name);
+
+      var changed = world.apply(solved());
+
+      assertEquals("minecraft:water", changed.get(cell));
+    }
+
+    @Test
+    void aSpillBesideItAloneIsNotReported() throws Exception {
+      var spill = new Position(7, LEVEL, 4);
+      var formation = holding(held);
+      hold(formation, spill, AIR);
+      formation.spill(7, 4, LEVEL, LEVEL);
+      fit(formation);
+
+      var solution = solved();
+
+      assertTrue(!solution.summary().contains("Water leaves"), solution::summary);
+    }
+  }
+
+  @Nested
+  class Refused {
+    private static final String OVERLAPS = "overlaps a fitted road or other structure.";
+
+    private void assertOverlaps() {
+      var stop = stop();
+      assertTrue(stop.reason().endsWith(OVERLAPS), stop::reason);
+    }
+
+    @Test
+    void aRowWithNothingStandingOnIt() throws Exception {
+      fit(bridge().column(4, 4, BED_Y, 4));
+
+      assertOverlaps();
+    }
+
+    /// A road's own blocks replace its top cell, and nothing of it stands over that.
+    @Test
+    void aRoadThatHoldsItsTopCells() throws Exception {
+      var road = bridge().column(4, 4, LEVEL, 2);
+      hold(road, new Position(4, LEVEL, 4), originalState("minecraft:grass_block"));
+      fit(road);
+
+      assertOverlaps();
+    }
+
+    @Test
+    void aStructureOverAnOpening() throws Exception {
+      var formation = bridge();
+      stand(formation, new Pier(4, 4, LEVEL), false);
+      formation.opening(4, 4, BED_Y - 1, BED_Y);
+      fit(formation);
+
+      assertOverlaps();
+    }
+
+    @Test
+    void aStructureThatStandsBelowTheBed() throws Exception {
+      var formation = bridge();
+      stand(formation, new Pier(4, 4, BED_Y - 1), false);
+      fit(formation);
+
+      assertOverlaps();
+    }
+
+    @Test
+    void aStructureThatRaisesTheGroundInTheLake() throws Exception {
+      var formation = bridge();
+      stand(formation, new Pier(4, 4, LEVEL + 1), false);
+      fit(formation);
+
+      assertOverlaps();
+    }
+
+    @Test
+    void aStructureThatLowersTheBank() throws Exception {
+      var formation = Formation.builder();
+      stand(formation, new Pier(2, 4, BED_Y), false);
+      fit(formation);
+
+      var stop = stop();
+
+      assertTrue(stop.reason().contains("gap in bank containment"), stop::reason);
+    }
+  }
+
+  private static byte[] bytes(Solution solution) {
+    var data = solution.data();
+    var bytes = new byte[data.remaining()];
+    data.get(bytes);
+    return bytes;
+  }
+}
