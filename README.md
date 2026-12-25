@@ -1049,6 +1049,14 @@ the pair and leaves the design and world as they were. A refusal reports the rea
 an inclusive box. The solver checks the resulting columns and material layers against
 the pads, fitted formations, landforms, terraces, water and grade constraints.
 
+A new earthwork is out of date until you solve it and accept the proposal. Until then `ae plan`
+stops with `needs_solve` and reports `AE3005` with cause `absent` for it, so no part of the site
+can be planned. `ae solve --stale` picks it up with everything else that is out of date and saves
+the results as one review set. On the pinned Engine, `ae solve` of one element runs only when every
+other out of date element names it, so use `--stale` when two new earthworks are waiting. An
+earthwork that fits an element with no saved formation, which the set does not solve, stops and
+refuses the whole set. Solve that element and accept it first.
+
 In Studio, select a tool from the Earthworks tool rail and draw in the view. Press
 Enter to finish in one undo step or Esc to cancel. In the command palette, choose
 **Landform line** for a ridge or valley and **Water body channel** for a channel.
@@ -1603,8 +1611,9 @@ solutions and paired ground under `data/` in place.
 `areas`, `keep` and `repair` take lists of `{box}` records. `pads` takes
 `{box, level}` and `smooth` takes `{box, radius}`. Write `fits` and `edges` as
 ordered lists of bare element names. Engine loads the optional `solved` member from
-`data/solved/<element>.solved`. A stale saved solution blocks planning with `AE3005 stale`.
-The solver can still read the stale solution and its paired ground for a new solve.
+`data/solved/<element>.solved`. A missing saved solution blocks planning with `AE3005 absent`,
+and a stale one with `AE3005 stale`. The solver can still read the stale solution and its paired
+ground for a new solve.
 
 The site's `earthworks` settings default to `1/3` for `cut_slope` and `fill_slope`,
 `0` (off) for `bench_every`, `3` for `bench_width` and `8` for `edge_smooth`.

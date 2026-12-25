@@ -72,6 +72,8 @@ def verify_excavation(ae, site, road_jar=None):
     registry, snapshot = world(site, "stone", soil_depth=2, water=True)
     dry = ("--registry", registry, "--snapshot", snapshot)
     if road_jar:
+        # The road is solved by name, so no unsolved earthwork may wait beside it.
+        (site / "grade.ae").unlink()
         write_opening(ae, site, dry, road_jar)
         design, excavation, face, operation = "fits = [road]", (5, -63, 5), (6, -63, 5), "opening"
     else:

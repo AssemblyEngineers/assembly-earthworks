@@ -104,15 +104,18 @@ def probe_moving_peer(ae, fixture):
 
 
 def probe_new_peer(ae, fixture):
-    """An unaccepted neighbor lets the solver report the shared column directly."""
+    """An unaccepted neighbor lets the solver report the shared column directly.
+
+    Neither earthwork is solved by name while the other is out of date, so both are solved as the
+    stale set, which stops at the first.
+    """
     with private_site(fixture) as site:
         inputs = selectors(site, "stone")
-        solve = ("--component", "earthworks", "--solver", "earthwork", *inputs)
         grade = accepted_pair(site, "grade")
         (site / "peer.ae").write_text(peer_design(10))
 
         assert_stale_plan(ae, site, inputs)
-        result = run(ae, site, "solve", "grade", *solve, expect=1)[-1]["result"]
+        result = run(ae, site, "solve", "--stale", *inputs, expect=1)[-1]["result"]
 
         assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
         (stop,) = result["report"]["stops"]
