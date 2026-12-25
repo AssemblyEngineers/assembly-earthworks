@@ -31,6 +31,7 @@ from fixture_capture import (
     water_blocks,
     world,
 )
+from fixture_java import light_runtime
 from fixture_publication import private_site
 
 
@@ -583,9 +584,10 @@ if __name__ == "__main__":
     parser.add_argument("road_jar", type=Path)
     parser.add_argument("--case", default="all", choices=("all", *CASES))
     args = parser.parse_args()
-    for case in CASES if args.case == "all" else (args.case,):
-        if case in OWN_PLANTS:
-            verify_own_plants(args.runtime, args.fixture, args.road_jar, case)
-        else:
-            verify_case(args.runtime, args.fixture, case)
-        print(f"{case}: passed", flush=True)
+    with light_runtime(args.runtime) as light:
+        for case in CASES if args.case == "all" else (args.case,):
+            if case in OWN_PLANTS:
+                verify_own_plants(light, args.fixture, args.road_jar, case)
+            else:
+                verify_case(light, args.fixture, case)
+            print(f"{case}: passed", flush=True)

@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from fixture import assert_stale_plan, run_studio_preview, solved_payload
+from fixture_java import light_runtime
 from fixture_publication import private_site
 from planting_history import (
     AIR,
@@ -137,6 +138,7 @@ if __name__ == "__main__":
     parser.add_argument("runtime", type=Path)
     parser.add_argument("fixture", type=Path)
     args = parser.parse_args()
-    verify(args.runtime, args.fixture)
-    verify_leaf_supported_by_retained_log(args.runtime, args.fixture)
+    with light_runtime(args.runtime) as light:
+        verify(light, args.fixture)
+        verify_leaf_supported_by_retained_log(light, args.fixture)
     print("retained valley: passed")

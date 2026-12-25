@@ -24,6 +24,7 @@ from fixture_capture import (
     replaced_states,
     world,
 )
+from fixture_java import light_runtime
 from fixture_parallel import on_private_site, run_checks
 from fixture_publication import private_site, staging_site
 from fixture_runtime import (
@@ -3492,6 +3493,8 @@ if __name__ == "__main__":
     elif command == "install":
         install(*map(Path, args))
     elif command == "verify":
-        verify(*map(Path, args))
+        runtime, *files = map(Path, args)
+        with light_runtime(runtime) as light:
+            verify(light, *files)
     else:
         raise SystemExit("expected golden, install or verify")

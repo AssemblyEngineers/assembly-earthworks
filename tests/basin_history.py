@@ -13,6 +13,7 @@ from fixture_capture import (
     replaced_states,
     save_capture,
 )
+from fixture_java import light_runtime
 from fixture_publication import private_site
 
 from fixture import (
@@ -320,4 +321,6 @@ def verify(runtime, target, road_jar):
 
 
 if __name__ == "__main__":
-    verify(*map(Path, sys.argv[1:]))
+    runtime, *files = map(Path, sys.argv[1:])
+    with light_runtime(runtime) as light:
+        verify(light, *files)
