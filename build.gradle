@@ -204,6 +204,8 @@ tasks.register('planTest', Exec) {
     // The checks run side by side, three for every four tasks Gradle may run: the `ae` that each one
     // waits for keeps more than one processor busy.
     environment 'AE_PLAN_WORKERS', Math.max(1, gradle.startParameter.maxWorkerCount.intdiv(4) * 3)
+    // -PplanPart=1/2 runs every second check, so that two machines can share them.
+    environment 'AE_PLAN_PART', providers.gradleProperty('planPart').getOrElse('')
     argumentProviders.add({
         [formationExtensionApi.get().singleFile.absolutePath,
          formationAuthoringApi.get().singleFile.absolutePath,

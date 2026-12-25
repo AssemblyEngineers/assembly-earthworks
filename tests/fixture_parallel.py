@@ -36,6 +36,17 @@ def worker_count():
     return max(1, int(allowed)) if allowed else min(8, os.cpu_count() or 1)
 
 
+def part_of(checks, part):
+    """Every check without a part, or for "2/3" the second, fifth, eighth and so on. The parts from
+    1/n to n/n hold every check once between them."""
+    if not part:
+        return list(checks)
+    number, count = map(int, part.split("/"))
+    if not 1 <= number <= count:
+        raise ValueError(f"no such part: {part}")
+    return list(checks)[number - 1 :: count]
+
+
 def _captured(check):
     """What the check printed, why it failed or nothing, and its seconds."""
     said = io.StringIO()
@@ -50,11 +61,14 @@ def _captured(check):
 
 
 def run_checks(checks, workers=None):
-    """Run every check, each in a process of the pool, and print them in the order given.
+    """Run the checks, each in a process of the pool, and print them in the order given. With a part
+    such as "1/2" in AE_PLAN_PART, run that part of them alone.
 
     A failure does not stop the others. Each check has to be a function of a module or a partial of
     one, since another process looks it up by name.
     """
+    part = os.environ.get("AE_PLAN_PART")
+    whole, checks = len(checks), part_of(checks, part)
     context = multiprocessing.get_context("spawn")
     failed = []
     with ProcessPoolExecutor(workers or worker_count(), mp_context=context) as pool:
@@ -68,4 +82,4 @@ def run_checks(checks, workers=None):
                 print(failure, file=sys.stderr, flush=True)
     if failed:
         raise SystemExit(f"{len(failed)} of {len(running)} checks failed: {', '.join(failed)}")
-    print(f"{len(running)} checks passed")
+    print(f"{len(running)} checks passed" + (f", part {part} of {whole}" if part else ""))
