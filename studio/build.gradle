@@ -1,7 +1,7 @@
 def overrideApi = providers.environmentVariable('AE_STUDIO_API')
 def studioApi = overrideApi.isPresent()
         ? files(rootProject.file(overrideApi.get()))
-        : 'org.assemblyengine:studio-api:1.8.0'
+        : 'org.assemblyengine:studio-api:2.0.0'
 if (overrideApi.isPresent() && !rootProject.file(overrideApi.get()).isFile()) {
     throw new GradleException("AE_STUDIO_API names a missing jar: ${overrideApi.get()}")
 }
@@ -9,7 +9,7 @@ if (overrideApi.isPresent() && !rootProject.file(overrideApi.get()).isFile()) {
 dependencies {
     compileOnly studioApi
     testImplementation studioApi
-    testImplementation('org.assemblyengine:studio-testkit:1.8.0') {
+    testImplementation('org.assemblyengine:studio-testkit:2.0.0') {
         // The override supplies the entire Studio API, including for the testkit.
         if (overrideApi.isPresent()) exclude group: 'org.assemblyengine', module: 'studio-api'
     }

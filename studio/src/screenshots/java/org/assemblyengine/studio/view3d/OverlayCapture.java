@@ -7,6 +7,8 @@ import java.awt.Rectangle;
 import java.awt.geom.AffineTransform;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -57,7 +59,18 @@ public final class OverlayCapture extends JPanel {
   /// Paints separated runs with the actual host chart, including its series legend.
   public static JComponent profile(List<ProfileSource.Line> lines) {
     var chart = new ProfileView();
-    chart.setSeries(ProfileView.Series.group(lines));
+    // The runs alone, as the host reads a source with no bands, markers or selected element.
+    chart.show(
+        List.of(
+            new ProfileData(
+                ProfileView.Series.group(lines),
+                List.of(),
+                List.of(),
+                false,
+                Optional.empty(),
+                OptionalDouble.empty(),
+                () -> true,
+                _ -> {})));
     if (!"Intact ground, Target".equals(chart.getAccessibleContext().getAccessibleDescription()))
       throw new AssertionError("Profile runs must share one legend entry per terrain series");
     return chart;
@@ -69,7 +82,7 @@ public final class OverlayCapture extends JPanel {
     var g = (Graphics2D) graphics;
     var bounds = getVisibleRect();
     if (top == null) {
-      layer.paint(g, camera, getWidth(), getHeight(), bounds);
+      layer.paint(g, camera, false, getWidth(), getHeight(), bounds);
     } else {
       double block = getWidth() / 12.0;
       top.setTransform(block, 0, 0, block, -block, -block * 2);
