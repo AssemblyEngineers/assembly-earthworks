@@ -322,7 +322,7 @@ final class WaterBodies {
         if (y > bedUnderWaterY && y <= sourceTopY && surveyedGround.sealed(i, y)) {
           throw floodedSeal(body, i, y);
         }
-        if (y > bedUnderWaterY && y <= sourceTopY && surveyedGround.keptOpen(i, y)) {
+        if (y > bedTopY && y <= sourceTopY && surveyedGround.keptOpen(i, y)) {
           throw floodedSpill(body, i, y);
         }
         if (surveyedGround.waterAt(surveyedGround.worldX[i], y, surveyedGround.worldZ[i])) {
