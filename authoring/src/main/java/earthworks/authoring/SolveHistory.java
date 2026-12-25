@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -677,6 +678,18 @@ final class SolveHistory {
     return GroundCover.snow(above.block()) && isRecorded(rules, cell, original, bare, previous)
         ? bare
         : captured;
+  }
+
+  /// The highest water source that the accepted solve put in a column, whether or not its plan has
+  /// run.
+  OptionalInt acceptedWaterTop(int x, int z) {
+    return acceptedSolution == null ? OptionalInt.empty() : acceptedSolution.waterTop(x, z);
+  }
+
+  /// Whether the capture shows a water source in a cell, in a block that holds one too. The state
+  /// of an empty cell is no input of the solve.
+  boolean showsSource(Cell cell) {
+    return !Ground.air(capturedBlock(cell)) && RefilledSpills.holdsSource(capturedState(cell));
   }
 
   /// The state that this solve captured at a cell.

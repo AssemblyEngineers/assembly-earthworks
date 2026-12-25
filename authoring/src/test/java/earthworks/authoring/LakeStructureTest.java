@@ -507,20 +507,129 @@ final class LakeStructureTest {
     }
   }
 
+  /// A built lake and bridge, with walls that stand waterlogged in the water, and then a lake
+  /// lowered to Y 4.
+  @Nested
+  class LoweredLake {
+    private static final String POND = "lake";
+    private final Pier pier = new Pier(4, 4, BED_Y);
+    private final Position wall = new Position(4, LEVEL, 4);
+
+    @BeforeEach
+    void buildBoth() throws Exception {
+      fitLakeAlone();
+      build(solved(), List.of());
+      fit(wetBridge(pier));
+      build(solved(), built(pier));
+    }
+
+    private void waterlog(Position cell) {
+      world.captureState(
+          cell, new BlockState("minecraft:stone_brick_wall", Map.of("waterlogged", "true")));
+    }
+
+    private void lower() {
+      var points =
+          List.of(
+              new Position(3, 0, 3),
+              new Position(6, 0, 3),
+              new Position(6, 0, 6),
+              new Position(3, 0, 6));
+      world.registerBody(
+          BasinShape.LAKE.name.text(), BasinShape.LAKE, points, 0, LEVEL - 1, 1, "minecraft:sand");
+    }
+
+    private void assertLeavesWater(Position cell) {
+      var stop = stop();
+
+      String starts =
+          "Water level Y 4 for "
+              + BasinShape.LAKE.name.text()
+              + " would leave water in the block at X 4, Y "
+              + cell.y()
+              + ", Z 4, which a structure holds";
+      assertTrue(stop.reason().startsWith(starts), stop::reason);
+      assertTrue(stop.reason().contains("take the structure away first"), stop::reason);
+      assertEquals(Ground.cell(4, (int) cell.y(), 4), stop.box());
+    }
+
+    @Test
+    void stopsAtAWallThatKeepsItsWater() {
+      waterlog(wall);
+      lower();
+
+      assertLeavesWater(wall);
+    }
+
+    /// The column of a row at the new level leaves the lake, and its wall still holds the water.
+    @Test
+    void stopsAtAWallOverARowThatReachesTheNewLevel() throws Exception {
+      var formation = bridge().column(4, 4, LEVEL - 1, DECK_Y - LEVEL);
+      new Pier(4, 4, LEVEL - 1).cells().forEach(cell -> hold(formation, cell, overTheLake(cell)));
+      fit(formation);
+      waterlog(wall);
+      lower();
+
+      assertLeavesWater(wall);
+    }
+
+    @Test
+    void goesDownPastDryBlocks() {
+      lower();
+
+      solved();
+    }
+
+    /// The lake never stood at Y 6, so a block that holds water there has it from elsewhere.
+    @Test
+    void leavesWaterThatItNeverFilledSoHigh() {
+      waterlog(new Position(4, LEVEL + 1, 4));
+      lower();
+
+      solved();
+    }
+
+    @Test
+    void keepsItsLevelAroundAWaterloggedWall() throws Exception {
+      waterlog(wall);
+
+      assertEquals(Map.of(), solveAgain());
+    }
+
+    /// The way out: the bridge gives its pier back, the lake goes down and the pier comes again.
+    @Test
+    void goesDownOnceTheStructureIsAway() throws Exception {
+      waterlog(wall);
+      var away = bridge();
+      pier.cells().forEach(cell -> giveBack(away, cell, overTheLake(cell)));
+      fit(away);
+      build(solved(), List.of());
+      pier.cells().forEach(cell -> world.captureState(cell, overTheLake(cell)));
+      lower();
+
+      build(solved(), List.of());
+      fit(wetBridge(pier));
+
+      solved();
+    }
+  }
+
   @Nested
   class Refused {
     private static final String OVERLAPS = "overlaps a fitted road or other structure.";
+    private static final String NOTHING_HELD = "It holds no cell of this column";
 
-    private void assertOverlaps() {
+    private void assertOverlaps(String because) {
       var stop = stop();
-      assertTrue(stop.reason().endsWith(OVERLAPS), stop::reason);
+      assertTrue(stop.reason().contains(OVERLAPS + " "), stop::reason);
+      assertTrue(stop.reason().contains(because), stop::reason);
     }
 
     @Test
     void aRowWithNothingStandingOnIt() throws Exception {
       fit(bridge().column(4, 4, BED_Y, 4));
 
-      assertOverlaps();
+      assertOverlaps(NOTHING_HELD);
     }
 
     /// The cells that a moved structure still has to give back are not ones that it stands on.
@@ -530,7 +639,40 @@ final class LakeStructureTest {
       giveBack(formation, new Position(4, LEVEL, 4), originalState("minecraft:grass_block"));
       fit(formation);
 
-      assertOverlaps();
+      assertOverlaps(NOTHING_HELD);
+    }
+
+    @Test
+    void aRowWhoseOnlyClaimIsAboveTheSite() throws Exception {
+      var formation = bridge().column(4, 4, BED_Y, 4);
+      hold(formation, new Position(4, 10_000, 4), AIR);
+      fit(formation);
+
+      assertOverlaps(NOTHING_HELD);
+    }
+
+    /// Another structure's deck over the road says nothing about the road.
+    @Test
+    void aRoadUnderAnotherStructure() throws Exception {
+      var road = world.registerFormation("road", Formation.builder().column(4, 4, LEVEL - 1, 2));
+      var over = Formation.builder();
+      hold(over, new Position(4, DECK_Y, 4), AIR);
+      var deck = world.registerFormation("deck", over);
+      world.fitFormations(road, deck, BasinShape.LAKE.name);
+
+      assertOverlaps(NOTHING_HELD);
+    }
+
+    /// Each formation that has a row in a column has to hold a cell there.
+    @Test
+    void aRoadOnTheRowOfAStructure() throws Exception {
+      var road = world.registerFormation("road", Formation.builder().column(4, 4, LEVEL - 1, 2));
+      var pier = Formation.builder();
+      stand(pier, new Pier(4, 4, LEVEL - 1), false);
+      var bridge = world.registerFormation("bridge", pier);
+      world.fitFormations(bridge, road, BasinShape.LAKE.name);
+
+      assertOverlaps(NOTHING_HELD);
     }
 
     @Test
@@ -540,7 +682,7 @@ final class LakeStructureTest {
       formation.opening(4, 4, BED_Y - 1, BED_Y);
       fit(formation);
 
-      assertOverlaps();
+      assertOverlaps("It keeps an opening under its surface here");
     }
 
     @Test
@@ -549,7 +691,7 @@ final class LakeStructureTest {
       stand(formation, new Pier(4, 4, BED_Y - 1), false);
       fit(formation);
 
-      assertOverlaps();
+      assertOverlaps("Its ground here is at Y 2, under the lake's bed at Y 3.");
     }
 
     @Test
@@ -558,7 +700,7 @@ final class LakeStructureTest {
       stand(formation, new Pier(4, 4, LEVEL + 1), false);
       fit(formation);
 
-      assertOverlaps();
+      assertOverlaps("Its ground here is at Y 6, above the ground at Y 5,");
     }
 
     @Test

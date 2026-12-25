@@ -6,6 +6,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +49,7 @@ final class Grade {
   final boolean[] holdIntactHeight;
   final long maxChange;
   final boolean[] isFittedFormation;
+  final boolean[] hasUnheldRow;
   // An opening keeps the inclusive band openingFromY through openingToY of a fitted column clear.
   final boolean[] hasOpening;
   final int[] openingFromY;
@@ -92,6 +94,7 @@ final class Grade {
     pinSource = new PinSource[surveyedGround.columnCount];
     holdIntactHeight = surveyedGround.kept.clone();
     isFittedFormation = new boolean[surveyedGround.columnCount];
+    hasUnheldRow = new boolean[surveyedGround.columnCount];
     hasOpening = new boolean[surveyedGround.columnCount];
     openingFromY = new int[surveyedGround.columnCount];
     openingToY = new int[surveyedGround.columnCount];
@@ -239,6 +242,25 @@ final class Grade {
       }
     }
     return OutsideRows.of(outside, rows.size());
+  }
+
+  /// Marks each column where a formation has a row and holds no cell. A lake lets a structure stand
+  /// only where the formation that has the row writes a cell.
+  void markUnheldRows(Formation.Decoded formation) {
+    var held = new HashSet<Long>();
+    for (var claim : formation.claims()) {
+      if (claim.holding() == Formation.Holding.HELD
+          && claim.fromY() <= surveyedGround.maxY
+          && claim.toY() >= surveyedGround.minY) {
+        held.add(Ground.key(claim.x(), claim.z()));
+      }
+    }
+    for (var row : formation.rows()) {
+      int column = surveyedGround.at(row.x(), row.z());
+      if (column >= 0 && !held.contains(Ground.key(row.x(), row.z()))) {
+        hasUnheldRow[column] = true;
+      }
+    }
   }
 
   /// Pins each fitted column at its top and records its clearance and faces. Returns the rows that
