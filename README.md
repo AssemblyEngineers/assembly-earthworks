@@ -350,11 +350,11 @@ earthwork saved air for one half. It does that where another block stands in the
 claim names the plant there, as when somebody's dirt fills the freed cell before the earthwork
 first writes at the half that is left. The plant is then lost and the ground stays. It is lost as
 well where the earthwork had already written in one of its two cells before the plant grew there.
-Solve a structure before the earthwork that fits it. Studio can solve the earthwork alone, and it
-then reads the structure's old claims: it may stop at a plant half as unsupported, which solving
-the structure clears. Once the structure has let the plant go, it can also put back one half
-alone, and each plan then leaves the earthwork out with `lone_half` (`AE5001`), while it still
-applies what the structures change. Set both halves of the plant back where it stood, by hand,
+Solve a structure before the earthwork that fits it. `ae solve` and Studio can solve the earthwork
+alone, and it then reads the structure's old claims: it may stop at a plant half as unsupported,
+which solving the structure clears. Once the structure has let the plant go, it can also put back
+one half alone, and each plan then leaves the earthwork out with `lone_half` (`AE5001`), while it
+still applies what the structures change. Set both halves of the plant back where it stood, by hand,
 then solve the structure and the earthwork.
 
 A leaf is not put back while nothing would hold it, as after the tree under it was felled: the
@@ -427,21 +427,25 @@ and its [lowerer](tests/road/engine/src/main/java/fixture/road/PierLowerer.java)
 
 #### Changes that stay refused
 
-Some changes to a site with trees end in a blocked plan or a refused solve that solving again
-does not clear. Go back to where the change started:
+Some changes to a site with trees end in a blocked plan, a refused solve or a plan that warns of
+snow or a vine in the air, and solving again does not clear them. Do not apply a plan with such a
+warning (`AE4091`): the plan is not blocked, though nothing holds the block. Go back to where the
+change started:
 [roll back](#move-or-remove-a-built-structure) any plan of it that you applied, and put back
 every solved file and store from then. Then make the change in smaller steps, solving and
 applying after each.
 
 - Two structures let go of one tree in the same round. A vine or snow needs one of the leaves,
   while that leaf, or the one that holds it, waits for a log that only the other structure's
-  solve puts back. The plan is blocked (`AE4161` or `AE4090`). Change one structure and then the
-  other. Where that order is blocked too, take them the other way round.
+  solve puts back. The plan is blocked (`AE4161` or `AE4090`), or it puts the vine or snow over
+  air and warns of it (`AE4091`). Change one structure and then the other. Where that order fails
+  too, take them the other way round.
 - An earthwork covered a cell while a structure owed it a leaf, vine or snow, and the structure
   then lets go. The earthwork keeps the cell empty, so what the structure puts back on or
   beyond it, another leaf as much as snow or a vine, has nothing to hold it (`SUPPORT: Engine
-  stranded`, or a blocked plan). Move the earthwork off the cell first, then the structure.
-  Where that is refused too, also roll back the plan that covered the cell.
+  stranded`, a blocked plan, or `AE4091` for snow or a vine). Move the earthwork off the cell
+  first, then the structure. Where that is refused too, also roll back the plan that covered the
+  cell.
 - A leaf goes back at another distance from a log than the earthwork saved for it, after a
   tree beside it was felled or a log that a structure wrote has gone. The earthwork's solve
   says that the block changed since the solution was accepted. Move the earthwork off the leaf
@@ -449,8 +453,9 @@ applying after each.
   way round.
 - A tree is felled, or its leaves decay, while a solved change is still waiting to be applied.
   The next solve says that a block changed. Where the change put owed snow back, later solves
-  succeed instead and each plan is blocked for snow over air (`AE4090`). For both, put back the
-  solved files and stores from before the solve whose plan you never applied, and solve again.
+  succeed instead and each plan puts the snow over air and warns of it (`AE4091`). For both, put
+  back the solved files and stores from before the solve whose plan you never applied, and solve
+  again.
 
 #### When your payload cannot be read
 
@@ -950,8 +955,8 @@ An earthwork of the same site and your structure can both take one tree. Neither
 what the other removes.
 
 - Solved while the tree stands, the two plan together, and the removals of one block count once.
-- After that plan is applied, both solutions are stale, and the Engine refuses to solve either
-  one alone. Run `ae solve --stale`. Your clearing returns nothing for a tree that is gone.
+- After that plan is applied, both solutions are stale. Run `ae solve --stale`, which solves
+  both. Your clearing returns nothing for a tree that is gone.
 - The earthwork keeps what it cleared in its saved ground, and puts it back once it no longer
   needs the space, into your cells too. Your solution is not stale for that if it cleared
   nothing there, so solve your structure again after such a plan.
@@ -1052,8 +1057,8 @@ the pads, fitted formations, landforms, terraces, water and grade constraints.
 A new earthwork is out of date until you solve it and accept the proposal. Until then `ae plan`
 stops with `needs_solve` and reports `AE3005` with cause `absent` for it, so no part of the site
 can be planned. `ae solve --stale` picks it up with everything else that is out of date and saves
-the results as one review set. On the pinned Engine, `ae solve` of one element runs only when every
-other out of date element names it, so use `--stale` when two new earthworks are waiting.
+the results as one review set. `ae solve <element>` solves it alone, also while other elements
+are out of date.
 
 Any earthwork that stops refuses the whole set, and the others get no proposal. Fix what its stop
 names and run the set again, or take a new earthwork's design out of the site until the others are
@@ -1176,10 +1181,9 @@ Fit 1, road: 27 of 42 rows are outside the Areas, from 6 -61 7 to 14 -55 9.
 | would move ground at the edge of Area | A row on an outer column of the areas is not at the height of the ground there. Move that edge to where the formation has no row or meets the ground, or extend the area over more of the structure. |
 
 Each solution holds the digest of the whole structure, its design and its formation. A change
-anywhere along it, such as at the far end, makes both earthworks stale. The Engine then refuses
-to solve either one alone, so run `ae solve --stale` and accept the review set. On the same
-captured ground, an earthwork whose own rows, openings and claims did not change proposes the
-same terrain edits.
+anywhere along it, such as at the far end, makes both earthworks stale. Run `ae solve --stale`
+and accept the review set. On the same captured ground, an earthwork whose own rows, openings and
+claims did not change proposes the same terrain edits.
 
 To split one long earthwork that has already written ground, that ground has to go back first.
 One of the two new earthworks is the old one, under its old name. All that it wrote outside its
@@ -1551,11 +1555,9 @@ after which the blocks that stand there count as original ground.
 `AE3005` with cause `stale`, "The solved data for <element> is stale.", is also what a design
 edit or an applied plan gives. For a damaged file it means that the job data can be read and the
 payload cannot: it has another file type or version, as after a downgrade, or it is incomplete
-or has a wrong checksum. Solve the element again. While a solution is stale
-the Engine solves one element alone only when every other stale element names it, as an
-earthwork names what it fits, so solve the unreadable one before other elements. When two or
-more are stale, as after a downgrade, run `ae solve --stale`, which solves them as one review
-set.
+or has a wrong checksum. Solve the element again, alone with `ae solve <element>` or with
+everything else that is out of date. When two or more are stale, as after a downgrade, run
+`ae solve --stale`, which solves them as one review set.
 
 That solve checks the blocks against the records of the Saved ground as usual. A payload of
 another type or version with a right checksum was written whole, so the ground must still be the
