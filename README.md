@@ -1056,7 +1056,8 @@ When redrawing with **Corner radii**, draw one inner corner per entry or remove 
 list before redrawing and set the new radii afterward. Select an earthwork before
 drawing a pad, terrace, smoothing area or keep area. **Section** compares intact and
 solved ground in Profile. The Inspector shows whether the selected earthwork needs a
-solve. Choose **Solve** there or in the toolbar, then review the proposal.
+solve. Choose **Solve** there or in the toolbar. Studio shows what will run and waits for you
+to start it, unless you turned that preview off. Then review the proposal.
 
 Within one earthwork, a cell covered by several areas is reported against the first
 covering box in declaration order. Work boxes of different earthworks must be
