@@ -4,7 +4,7 @@ plugins {
 }
 
 // The one version of both published packages.
-version = '0.1.3'
+version = '0.1.4'
 
 def apiRepository = providers.gradleProperty('apiRepository')
 if (apiRepository.isPresent()) {
