@@ -1,6 +1,7 @@
 """Run the pinned Engine with less of Java's optimizing."""
 
 import contextlib
+import os
 from pathlib import Path
 import tempfile
 
@@ -16,8 +17,12 @@ LIGHT = "export JDK_JAVA_OPTIONS=-XX:TieredStopAtLevel=1\n"
 def light_runtime(runtime):
     """A folder that stands for `runtime`: its own files, behind a launcher that sets `LIGHT`.
 
-    The Engine starts its solvers as processes of their own, which take over the setting.
+    The Engine starts its solvers as processes of their own, which take over the setting. GitHub's
+    run of the main branch keeps the runtime as it is, since that is what a person runs.
     """
+    if os.environ.get("GITHUB_REF") == "refs/heads/main":
+        yield runtime
+        return
     launcher = (runtime / "ae").read_text()
     if launcher.count(CLEARED) != 1:
         raise AssertionError(f"{runtime / 'ae'} no longer clears Java's options in one line")
