@@ -245,6 +245,25 @@ final class LakeStructureTest {
       assertEquals(Map.of(), solveAgain());
     }
 
+    /// A footing sunk into the bed is the row's own cell, with the deck over the clear space.
+    @Test
+    void aFootingInTheBedLeavesTheWaterOverIt() throws Exception {
+      var footing = new Position(4, BED_Y, 4);
+      var deck = new Position(4, DECK_Y, 4);
+      var formation = bridge().column(4, 4, BED_Y, DECK_Y - 1 - BED_Y);
+      hold(formation, footing, originalState("minecraft:sand"));
+      hold(formation, deck, AIR);
+      fit(formation);
+      var structure = new ArrayList<>(abutmentCells());
+      structure.add(footing);
+      structure.add(deck);
+
+      build(solved(), structure);
+
+      assertEquals(SOURCES, water());
+      assertEquals(Map.of(), solveAgain());
+    }
+
     @Test
     void aMovedPierLeavesWaterWhereItStood() throws Exception {
       fit(wetBridge(pier));
@@ -317,6 +336,37 @@ final class LakeStructureTest {
       assertEquals(SOURCES - 1, water());
       assertEquals("minecraft:sand", world.block(4, LEVEL - 1, 4));
       assertEquals("minecraft:water", world.block(4, LEVEL, 4));
+      assertEquals(Map.of(), solveAgain());
+    }
+
+    /// A footing buried in dry ground lies under the row, and only the deck holds a cell over it.
+    @Test
+    void aBuriedFootingKeepsTheGroundOverIt() throws Exception {
+      var footing = new Position(4, LEVEL - 1, 4);
+      var deck = new Position(4, DECK_Y, 4);
+      var formation = bridge().column(4, 4, LEVEL, DECK_Y - 1 - LEVEL);
+      hold(formation, footing, originalState("minecraft:dirt"));
+      hold(formation, deck, AIR);
+      fit(formation);
+
+      build(solved(), List.of(footing, deck));
+
+      assertEquals(SOURCES - 2, water());
+      assertEquals("minecraft:grass_block", world.block(4, LEVEL, 4));
+      assertEquals(Map.of(), solveAgain());
+    }
+
+    /// A road's own blocks replace its top cell, so it crosses the lake as a causeway.
+    @Test
+    void aRoadThatHoldsItsTopCellsStandsAsACauseway() throws Exception {
+      var road = bridge().column(4, 4, LEVEL, 2);
+      var surface = new Position(4, LEVEL, 4);
+      hold(road, surface, originalState("minecraft:grass_block"));
+      fit(road);
+
+      build(solved(), List.of(surface));
+
+      assertEquals(SOURCES - 2, water());
       assertEquals(Map.of(), solveAgain());
     }
 
@@ -453,12 +503,12 @@ final class LakeStructureTest {
       assertOverlaps();
     }
 
-    /// A road's own blocks replace its top cell, and nothing of it stands over that.
+    /// The cells that a moved structure still has to give back are not ones that it stands on.
     @Test
-    void aRoadThatHoldsItsTopCells() throws Exception {
-      var road = bridge().column(4, 4, LEVEL, 2);
-      hold(road, new Position(4, LEVEL, 4), originalState("minecraft:grass_block"));
-      fit(road);
+    void aRowThatOnlyGivesCellsBack() throws Exception {
+      var formation = bridge().column(4, 4, BED_Y, 4);
+      giveBack(formation, new Position(4, LEVEL, 4), originalState("minecraft:grass_block"));
+      fit(formation);
 
       assertOverlaps();
     }
