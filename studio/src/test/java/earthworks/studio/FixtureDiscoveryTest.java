@@ -207,6 +207,7 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
             _ -> false,
             _ -> () -> {},
             new ModuleContext.ShapeServices(_ -> Optional.empty(), _ -> {}, _ -> Optional.empty()),
+            new NoHostActions(),
             () -> {});
     return new ModuleContext(
         site, workspace.selection(), workspace.camera(), services, this::report);
@@ -250,5 +251,18 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
         workspace.close();
       }
     });
+  }
+
+  /// The module asks for none of Studio's own commands.
+  private static final class NoHostActions implements ModuleContext.HostActions {
+    @Override
+    public Optional<String> unavailableReason(String actionId) {
+      return Optional.of("Not offered by this test");
+    }
+
+    @Override
+    public void run(String actionId) {
+      throw new AssertionError("The module asked Studio to run " + actionId);
+    }
   }
 }
