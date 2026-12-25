@@ -9,7 +9,7 @@ import shutil
 import struct
 import tempfile
 import zlib
-from hills_gate import ROOT,SITE,PROFILE,TARGET,SEED,ae,accept,plans,solve,snap,writes
+from hills_gate import ROOT,SITE,PROFILE,TARGET,SEED,ae,accept,plans,solve,snap,waits,writes
 from berm_gate import archive_ledger,render
 from landscape_cases import Case,box
 from landscape_gate import canopy_delta,selectors
@@ -134,10 +134,10 @@ def run_case(case):
         result=solve('grade','earthworks','earthwork',sel,stop);repeat=solve('grade','earthworks','earthwork',sel,stop);assert result['report']==repeat['report'];e.update(report=result['report'],outcome=result['outcome'])
         if not stop:
             assert 'Independent terrain checks passed' in result['report']['summary'] and (SITE/result['files'][0]).read_bytes()==(SITE/repeat['files'][0]).read_bytes();e['solution_sha256']=accept(result)
-        pid,path,files=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=files)
         if stop:
-            assert not delta and not b.diff(capture());e['writes']=0;e['unchanged_content_sha256']=b.digest()
+            waits(sel);assert not b.diff(capture());e['writes']=0;e['unchanged_content_sha256']=b.digest()
         else:
+            pid,path,files=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=files)
             assert delta;predicted=delta|canopy_delta(b,delta);assert all(x<=i<=xx and z<=j<=zz for i,y,j in predicted)
             e['apply']=ae('apply',pid,*TARGET)
             try:
