@@ -72,12 +72,12 @@ final class LowererTest {
   private final Terrain terrain = new Terrain(EARTH);
 
   @Test
-  void unsolvedEarthworkEmitsNothing() throws LoweringRefusal {
+  void refusesUnsolvedEarthworkAsMissingItsSolution() {
     Element unsolved = SITE.element(null);
 
-    List<Form> forms = terrain.lower(unsolved);
+    LoweringRefusal refusal = assertThrows(LoweringRefusal.class, () -> terrain.lower(unsolved));
 
-    assertEquals(List.of(), forms);
+    assertEquals("missing_solution", refusal.getMessage());
   }
 
   /// Reversing the declared rows does not affect the canonical bytes.

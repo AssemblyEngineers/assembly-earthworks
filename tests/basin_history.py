@@ -67,6 +67,8 @@ class Basin:
 
     def accept_road(self, road_jar, opening_from):
         run(self.ae, self.site, "component", "add", "--file", str(road_jar))
+        # The road is solved by name, so no unsolved earthwork may wait beside it.
+        (self.site / "grade.ae").unlink()
         stations = [[x, -58, z] for x in range(2, 8) for z in (5, 6)]
         openings = [[x, opening_from, z] for x, z in CROSSING_COLUMNS]
         (self.site / "road.ae").write_text(

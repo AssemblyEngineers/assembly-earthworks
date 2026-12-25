@@ -155,10 +155,12 @@ final class Terrain implements Lowerer {
     this.earth = earth;
   }
 
-  /// An unsolved design emits nothing. A solved one must consume exactly one valid payload.
+  /// An unsolved design is refused as `missing_solution`: the Engine takes mere absence for nothing
+  /// to do, and a solve of every pending element would pass the earthwork by. A solved one must
+  /// consume exactly one valid payload.
   @Override
   public List<Form> lower(Element element) throws LoweringRefusal {
-    if (!element.has(Engine.SOLVED)) return List.of();
+    if (!element.has(Engine.SOLVED)) throw new LoweringRefusal("missing_solution");
     var file = new Payload(element.dataFile(Engine.SOLVED));
     file.fingerprint(element);
 

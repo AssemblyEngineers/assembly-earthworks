@@ -113,6 +113,16 @@ def run(ae, site, *args, expect=0):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
+def waits_for(event, *names):
+    """Whether a plan was refused only for the first solves of the named elements."""
+    found = [(f["code"], f["cause"], f["name"]) for f in event.get("findings", [])]
+    return (
+        event["event"] == "refused"
+        and event["reason"] == "needs_solve"
+        and found == [("AE3005", "absent", name) for name in names]
+    )
+
+
 def selectors(site, backing):
     registry, snapshot = world(site, backing)
     return ("--registry", registry, "--snapshot", snapshot)
@@ -473,8 +483,9 @@ def verify_unreadable_solution(ae, source):
             findings = sorted((f["code"], f["name"]) for f in event["findings"])
             return planned_changes(site / event["path"]), findings
 
-        solve_and_accept("grade", inputs[-1])
+        # The new yard goes first: no other earthwork is solved by name while it waits.
         solve_and_accept("yard", inputs[-1])
+        solve_and_accept("grade", inputs[-1])
 
         first = store.read_bytes()
         design = site / "grade.ae"
@@ -2254,12 +2265,14 @@ def verify_long_road(runtime, target, road_jar):
             accept_fixture(site, result, end, "solved", "earthworks")
             return solved_payload(site, end, "solved")
 
-        def solve_end(end):
-            result = run(
-                ae, site, "solve", end, "--component", "earthworks", "--solver", "earthwork",
-                *inputs,
-            )[-1]["result"]
-            return accept_end(end, result, LONG_ROAD_ENDS[end][2])
+        def solve_ends(boxes):
+            """Solve the two earthworks as one review set, and give each payload by its end."""
+            payloads = {}
+            for result in run(ae, site, "solve", "--stale", *inputs)[-1]["review"]:
+                solved = result["edit"]["documentChanges"][0]
+                end = solved["designUri"].rsplit("/", 1)[-1].removesuffix(".ae")
+                payloads[end] = accept_end(end, result, boxes[end])
+            return payloads
 
         def planned():
             event = run(ae, site, "plan", *inputs)[-1]
@@ -2275,7 +2288,8 @@ def verify_long_road(runtime, target, road_jar):
                 "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
             )
         road(LONG_ROAD)
-        before = {end: solve_end(end) for end in LONG_ROAD_ENDS}
+        # Neither is solved by name while the other waits for its first solve.
+        before = solve_ends({end: box for end, (_, _, box) in LONG_ROAD_ENDS.items()})
         changes = planned()
         raised = {
             (x, z) for _, columns, _ in LONG_ROAD_ENDS.values() for x in columns for z in (7, 8, 9)
@@ -2303,12 +2317,9 @@ def verify_long_road(runtime, target, road_jar):
             *inputs, expect=1,
         )[-1]
         assert refused["event"] == "refused" and refused["result"] is None, refused
-        moved = {"west": "from 6 -61 7 to 14 -54 9", "east": "from 1 -61 7 to 9 -54 9"}
-        after = {}
-        for result in run(ae, site, "solve", "--stale", *inputs)[-1]["review"]:
-            solved = result["edit"]["documentChanges"][0]
-            end = solved["designUri"].rsplit("/", 1)[-1].removesuffix(".ae")
-            after[end] = accept_end(end, result, moved[end])
+        after = solve_ends(
+            {"west": "from 6 -61 7 to 14 -54 9", "east": "from 1 -61 7 to 9 -54 9"}
+        )
         assert answer(after["west"]) == answer(before["west"]), "the west earthwork's edits changed"
         assert answer(after["east"]) != answer(before["east"]), "the east earthwork missed its row"
         assert {(x, z) for x, _, z in planned()} == raised - {(13, 8)}
@@ -2371,8 +2382,7 @@ def verify_given_up_end(runtime, target, road_jar):
             return changes, changed_capture(fixture.site, capture, changes)
 
         publish(("west", "east"), fixture.pristine)
-        for end in END_CELLS:
-            accept_end(end, fixture.solve(end, "earthwork", "earthworks", fixture.pristine))
+        solve_review(fixture.pristine)
         changes, built = apply(fixture.pristine)
         cells = [*END_CELLS["west"], *END_CELLS["east"]]
         assert all(changes[cell] == BRICKS for cell in cells), changes
@@ -2511,11 +2521,9 @@ def verify_curved_channel(runtime, target):
     ):
         with tempfile.TemporaryDirectory() as tmp:
             site, inputs = curved_channel_site(target, tmp, radius)
-            # The unsolved earthwork writes nothing; the radius itself gets no finding.
-            event = run(ae, site, "plan", *inputs)[-1]
-            assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "grade")], (
-                event
-            )
+            # Planning waits for the earthwork's solve; the radius itself gets no finding.
+            event = run(ae, site, "plan", *inputs, expect=1)[-1]
+            assert waits_for(event, "grade"), event
             refused = run(
                 ae,
                 site,
@@ -2953,6 +2961,105 @@ def verify_dependent_clearing(runtime, target, road_jar):
         print("dependent clearing: the earthwork gives back", len(returned), "cells into the box")
 
 
+def verify_new_earthworks(runtime, target, road_jar):
+    """An earthwork waits for its first solve, and a solve of the stale set picks it up.
+
+    It waits for nothing else to be picked up: a water body is never solved, and a solved road
+    stays as it is. One that fits a road with no formation stops until the road is solved.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = road_site(ae, target, Path(tmp), road_jar)
+        inputs = crossing_world(site)
+
+        def earthwork(name, low, high, member):
+            (site / f"{name}.ae").write_text(
+                f"earthwork {name} {{\n"
+                f"  areas = [{{ box = {{ min = [{low[0]},-64,{low[1]}]"
+                f" max = [{high[0]},-52,{high[1]}] }} }}]\n"
+                f"  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  {member}\n}}\n"
+            )
+
+        def pad(x, z):
+            return f"pads = [{{ box = {{ min = [{x},-64,{z}] max = [{x},-56,{z}] }} level = -60 }}]"
+
+        def solve(element, solver, component, expect=0):
+            return run(
+                ae, site, "solve", element, "--component", component, "--solver", solver, *inputs,
+                expect=expect,
+            )[-1]
+
+        def accept(element, result, member="solved", component="earthworks"):
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(site, result, element, member, component)
+
+        def solve_road(name, station):
+            (site / f"{name}.ae").write_text(
+                f"fixture_road {name} {{ stations = [{station}] }}\n"
+            )
+            result = solve(name, "stations", "roadfixture")["result"]
+            accept(name, result, "formation", "roadfixture")
+
+        def solve_stale():
+            names = []
+            for result in run(ae, site, "solve", "--stale", *inputs)[-1]["review"]:
+                name = Path(result["edit"]["documentChanges"][0]["newUri"]).stem
+                accept(name, result)
+                names.append(name)
+            return sorted(names)
+
+        def refused_plan():
+            """The refused plan, without the note that a fixture road writes nothing."""
+            event = run(ae, site, "plan", *inputs, expect=1)[-1]
+            event["findings"] = [f for f in event["findings"] if f["code"] != "AE5007"]
+            return event
+
+        (site / "pond.ae").write_text(
+            "water_body pond { shape = lake points = [[3, 0, 3], [6, 0, 3], [6, 0, 6], [3, 0, 6]]"
+            ' level = -61 depth = 2 shore = "minecraft:sand" }\n'
+        )
+        earthwork("basin", (0, 0), (9, 9), "fits = [pond]")
+        assert waits_for(refused_plan(), "basin")
+        assert solve_stale() == ["basin"]
+        event = run(ae, site, "plan", *inputs)[-1]
+        assert event["event"] == "finished" and not event["findings"], event
+        water = planned_changes(site / event["path"]).values()
+        assert any(state["block"] == "minecraft:water" for state in water), sorted(water, key=str)
+        print("new earthwork: one that fits only a water body is solved with the stale set")
+
+        solve_road("road", "[13, -60, 13]")
+        earthwork("bank", (11, 11), (15, 15), "fits = [road]")
+        assert waits_for(refused_plan(), "bank")
+        assert solve_stale() == ["bank"]
+        print("new earthwork: one that fits a solved road is solved with the stale set")
+
+        earthwork("north", (11, 0), (15, 4), pad(13, 2))
+        earthwork("south", (0, 11), (4, 15), pad(2, 13))
+        refused = solve("north", "earthwork", "earthworks", expect=1)
+        assert refused["result"] is None, refused
+        assert [(f["cause"], f["name"]) for f in refused["findings"]] == [
+            ("absent", "north"),
+            ("absent", "south"),
+        ], refused
+        assert solve_stale() == ["north", "south"]
+        print("new earthwork: two of them are not solved by name, and one stale set solves both")
+
+        (site / "lane.ae").write_text("fixture_road lane { stations = [[7, -60, 13]] }\n")
+        earthwork("verge", (5, 11), (9, 15), "fits = [lane]")
+        stopped = solve("verge", "earthwork", "earthworks", expect=1)["result"]
+        (stop,) = stopped["report"]["stops"]
+        assert stop["reason"] == (
+            "The element lane in Landforms to fit has no saved formation. Solve it and accept the"
+            " proposal."
+        ), stop
+        solve_road("lane", "[7, -60, 13]")
+        accept("verge", solve("verge", "earthwork", "earthworks")["result"])
+        event = run(ae, site, "plan", *inputs)[-1]
+        assert event["event"] == "finished", event
+        assert {f["code"] for f in event["findings"]} == {"AE5007"}, event["findings"]
+        print("new earthwork: one that fits an unsolved road is solved by name after the road")
+
+
 def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, road_jar=None):
     verify_formation_example(runtime, target, extension_api, authoring_api, earthworks_authoring)
     ae = runtime / "ae"
@@ -2982,6 +3089,7 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
             verify_plant_grown_in_a_saved_column(runtime, site, road_jar)
             verify_long_road(runtime, site, road_jar)
             verify_given_up_end(runtime, site, road_jar)
+            verify_new_earthworks(runtime, site, road_jar)
         verify_presentation(ae, site)
         verify_pad_stop(ae, site)
         verify_area_floor_stop(ae, site)
