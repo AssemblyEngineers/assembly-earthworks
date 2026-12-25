@@ -316,8 +316,8 @@ final class WaterBodies {
         requireHoldingOpening(body, i, rules, footprint);
       }
 
-      requireBed(body, i);
       int bedUnderWaterY = stoodIn[i] ? rules.pinnedTopY[i] : bedTopY;
+      requireBed(body, i, bedUnderWaterY);
       for (int y = bedTopY; y <= Math.max(sourceTopY, surveyedGround.intactTopY[i]); y++) {
         if (y > bedUnderWaterY && y <= sourceTopY && surveyedGround.sealed(i, y)) {
           throw floodedSeal(body, i, y);
@@ -344,11 +344,13 @@ final class WaterBodies {
 
   /// Requires ground or a structure's footing in the two cells under the water. A footing that
   /// stands higher than the ground must reach down to it, since Earthworks fills no void under one.
-  private void requireBed(Body body, int column) {
+  /// A bed raised to a structure's ground takes no spill up to that ground either.
+  private void requireBed(Body body, int column, int bedUnderWaterY) {
     int bedTopY = body.bedTopY;
-    for (int y = bedTopY; y >= bedTopY - 1; y--) {
+    for (int y = bedUnderWaterY; y >= bedTopY - 1; y--) {
       if (surveyedGround.keptOpen(column, y)
-          || !surveyedGround.sealed(column, y)
+          || y <= bedTopY
+              && !surveyedGround.sealed(column, y)
               && !isKnownSealingBlock(surveyedGround.block(column, y))) {
         throw gapUnderBed(body, column, y);
       }
