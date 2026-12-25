@@ -21,8 +21,8 @@ The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.24`, `authoring-api:0.2.4` |
-| Assembly Studio | `studio-api:1.8.0`, `studio-testkit:1.8.0` (tests only) |
+| Assembly Engine | `extension-api:0.5.25`, `authoring-api:0.2.6` |
+| Assembly Studio | `studio-api:2.0.0`, `studio-testkit:2.0.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
 set `ORG_GRADLE_PROJECT_githubPackagesUsername` and `ORG_GRADLE_PROJECT_githubPackagesPassword`.
@@ -59,7 +59,7 @@ published testkit to exercise failed startup, contribution cleanup and design to
 Set `AE_STUDIO_API` to the path of a compatible local Studio API jar to compile and test
 against that jar. With the override set, Gradle excludes the testkit's transitive
 `studio-api` so the tests and testkit share the local classes. Gradle still resolves
-`studio-testkit:1.8.0` from the selected Maven repository.
+`studio-testkit:2.0.0` from the selected Maven repository.
 
 ### Offline integration checks
 
@@ -219,8 +219,8 @@ configurations {
 
 dependencies {
     compileOnly('org.assemblyengine:earthworks-authoring:0.1.2') { transitive = false }
-    compileOnly('org.assemblyengine:extension-api:0.5.24') { transitive = false }
-    compileOnly('org.assemblyengine:authoring-api:0.2.4') { transitive = false }
+    compileOnly('org.assemblyengine:extension-api:0.5.25') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.6') { transitive = false }
     earthworksComponent 'org.assemblyengine:earthworks:0.1.2'
 }
 ```
@@ -1080,8 +1080,8 @@ through a solved data-file member named `formation`.
 - [MarkerAuthor.java](fixtures/grade-markers/authoring/src/main/java/markers/authoring/MarkerAuthor.java)
   proposes the formation with zero clearance above each station.
 
-Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.24`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.4` and
+Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.25`. Compile
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.6` and
 `org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` compiles it against the version
 this checkout builds instead. It takes that jar from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring
