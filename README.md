@@ -218,10 +218,10 @@ configurations {
 }
 
 dependencies {
-    compileOnly('org.assemblyengine:earthworks-authoring:0.1.2') { transitive = false }
+    compileOnly('org.assemblyengine:earthworks-authoring:0.1.3') { transitive = false }
     compileOnly('org.assemblyengine:extension-api:0.5.25') { transitive = false }
     compileOnly('org.assemblyengine:authoring-api:0.2.6') { transitive = false }
-    earthworksComponent 'org.assemblyengine:earthworks:0.1.2'
+    earthworksComponent 'org.assemblyengine:earthworks:0.1.3'
 }
 ```
 
