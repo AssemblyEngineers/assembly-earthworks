@@ -7,6 +7,7 @@ import sys
 import zlib
 from fixture import assert_stale_plan, golden, restore_golden_design, run, selectors
 from fixture_acceptance import accept_fixture
+from fixture_java import light_runtime
 from fixture_publication import private_site
 
 
@@ -129,8 +130,9 @@ def probe_new_peer(ae, fixture):
 
 if __name__ == "__main__":
     runtime, fixture = map(Path, sys.argv[1:])
-    ae = runtime / "ae"
-    probe_old_inputs(ae, fixture)
-    probe_composition(ae, fixture)
-    probe_moving_peer(ae, fixture)
-    probe_new_peer(ae, fixture)
+    with light_runtime(runtime) as light:
+        ae = light / "ae"
+        probe_old_inputs(ae, fixture)
+        probe_composition(ae, fixture)
+        probe_moving_peer(ae, fixture)
+        probe_new_peer(ae, fixture)

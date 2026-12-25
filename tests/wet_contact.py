@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fixture import accept_fixture, assert_stale_plan, run, solve_example, solved_payload
 from fixture_capture import PLANE, save_capture, world
+from fixture_java import light_runtime
 from fixture_publication import private_site
 
 GRADE_SOLVE = ("solve", "grade", "--component", "earthworks", "--solver", "earthwork")
@@ -119,4 +120,6 @@ def verify(runtime, target, road_jar):
 
 
 if __name__ == "__main__":
-    verify(*map(Path, sys.argv[1:]))
+    runtime, *files = map(Path, sys.argv[1:])
+    with light_runtime(runtime) as light:
+        verify(light, *files)

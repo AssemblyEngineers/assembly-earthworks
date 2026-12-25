@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fixture import accept_fixture, assert_stale_plan, run, solve_example
 from fixture_capture import AIR, changed_capture, family, planned_changes, save_capture, world
+from fixture_java import light_runtime
 from fixture_publication import private_site
 
 
@@ -88,6 +89,6 @@ def verify(ae, site):
 
 if __name__ == "__main__":
     runtime, target = map(Path, sys.argv[1:])
-    with private_site(target) as site:
-        verify(runtime / "ae", site)
+    with light_runtime(runtime) as light, private_site(target) as site:
+        verify(light / "ae", site)
     print("The original schema restores exactly. The incompatible schema stops before acceptance.")
