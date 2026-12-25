@@ -1053,9 +1053,12 @@ A new earthwork is out of date until you solve it and accept the proposal. Until
 stops with `needs_solve` and reports `AE3005` with cause `absent` for it, so no part of the site
 can be planned. `ae solve --stale` picks it up with everything else that is out of date and saves
 the results as one review set. On the pinned Engine, `ae solve` of one element runs only when every
-other out of date element names it, so use `--stale` when two new earthworks are waiting. An
-earthwork that fits an element with no saved formation, which the set does not solve, stops and
-refuses the whole set. Solve that element and accept it first.
+other out of date element names it, so use `--stale` when two new earthworks are waiting.
+
+Any earthwork that stops refuses the whole set, and the others get no proposal. Fix what its stop
+names and run the set again, or take a new earthwork's design out of the site until the others are
+solved. An earthwork that fits an element with no saved formation, which the set does not solve,
+stops in this way, so solve that element and accept it first.
 
 In Studio, select a tool from the Earthworks tool rail and draw in the view. Press
 Enter to finish in one undo step or Esc to cancel. In the command palette, choose
