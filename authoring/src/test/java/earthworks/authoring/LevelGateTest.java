@@ -49,6 +49,8 @@ final class LevelGateTest {
     private String floor = "";
     // Cells east of the gate that the structure builds solid.
     private boolean hasEastWall;
+    // A cell in the bank beside the gate, which the structure holds.
+    private boolean hasPost;
 
     private Lock(String kind, int width) {
       this.kind = kind;
@@ -115,6 +117,9 @@ final class LevelGateTest {
             formation.hold(x, z, y, y, original).spill(x, z, y, y);
           }
         }
+      }
+      if (hasPost) {
+        formation.hold(5, 3, 4, 4, originalState(CapturedWorld.intactBlock(4)));
       }
       return world.registerFormation("lock", formation);
     }
@@ -289,6 +294,23 @@ final class LevelGateTest {
 
   private static List<Position> atHeight(List<Position> cells, int y) {
     return cells.stream().filter(cell -> cell.y() == y).toList();
+  }
+
+  /// The game makes the gate's sources again, so the solve takes no water from beside a post that
+  /// stands waterlogged next to the gate.
+  @Test
+  void aGateThatFillsAgainTakesNoWaterFromBesideAWaterloggedPost() throws Exception {
+    var lock = built("raised bank", 1);
+    lock.letTheWaterIn();
+    lock.hasPost = true;
+    var wall = Map.of("waterlogged", "true");
+    var post = new Position(5, 4, 3);
+    lock.world.captureState(post, new BlockState("minecraft:stone_brick_wall", wall));
+    lock.blocks.put(post, "minecraft:stone_brick_wall");
+
+    var changes = lock.design(5, 5);
+
+    assertLeft(changes, lock.gate());
   }
 
   /// Water that the game would not make again is old water.

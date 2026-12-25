@@ -604,23 +604,44 @@ final class LakeStructureTest {
       solved();
     }
 
-    /// The structure's own blocks stand between the wall and the rest of the water.
-    @Test
-    void goesDownWhereSolidCellsStandBetween() throws Exception {
-      var formation = wetBridge(pier);
-      var around =
+    private List<Position> aroundTheWall() {
+      return new ArrayList<>(
           List.of(
               new Position(3, LEVEL, 4),
               new Position(5, LEVEL, 4),
               new Position(4, LEVEL, 3),
-              new Position(4, LEVEL, 5));
+              new Position(4, LEVEL, 5)));
+    }
+
+    /// The structure's own cells stand between the wall and the rest of the water. Built, they are
+    /// blocks with no water. Before that, their water stays for the blocks that will go there.
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void goesDownWhereItsOwnCellsStandBetween(boolean areBuilt) throws Exception {
+      var formation = wetBridge(pier);
+      var around = aroundTheWall();
+      around.forEach(cell -> hold(formation, cell, WATER));
+      fit(formation);
+      build(solved(), areBuilt ? around : List.of());
+      waterlog(wall);
+      lower();
+
+      solved();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void stopsAtWaterOnAnyOneSide(int open) throws Exception {
+      var formation = wetBridge(pier);
+      var around = aroundTheWall();
+      around.remove(open);
       around.forEach(cell -> hold(formation, cell, WATER));
       fit(formation);
       build(solved(), around);
       waterlog(wall);
       lower();
 
-      solved();
+      assertDrains("Lowering pond", wall, lakeLevel());
     }
 
     @Test
@@ -687,6 +708,19 @@ final class LakeStructureTest {
     var formation = Formation.builder();
     hold(formation, cell, WATER);
     formation.spill(6, 4, LEVEL, LEVEL);
+    fit(formation);
+    waterlog(cell);
+    relay(LEVEL - 1);
+
+    solved();
+  }
+
+  /// The cells that a new lake digs hold no water yet, so it takes none from beside the block.
+  @Test
+  void aNewLakeIsDugBesideAWaterloggedBlock() throws Exception {
+    var cell = new Position(6, LEVEL, 4);
+    var formation = Formation.builder();
+    hold(formation, cell, originalState("minecraft:grass_block"));
     fit(formation);
     waterlog(cell);
     relay(LEVEL - 1);
