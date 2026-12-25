@@ -284,23 +284,18 @@ final class WaterBodies {
     }
   }
 
-  /// Whether a fitted column of a lake is one that a structure stands in: it holds a cell in the
-  /// clear space over its row, as a leg or a cap does and a road's surface does not. The row's
-  /// ground may not lie below the lake's bed, which it would open, nor above the intact ground,
-  /// which the lake would have to build up. An opening would let the water through.
+  /// Whether a fitted column of a lake is one that a structure stands in: it writes a cell there,
+  /// which may be a footing at or under the row as much as a leg over it. A row without a claim
+  /// says nothing about which cells the water may fill. The row's ground may not lie below the
+  /// lake's bed, which it would open, nor above the intact ground, which the lake would have to
+  /// build up. An opening would let the water through.
   private boolean standsOn(int column, Body body, Grade rules) {
     int groundY = rules.pinnedTopY[column];
-    if (rules.hasOpening[column]
-        || groundY < body.bedTopY
-        || groundY > surveyedGround.intactTopY[column]) {
-      return false;
-    }
-    for (int y = groundY + 1; y <= groundY + rules.clearanceAbove[column]; y++) {
-      if (holds(column, y)) {
-        return true;
-      }
-    }
-    return false;
+    return !rules.hasOpening[column]
+        && groundY >= body.bedTopY
+        && groundY <= surveyedGround.intactTopY[column]
+        && surveyedGround.claims.holdsIn(
+            surveyedGround.worldX[column], surveyedGround.worldZ[column]);
   }
 
   private boolean holds(int column, int y) {
