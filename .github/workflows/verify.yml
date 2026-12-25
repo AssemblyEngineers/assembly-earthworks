@@ -4,6 +4,12 @@ on:
   push:
   workflow_dispatch:
 
+# A push to a branch stops the check of the commit that it replaces. On main every run finishes:
+# a release asks for a passed run of its commit.
+concurrency:
+  group: verify-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   packages: read
