@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fixture_java import CLEARED, light_runtime
 
@@ -12,9 +13,13 @@ class LightRuntimeTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        self.on("refs/heads/a-branch")
         self.runtime = Path(folder.name)
         (self.runtime / "lib").mkdir()
         (self.runtime / "lib/cli.jar").write_text("the engine")
+
+    def on(self, ref):
+        self.enterContext(patch.dict("os.environ", {"GITHUB_REF": ref}))
 
     def launcher(self, text):
         (self.runtime / "ae").write_text(text)
@@ -37,6 +42,11 @@ class LightRuntimeTest(unittest.TestCase):
         self.assertFalse(light.exists())
         self.assertEqual("the engine", (self.runtime / "lib/cli.jar").read_text())
         self.assertEqual(f"#!/bin/sh\n{CLEARED}", (self.runtime / "ae").read_text())
+
+    def test_githubs_run_of_main_uses_the_runtime_itself(self):
+        self.on("refs/heads/main")
+        with light_runtime(self.runtime) as light:
+            self.assertEqual(self.runtime, light)
 
     def test_a_launcher_that_clears_the_options_differently_is_refused(self):
         self.launcher("#!/bin/sh\nexec java\n")
