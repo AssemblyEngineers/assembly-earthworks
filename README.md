@@ -1752,22 +1752,39 @@ a deck does. The lake then does the following.
   it, so a hollow in that ground stops the solve as a gap in bank containment.
 - A row at the water level or above it takes its column out of the water. The column is a
   bank like any other, so the lake keeps that ground.
-- A column with a row and no held cell stops the solve. So does a column with an opening, and
-  a row below the bed or above the intact ground. The lake neither opens its bed for a
-  structure nor builds ground up to one.
+- A column where the formation that has the row holds no cell stops the solve. So does a
+  column with an opening, and a row below the bed or above the intact ground. The lake neither
+  opens its bed for a structure nor builds ground up to one. The stop says which of these it
+  found.
 
-A road that claims its cells and has no opening is a structure like any other here, so it
-crosses the lake as a causeway and divides the water.
+A road that claims its cells and has no opening is a structure like any other here. At the
+water level or above, it crosses the lake as a causeway and divides the water. A road that dips
+below the water is accepted too, and water stands on it there.
 
 A structure reads the world and not the lake, so where its supports end depends on what was
 there when it was solved. Solved over dry ground, a bridge stands on that ground, and the lake
 keeps it under each pier, as a block of bank in the water where the ground reaches the water
 level. For piers that go down to the bed, build the lake first, then add the bridge and solve
-it over the water. A structure that fills cells in water has to write what belongs there
-itself, such as a waterlogged wall. The earthwork's own write at a held cell is a cut, which
-does not replace water, so the plan can report `AE5008` for it before the structure is built
-as well as after.
+it over the water.
+
+Build the lake first in a dry hollow that it is to fill, too. A structure solved in the dry
+hollow writes its blocks dry, and the lake puts no water in a cell that the structure holds.
+The plan of the unchanged design is then not empty after the build: a second solve and plan
+waterlogs the walls. Where a footing covers the lower half of a tall plant, the structure holds
+the upper half as air, so the first plan leaves a hole at that cell in the water. The game
+fills it, and the structure's next solve can stop at the changed block.
+
+A structure that fills cells in water has to write what belongs there itself, such as a
+waterlogged wall. The earthwork's own write at a held cell is a cut, which does not replace
+water, so the plan can report `AE5008` for it before the structure is built as well as after.
 
 After the structure is built, the unchanged design solves again. A moved or removed support
 gives its cells back, and the next solve of the lake fills them with water again, once the
 structure is solved and accepted anew.
+
+A lake can't be made shallower, be made smaller, be raised or be removed while a structure
+stands on its bed. Nor can it be lowered below water that it left in a block that the
+structure holds, such as a waterlogged wall: the block would keep that water and let it flow
+out. In each case take the structure away first, change the lake, and then place the structure
+again. To take it away, move it off the lake or roll back the plans that built it. Deleting its
+element leaves its blocks.
