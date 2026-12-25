@@ -264,5 +264,15 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
     public void run(String actionId) {
       throw new AssertionError("The module asked Studio to run " + actionId);
     }
+
+    @Override
+    public Optional<String> unavailableReason(String actionId, String kit) {
+      return unavailableReason(actionId);
+    }
+
+    @Override
+    public void run(String actionId, String kit) {
+      run(actionId);
+    }
   }
 }
