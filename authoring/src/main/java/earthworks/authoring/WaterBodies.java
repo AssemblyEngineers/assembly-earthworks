@@ -305,8 +305,6 @@ final class WaterBodies {
 
   /// Claims each bed and bank, refusing fluid displacement, crossings and unsurveyed sides.
   private void surveyFootprint(BitSet footprint, Body body, Grade rules) {
-    int sourceTopY = body.sourceTopY;
-    int bedTopY = body.bedTopY;
     for (int i = footprint.nextSetBit(0); i >= 0; i = footprint.nextSetBit(i + 1)) {
       if (isBedColumn(i) || isBankColumn(i)) {
         Body other = isBedColumn(i) ? bodyByBedColumn[i] : bodiesByBankColumn[i][0];
@@ -316,29 +314,36 @@ final class WaterBodies {
         requireHoldingOpening(body, i, rules, footprint);
       }
 
-      int bedUnderWaterY = stoodIn[i] ? rules.pinnedTopY[i] : bedTopY;
+      int bedUnderWaterY = stoodIn[i] ? rules.pinnedTopY[i] : body.bedTopY;
       requireBed(body, i, bedUnderWaterY);
-      for (int y = bedTopY; y <= Math.max(sourceTopY, surveyedGround.intactTopY[i]); y++) {
-        if (y > bedUnderWaterY && y <= sourceTopY && surveyedGround.sealed(i, y)) {
-          throw floodedSeal(body, i, y);
-        }
-        if (y > bedTopY && y <= sourceTopY && surveyedGround.keptOpen(i, y)) {
-          throw floodedSpill(body, i, y);
-        }
-        if (surveyedGround.waterAt(surveyedGround.worldX[i], y, surveyedGround.worldZ[i])) {
-          throw surveyedGround.stop(
-              "Digging the bed for "
-                  + body.name.text()
-                  + " would change existing water or lava at Y "
-                  + y
-                  + ".",
-              i,
-              y);
-        }
-      }
+      requireClearVolume(body, i, bedUnderWaterY);
       bodyByBedColumn[i] = body;
       bedTopByColumn[i] = bedUnderWaterY;
       surveyBanks(footprint, body, i);
+    }
+  }
+
+  /// Refuses a seal or a spill where the water goes, and water or lava that is there already.
+  private void requireClearVolume(Body body, int column, int bedUnderWaterY) {
+    int sourceTopY = body.sourceTopY;
+    int bedTopY = body.bedTopY;
+    for (int y = bedTopY; y <= Math.max(sourceTopY, surveyedGround.intactTopY[column]); y++) {
+      if (y > bedUnderWaterY && y <= sourceTopY && surveyedGround.sealed(column, y)) {
+        throw floodedSeal(body, column, y);
+      }
+      if (y > bedTopY && y <= sourceTopY && surveyedGround.keptOpen(column, y)) {
+        throw floodedSpill(body, column, y);
+      }
+      if (surveyedGround.waterAt(surveyedGround.worldX[column], y, surveyedGround.worldZ[column])) {
+        throw surveyedGround.stop(
+            "Digging the bed for "
+                + body.name.text()
+                + " would change existing water or lava at Y "
+                + y
+                + ".",
+            column,
+            y);
+      }
     }
   }
 
