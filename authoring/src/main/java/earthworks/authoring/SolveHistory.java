@@ -691,12 +691,6 @@ final class SolveHistory {
     return write != null && WaterBodies.SOURCE.equals(write.target());
   }
 
-  /// Whether the game makes the source of a spill cell again once this solve is applied. It is
-  /// known once the writes are recorded.
-  boolean refills(Cell cell) {
-    return refilled.contains(cell);
-  }
-
   /// The state that this solve captured at a cell.
   BlockState capturedState(Cell cell) {
     return state(cell.x(), cell.y(), cell.z());

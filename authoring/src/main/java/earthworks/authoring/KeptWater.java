@@ -86,8 +86,7 @@ final class KeptWater {
     var left = leftAt(cell);
     return left.isPresent()
         && !RefilledSpills.holdsSource(left.get())
-        && !RefilledSpills.solid(left.get().block())
-        && !history.refills(cell);
+        && !RefilledSpills.solid(left.get().block());
   }
 
   /// What the plan puts in a cell, or empty where it leaves the cell alone. A structure's block
