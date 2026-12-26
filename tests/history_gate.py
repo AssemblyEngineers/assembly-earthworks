@@ -56,15 +56,21 @@ def prepare(case,offline):
         forms+='water_body pond { shape = lake points = [[-807,0,-920],[-805,0,-920],[-805,0,-918],[-807,0,-918]] level = 68 depth = 1 }\n'
     (SITE/'grade.ae').write_text(grade);(SITE/'forms.ae').write_text(forms)
     road_design=road(-788);(SITE/'road.ae').write_text(road_design)
+    peer={}
+    if case=='combined':
+        # Every plan of the site waits for an earthwork that was never solved, so the peer is solved first.
+        peer={'peer_solution_sha256':accept(solve('peer','earthworks','earthwork',sel),'peer')}
     formation=accept(solve('road','roadfixture','stations',sel), 'road', 'formation', 'roadfixture')
-    e={'case':case,'sandbox':'earthworks-hills','seed':SEED,'registry':reg,'initial_snapshot':b.path.stem,'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'formation_sha256':formation,'initial_design':grade+forms+road_design}
+    e={'case':case,'sandbox':'earthworks-hills','seed':SEED,'registry':reg,'initial_snapshot':b.path.stem,'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'formation_sha256':formation,'initial_design':grade+forms+road_design,**peer}
     return e,b,reg
 
 def refusal(sel,code):
     event=ae('plan',*sel,expect=1);findings=[f for f in event['findings'] if f['code']==code]
     assert event['event']=='refused' and event['reason']=='needs_solve' and findings,event
     assert all(f['cause']=='stale' for f in findings),findings
-    return {'code':code,'message':findings[0]['message'],'written_cells':0}
+    # The peer can be stale too, which says nothing about the earthwork under test.
+    grade,=[f for f in findings if f['name']=='grade']
+    return {'code':code,'message':grade['message'],'written_cells':0}
 
 def stale_inputs(sel):
     cases=[('pad','grade.ae','level = 70','level = 71'),('terrace','grade.ae','step = 2','step = 3'),
