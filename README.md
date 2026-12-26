@@ -1610,7 +1610,9 @@ update needs no new solve. The payload does not change with the form. It does ho
 each fitted element with its solved files, so where a fitted structure's solver reads the world,
 solving that structure again writes its files in the shorter form and leaves the earthwork stale
 until you solve it too. An older Engine finds a file in the shorter form invalid (`AE3005`) and
-does not solve over it. To return to one, restore an accepted pair that it wrote, as
+does not solve over it. To return to one, also install the Earthworks version from before the
+update, since this one needs authoring API 0.2.10. Then restore from that time every solved file
+that has the shorter form, a fitted structure's included, each with its saved ground, as
 [below](#when-a-saved-file-cannot-be-read).
 
 If either file is missing, recover the matching pair from the site or a backup of the
