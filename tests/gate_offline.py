@@ -1,8 +1,9 @@
 """The built-since and combined sandbox cases over made-up ground, with no server.
 
 The live gates need the sandbox's terrain and are run by hand. These checks drive the same steps
-up to the first apply, so that `planTest` notices when the Engine stops admitting one of them. The
-gate modules are imported inside each check, since they import `fixture`, which imports this module.
+up to the earthwork's own apply, so that `planTest` notices when the Engine stops admitting one of
+them. The gate modules are imported inside each check, since they import `fixture`, which imports
+this module.
 """
 
 import contextlib
@@ -126,6 +127,10 @@ def verify_house_in_the_way(runtime):
 
         cells = house(before)
         assert set(original) & cells.keys()
+        with gate.earthwork_aside():
+            design, _, stamped = gate.stamp_plan("later_house", cells, inputs)
+            design.unlink()
+        assert stamped.keys() == cells.keys()
         standing = Capture(terrain(site, around, ground, cells)[1])
         gate.house_in_the_way(gate.selectors(registry.stem, standing), cells, lambda: standing)
 

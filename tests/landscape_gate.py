@@ -1,5 +1,6 @@
 """Isolated sandbox transactions only. Stamp exact deltas and roll back in reverse order."""
 import argparse
+import contextlib
 import itertools
 import json
 from pathlib import Path
@@ -19,7 +20,7 @@ def capture(c):
 
 def selectors(reg,b):return ('--registry',reg,'--snapshot',b.path.stem)
 
-def stamp(name,cells,sel):
+def stamp_plan(name,cells,sel):
     doc=SITE/(name+'.ae'); by_column={}
     for (x,y,z),id in cells.items():by_column.setdefault((x,z),[]).append((y,id))
     lines=[]
@@ -27,7 +28,10 @@ def stamp(name,cells,sel):
         for (_,id),rows in itertools.groupby(enumerate(sorted(column)),lambda r:(r[1][0]-r[0],r[1][1])):
             ys=[v[0] for _,v in rows];lines.append(f'cells {name}_{len(lines)} {{ box = '+box((x,ys[0],z),(x,ys[-1],z))+f' block = "minecraft:{id}" }}\n')
     doc.write_text(''.join(lines));pid,path,_=plans(sel);delta=writes(path)
-    assert delta and delta.keys()<=cells.keys(),(len(delta),set(delta)-set(cells));event=ae('apply',pid,*TARGET);doc.rename(doc.with_suffix('.input'));return event,delta
+    assert delta and delta.keys()<=cells.keys(),(len(delta),set(delta)-set(cells));return doc,pid,delta
+
+def stamp(name,cells,sel):
+    doc,pid,delta=stamp_plan(name,cells,sel);event=ae('apply',pid,*TARGET);doc.rename(doc.with_suffix('.input'));return event,delta
 
 def synthetic_mod(reg,b,c):
     obj=json.loads(b.path.read_bytes());x,z=c.box[0]+4,c.box[1]+4;y=b.top(x,z)+4; id='fixturemod:survey_machine'
@@ -116,6 +120,15 @@ def decided():
     solved=(SITE/'data/solved/grade.solved').read_bytes()
     return solved[13+int.from_bytes(solved[9:13],'big'):],(SITE/'data/stores/earthworks/grade/ground.aeground').read_bytes()
 
+@contextlib.contextmanager
+def earthwork_aside():
+    """The whole earthwork stands aside while something else is planned: unsolved it would hold the
+    plan, and the Engine refuses a solved file that no element owns."""
+    doc=SITE/'grade.ae'; solved=SITE/'data/solved/grade.solved'
+    design_aside=doc.rename(SITE/'grade.aside'); saved=solved.rename(SITE/'grade.frozen')
+    try: yield
+    finally: design_aside.rename(doc); saved.rename(solved)
+
 def house_in_the_way(sel,house_cells,capture):
     """A house now stands where the accepted earthwork would write. Its plan waits for a new solve,
     that solve stops at the house, and nothing is written."""
@@ -160,12 +173,7 @@ def execute(c):
         if c.name=='built-since':
             pre,path,_=plans(sel);original=writes(path);house_cells=house(b);e['original_house_intersections']=len(set(original)&house_cells.keys());assert e['original_house_intersections']>0
             accepted=decided()
-            # The whole earthwork stands aside: unsolved it would hold the plan, and the Engine refuses
-            # a solved file that no element owns.
-            doc=SITE/'grade.ae'; solved=SITE/'data/solved/grade.solved'
-            design_aside=doc.rename(SITE/'grade.aside'); saved=solved.rename(SITE/'grade.frozen')
-            try: built,hd=stamp('later_house',house_cells,sel)
-            finally: design_aside.rename(doc); saved.rename(solved)
+            with earthwork_aside():built,hd=stamp('later_house',house_cells,sel)
             b=capture(c);assert initial.diff(b)==hd;e['house_receipt']=built
             e['house_in_the_way']=house_in_the_way(selectors(reg,b),house_cells,lambda:capture(c))
             # The house is taken away again, and the case goes on over the ground as it was.

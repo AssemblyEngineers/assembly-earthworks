@@ -147,8 +147,8 @@ uses the pond and canal records and archived sites from [the water gate](tests/w
 The offline mode of [the history gate](tests/history_gate.py) needs the archived
 `build/history-results/original-road/record.json` and the matching registry, initial
 snapshot and after-apply snapshot. `planTest` runs its `combined` case that way over made-up
-ground, and the `built-since` case of [the landscape gate](tests/landscape_gate.py) up to its
-first apply, so that neither needs a sandbox to fail.
+ground, and the `built-since` case of [the landscape gate](tests/landscape_gate.py) up to the
+earthwork's own apply, so that neither needs a sandbox to fail.
 
 A hills sandbox that is new has to be generated and still before either case runs live. A capture
 stops at a chunk that was never generated, and lava that is still running underground counts as a
