@@ -1338,7 +1338,10 @@ A tree that an earthwork has felled stays felled while any of it is in the way, 
 post or a frame put up beside it does not put it back. That holds for logs of the tree's own
 kind set face to face against its felled trunk or limbs too. They are no part of that tree, so
 they stay where only another part of it is in the way. Where they are in the way, or the place
-of a felled log that they touch is, they go, and the tree stays felled.
+of a felled log that they touch is, they go with it. The history then holds them as it holds the
+tree, and cannot tell the two apart, so a later solve can read a post or a pillar among them as
+the trunk, or a wall against the limb as part of the limb, and put the felled trunk and the
+other limbs back.
 
 A log that you set exactly where a felled log was looks the same as before the plan ran, or as
 after a rollback. If it touches no other new log of its kind, such as one log on a spruce post,

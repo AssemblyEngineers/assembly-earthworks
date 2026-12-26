@@ -691,7 +691,8 @@ final class SlantingTrunkTest {
     }
 
     /// A post that the earthwork newly needs the place of goes. The log that it touches is one of
-    /// the felled tree, so that tree stays felled.
+    /// the felled tree, so that tree stays felled on this solve. A later one reads the post, taken
+    /// by then, as part of it (the README's limits).
     @Test
     void postInTheWayBesideAFelledLimbGoesAndTheTreeStaysFelled() throws Exception {
       fellForTheTip();

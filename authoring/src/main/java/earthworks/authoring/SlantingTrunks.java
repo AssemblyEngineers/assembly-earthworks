@@ -42,7 +42,9 @@ import java.util.function.Predicate;
 /// A felled tree stays felled while any of it is in the way. So before the pieces are linked, the
 /// logs that the caller felled of a trunk with limbs are parted from the logs added against them,
 /// and read as they were. Else what was added would hide the way from the trunk to a limb, the
-/// trunk would come back, and a later solve would take what was added for its trunk.
+/// trunk would come back, and a later solve would take what was added for its trunk. That holds
+/// while what was added stands: once it has been taken too, the history cannot tell it from the
+/// tree.
 final class SlantingTrunks {
   /// The leaves of each kind of log that the game grows on a slant. Cherry branches run along
   /// faces, and birch and spruce trunks stand upright, so those kinds are left out.
