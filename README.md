@@ -933,8 +933,12 @@ also take logs that you may not expect:
   however far it runs.
 - A limb that an earlier felling left in the air, over a corner from a living tree of its kind,
   reads as that tree's, so clearing the limb fells the living tree.
+- A stair of single logs, each one up and one over, with a grown leaf beside its top step, has
+  the shape of a leaning trunk, so clearing one step takes all of it.
 - In a dense wood, a limb of a neighbor that the neighbor's own trunk does not lead to.
-- Whatever touches face to face goes together, as it did before.
+- Whatever touches face to face goes together, as it did before. What is added against a tree
+  that an earthwork has felled is the exception
+  ([Re-solve from saved ground](#re-solve-from-saved-ground)).
 
 An earthwork reads the state of a leaf beside each limb, also of a tree that it leaves
 standing, so cutting such a leaf makes its solution stale.
@@ -1330,15 +1334,19 @@ has no trunk to join, and goes only as far as the cells to clear reach it. A sol
 plant something other than before, since a donor tree of these kinds is now copied with its
 limbs.
 
-What an earthwork has felled with a trunk stays with that trunk when it solves again, so a
-wall, a post or a frame put up beside a felled tree does not put its limbs back. The exception
-is logs of the tree's own kind set face to face against what was felled. Against a felled limb,
-they bring some of the felled logs back beside them, and most of the tree where only another
-limb is in the way. Against a felled trunk that is in the way, they go with it, as before, and
-the trunk takes none of its limbs back. Where only a limb is in the way, that trunk comes back
-with most of its tree and they stay. A bare post or pillar, at most two logs wide each way, can
-then read as the trunk of what came back and go with it on a later solve. A fence, a plank or
-any other built block against it keeps it.
+A tree that an earthwork has felled stays felled while any of it is in the way, so a wall, a
+post or a frame put up beside it does not put it back. That holds for logs of the tree's own
+kind set face to face against its felled trunk or limbs too. They are no part of that tree, so
+they stay where only another part of it is in the way. Where they are in the way, or the place
+of a felled log that they touch is, they go, and the tree stays felled.
+
+A log that you set exactly where a felled log was looks the same as before the plan ran, or as
+after a rollback. If it touches no other new log of its kind, such as one log on a spruce post,
+it is cleared again while the tree is in the way. Logs of the tree's kind that run through such
+a place are not cleared for that, but they are not told apart from the felled tree either.
+Where only another limb is in the way, the trunk then comes back, and a bare post or pillar
+there, at most two logs wide each way, can read as that trunk and go with the limb on a later
+solve.
 
 A block that you set into a cell that the earthwork emptied stops the next solve, as with every
 tree that it fells. That holds for the crown and the limbs of a slanting tree too.
