@@ -85,7 +85,8 @@ def verify_case(c,b,a,delta,e,expected_knoll,house_cells):
         def wet(state):return state['block'] in aquatic or state['properties'].get('waterlogged')=='true'
         count=sum(sum(1 for n in cells if wet(b.palette[n])) for cells in b.chunks.values());assert count>0 and all(not wet(f) and not wet(t) for f,t in delta.values());e.update(water_cells_checked=count,water_delta=0)
     elif c.name=='built-since':
-        assert house_cells and all(a.block(x,y,z)==b.block(x,y,z)=='minecraft:bricks' for x,y,z in house_cells);assert not set(delta)&house_cells.keys();e['house_cells_preserved']=len(house_cells)
+        # The house is gone again by now, so the ground where it stood is worked after all.
+        assert house_cells and set(delta)&house_cells.keys()
     elif c.name.endswith('replant'):
         species={state['block'] for _,state in delta.values() if state['block'].endswith(('_log','_leaves')) or state['block'] in ('minecraft:dead_bush','minecraft:grass','minecraft:dandelion')};assert species,species
         if c.name=='desert-replant':assert species=={'minecraft:dead_bush'},species
@@ -99,12 +100,44 @@ def verify_case(c,b,a,delta,e,expected_knoll,house_cells):
         for x,y,z,id in e['kept_garden']:assert a.state(x,y,z)==b.state(x,y,z) and a.block(x,y,z)==id
         assert a.block(8,64,77)==b.block(8,64,77)=='minecraft:birch_log';assert any('edge' in s['reason'] for s in e['report']['stops']);e.update(retained_edge_trunk=[8,64,77],height_changes=0)
 
-def execute(c):
-    dest=ROOT/'build/landscape-results'/c.name;assert not SITE.exists() and not dest.exists(),(SITE,dest);SITE.mkdir();(SITE/'data').mkdir()
-    for name in ('index','receipts'):shutil.copytree(ROOT/'build/hills-ledger'/name,SITE/name)
+def lay(c):
+    """The site of a case, with the pinned physics and the built components."""
     (SITE/'site.ae').write_text('site hills { language = 1 uses = ["earthworks", "roadfixture"] dimension = "minecraft:overworld" bounds = '+area(c)+' }\n')
     ae('component','add','--file',str(physics_pack()))
     for jar in ('earthworks','roadfixture'):ae('component','add','--file',str(ROOT/f'build/libs/{jar}.jar'))
+
+def draft(c,b):
+    grade,extra,road=design(c,b);(SITE/'grade.ae').write_text(grade);(SITE/'forms.ae').write_text(extra)
+    return road
+
+def decided():
+    """The payload and saved ground of the accepted earthwork. What the solve read is left out,
+    since a solve that has saved ground reads less."""
+    solved=(SITE/'data/solved/grade.solved').read_bytes()
+    return solved[13+int.from_bytes(solved[9:13],'big'):],(SITE/'data/stores/earthworks/grade/ground.aeground').read_bytes()
+
+def house_in_the_way(sel,house_cells,capture):
+    """A house now stands where the accepted earthwork would write. Its plan waits for a new solve,
+    that solve stops at the house, and nothing is written."""
+    saved=[SITE/'data/solved/grade.solved',SITE/'data/stores/earthworks/grade/ground.aeground']
+    kept=[p.read_bytes() for p in saved];built=capture()
+    refused=ae('plan',*sel,expect=1)
+    assert refused['event']=='refused' and refused['reason']=='needs_solve',refused
+    assert [(f['code'],f['cause'],f['name']) for f in refused['findings']]==[('AE3005','stale','grade')],refused
+    stop,=solve('grade','earthworks','earthwork',sel,'The survey found a built or unknown block in Area 1: minecraft:bricks.')['report']['stops']
+    assert stop['subject']=={'element':'grade','member':'areas','row':0,'field':'box'},stop
+    assert stop['box']['min']==stop['box']['max'] and tuple(stop['box']['min']) in house_cells,stop
+    standing=capture();assert not built.diff(standing) and all(standing.block(*p)=='minecraft:bricks' for p in house_cells)
+    assert kept==[p.read_bytes() for p in saved]
+    return {'plan':refused['findings'],'stop':stop,'house_cells_preserved':len(house_cells)}
+
+def execute(c):
+    dest=ROOT/'build/landscape-results'/c.name;assert not SITE.exists() and not dest.exists(),(SITE,dest);SITE.mkdir();(SITE/'data').mkdir()
+    for name in ('index','receipts'):
+        # A new sandbox has no receipts yet.
+        saved=ROOT/'build/hills-ledger'/name
+        if saved.exists():shutil.copytree(saved,SITE/name)
+    lay(c)
     reg=Path(ae('fetch','registry',*TARGET)['path']).stem;initial=capture(c);b=initial
     e={'case':c.name,'seed':SEED,'registry':reg,'initial_snapshot':initial.path.stem};setup=None;built=None;expected_knoll=set();house_cells={}
     e['physics_pack_sha256']=PACK_DIGEST
@@ -118,7 +151,7 @@ def execute(c):
         stop=''
         if c.name=='modded-block':reg,b,stop=synthetic_mod(reg,b,c);e['synthetic_registry']=reg
         sel=selectors(reg,b);e['solve_snapshot']=b.path.stem
-        grade,extra,road=design(c,b);(SITE/'grade.ae').write_text(grade);(SITE/'forms.ae').write_text(extra)
+        road=draft(c,b)
         if road:
             (SITE/'road.ae').write_text(road);e['formation_sha256']=accept(solve('road','roadfixture','stations',sel), 'road', 'formation', 'roadfixture')
         first=solve('grade','earthworks','earthwork',sel,stop);second=solve('grade','earthworks','earthwork',sel,stop);assert first['report']==second['report'];e['report']=first['report'];e['outcome']=first['outcome']
@@ -126,16 +159,23 @@ def execute(c):
             assert 'Independent terrain checks passed' in e['report']['summary'] and (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes();e['solution_sha256']=accept(first)
         if c.name=='built-since':
             pre,path,_=plans(sel);original=writes(path);house_cells=house(b);e['original_house_intersections']=len(set(original)&house_cells.keys());assert e['original_house_intersections']>0
+            accepted=decided()
             # The whole earthwork stands aside: unsolved it would hold the plan, and the Engine refuses
             # a solved file that no element owns.
             doc=SITE/'grade.ae'; solved=SITE/'data/solved/grade.solved'
             design_aside=doc.rename(SITE/'grade.aside'); saved=solved.rename(SITE/'grade.frozen')
             try: built,hd=stamp('later_house',house_cells,sel)
             finally: design_aside.rename(doc); saved.rename(solved)
-            b=capture(c);assert initial.diff(b)==hd;e['house_receipt']=built;sel=selectors(reg,b)
+            b=capture(c);assert initial.diff(b)==hd;e['house_receipt']=built
+            e['house_in_the_way']=house_in_the_way(selectors(reg,b),house_cells,lambda:capture(c))
+            # The house is taken away again, and the case goes on over the ground as it was.
+            e['fixture_rollback']=ae('rollback',built['receipt_id'],*TARGET);built=None
+            b=capture(c);assert not initial.diff(b);e['original_content_restored']=b.digest();sel=selectors(reg,b)
+            again=solve('grade','earthworks','earthwork',sel);assert again['report']==first['report'];e['solution_sha256']=accept(again);assert decided()==accepted
         if stop:waits(sel)
         else:
             pid,path,digests=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=digests,plan_snapshot=b.path.stem)
+            if c.name=='built-since':assert delta==original
             implicit=canopy_delta(b,delta);predicted=delta|implicit
             assert delta and all(c.box[0]<=x<=c.box[2] and c.box[1]<=z<=c.box[3] and (38 if c.name=='drained-sea' else 54)<=y<=94 for x,y,z in predicted)
             e['predicted_neighbour_updates']=len(implicit);e['apply']=ae('apply',pid,*TARGET)
