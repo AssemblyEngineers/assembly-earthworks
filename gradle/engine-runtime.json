@@ -1,6 +1,6 @@
 {
-  "path": ".config/assembly-studio/runtimes/1b225d8047dc5c65b13a851f097a88a23624b4f0",
+  "path": ".config/assembly-studio/runtimes/f8a2aaee2e65e1613f35838e6cf8bea31e39b045",
   "vanillaSha256": "6e8ff446edd5e4865a86b431d252c118888e618480ece42beeefbd1a28fc579d",
-  "revision": "1b225d8047dc5c65b13a851f097a88a23624b4f0",
-  "studioInstaller": "f438f7094ca08041859a2b065e5c75b9e467bb98"
+  "revision": "f8a2aaee2e65e1613f35838e6cf8bea31e39b045",
+  "studioInstaller": "021b0b5ad0e017de929ab57337d5f86203d51178"
 }

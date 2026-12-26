@@ -21,7 +21,7 @@ The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.25`, `authoring-api:0.2.7` |
+| Assembly Engine | `extension-api:0.5.25`, `authoring-api:0.2.10` |
 | Assembly Studio | `studio-api:2.0.0`, `studio-testkit:2.0.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
@@ -220,7 +220,7 @@ configurations {
 dependencies {
     compileOnly('org.assemblyengine:earthworks-authoring:0.1.4') { transitive = false }
     compileOnly('org.assemblyengine:extension-api:0.5.25') { transitive = false }
-    compileOnly('org.assemblyengine:authoring-api:0.2.7') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.10') { transitive = false }
     earthworksComponent 'org.assemblyengine:earthworks:0.1.4'
 }
 ```
@@ -1142,7 +1142,7 @@ through a solved data-file member named `formation`.
   proposes the formation with zero clearance above each station.
 
 Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.25`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.7` and
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.10` and
 `org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` compiles it against the version
 this checkout builds instead. It takes that jar from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring
@@ -1603,6 +1603,15 @@ pair and update the Earthworks component used by Engine and Studio. An older com
 fail to plan an AEWS v7 or v8 payload, or to re-solve and show the saved survey from AEGS
 v6. To return to an older component, restore an accepted pair that it can read. An older
 component cannot read a version 3 formation either.
+
+The Engine saves what a solve read of the world in the solved file, and from authoring API
+0.2.10 it writes that record in a shorter form. Files written before are read as before, so this
+update needs no new solve. The payload does not change with the form. It does hold a digest of
+each fitted element with its solved files, so where a fitted structure's solver reads the world,
+solving that structure again writes its files in the shorter form and leaves the earthwork stale
+until you solve it too. An older Engine finds a file in the shorter form invalid (`AE3005`) and
+does not solve over it. To return to one, restore an accepted pair that it wrote, as
+[below](#when-a-saved-file-cannot-be-read).
 
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them

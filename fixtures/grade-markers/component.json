@@ -4,5 +4,5 @@
   "entry": "markers.MarkerKind",
   "requires": ["earthworks"],
   "exports": [],
-  "authoring": {"api": "0.2.7", "entry": "markers.authoring.MarkerAuthor", "exports": []}
+  "authoring": {"api": "0.2.10", "entry": "markers.authoring.MarkerAuthor", "exports": []}
 }
