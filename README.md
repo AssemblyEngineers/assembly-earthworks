@@ -1334,22 +1334,29 @@ has no trunk to join, and goes only as far as the cells to clear reach it. A sol
 plant something other than before, since a donor tree of these kinds is now copied with its
 limbs.
 
-A tree that an earthwork has felled stays felled while any of it is in the way, so a wall, a
-post or a frame put up beside it does not put it back. That holds for logs of the tree's own
-kind set face to face against its felled trunk or limbs too. They are no part of that tree, so
-they stay where only another part of it is in the way. Where they are in the way, or the place
-of a felled log that they touch is, they go with it. The history then holds them as it holds the
-tree, and cannot tell the two apart, so a later solve can read a post or a pillar among them as
-the trunk, or a wall against the limb as part of the limb, and put the felled trunk and the
-other limbs back.
+A tree with limbs on a slant that an earthwork has felled stays felled while any of it is in the
+way, so a wall, a post or a frame put up beside it does not put it back. That holds for logs of
+the tree's own kind set face to face against its felled trunk or limbs too. They are no part of
+that tree, so they stay where only another part of it is in the way. Where they are in the way,
+or the place of a felled log that they touch is, they go with it. The history then holds them as
+it holds the tree, and cannot tell the two apart, so a later solve can read a post or a pillar
+among them as the trunk, or a wall against the limb as part of the limb, and put the felled trunk
+and the other limbs back.
+
+A tree without such limbs, an upright oak among them, is read with what stands against it. A post
+of its own kind set face to face against the place of its felled trunk goes while any of the tree
+is in the way, such as one leaf of its crown.
 
 A log that you set exactly where a felled log was looks the same as before the plan ran, or as
-after a rollback. If it touches no other new log of its kind, such as one log on a spruce post,
-it is cleared again while the tree is in the way. Logs of the tree's kind that run through such
-a place are not cleared for that, but they are not told apart from the felled tree either.
-Where only another limb is in the way, the trunk then comes back, and a bare post or pillar
-there, at most two logs wide each way, can read as that trunk and go with the limb on a later
-solve. A fence, a plank or any other built block against it keeps it from being read so.
+after a rollback, and is read as that log. Where the part of the tree that is in the way is then
+reached through it, as through a whole trunk filled again, or through one log on a spruce post in
+a limb's place, it is cleared again. Otherwise it stays, and felled logs beside it can come back:
+a post in the lower part of a trunk can bring back a limb that touches it. Logs of the tree's
+kind that run through such a place are not cleared for that, but they are not told apart from the
+felled tree either. Where only another limb is in the way, the trunk then comes back, and a bare
+post or pillar there, at most two logs wide each way, can read as that trunk and go with the limb
+on a later solve. A fence, a plank or any other built block against it keeps it from being read
+so. A log that a structure holds is the structure's, and brings nothing back.
 
 A block that you set into a cell that the earthwork emptied stops the next solve, as with every
 tree that it fells. That holds for the crown and the limbs of a slanting tree too.
