@@ -1333,9 +1333,15 @@ limbs.
 What an earthwork has felled with a trunk stays with that trunk when it solves again, so a
 wall, a post or a frame put up beside a felled tree does not put its limbs back. The exception
 is logs of the tree's own kind set face to face against what was felled. Against a felled limb,
-they bring a few of the felled logs back beside them. Against a felled trunk, they go with it,
-as before, and the trunk takes none of its limbs back. Where only a limb is still in the way,
-that trunk and what was set against it are left alone.
+they bring some of the felled logs back beside them, and most of the tree where only another
+limb is in the way. Against a felled trunk that is in the way, they go with it, as before, and
+the trunk takes none of its limbs back. Where only a limb is in the way, that trunk comes back
+with most of its tree and they stay. A bare post or pillar, at most two logs wide each way, can
+then read as the trunk of what came back and go with it on a later solve. A fence, a plank or
+any other built block against it keeps it.
+
+A block that you set into a cell that the earthwork emptied stops the next solve, as with every
+tree that it fells. That holds for the crown and the limbs of a slanting tree too.
 
 Keep `data/solved/<element>.solved` paired with
 `data/stores/earthworks/<element>/ground.aeground`. The ground file binds to the solved
