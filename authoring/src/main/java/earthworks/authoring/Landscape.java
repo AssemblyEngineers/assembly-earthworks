@@ -139,13 +139,15 @@ final class Landscape {
   }
 
   /// Plans whole-tree clearance and planting while preserving supported leaves. `original` gives
-  /// the state that the ground held at a cell before this earthwork wrote there, and `coveredAt`
-  /// the block under a plant or snow that has since come to stand where nothing was.
+  /// the state that the ground held at a cell before this earthwork wrote there, `coveredAt` the
+  /// block under a plant or snow that has since come to stand where nothing was, and `felled` what
+  /// this earthwork has felled before.
   void plan(
       Element element,
       List<Layered> terrain,
       Function<Cell, BlockState> original,
-      Function<Cell, Optional<Under>> coveredAt) {
+      Function<Cell, Optional<Under>> coveredAt,
+      SlantingTrunks.Felled felled) {
     var replant = name("replant");
     clearAll = ClearPolicy.fromSchemaChoice(element.choiceOrSetting(CLEAR)) == ClearPolicy.ALL;
     // Clear-all suppresses only the site setting, not an explicit request to match vegetation.
@@ -157,7 +159,7 @@ final class Landscape {
                     == ReplantPolicy.MATCH;
 
     settleCover(terrain, coveredAt);
-    captureForest(original);
+    captureForest(original, felled);
     takeWholePlants(original);
     var obstructionColumnsByTree = selectTrees();
     var supported = retainUnsafeTrees(obstructionColumnsByTree);
@@ -290,14 +292,15 @@ final class Landscape {
   }
 
   /// Captures intact vegetation before deciding which cells the new terrain will displace.
-  private void captureForest(Function<Cell, BlockState> original) {
+  private void captureForest(Function<Cell, BlockState> original, SlantingTrunks.Felled felled) {
     for (int i = 0; i < surveyedGround.columnCount; i++) {
       for (int y = surveyedGround.minY; y <= surveyedGround.maxY; y++) {
         forest.capture(
             surveyedGround.worldX[i], y, surveyedGround.worldZ[i], surveyedGround.block(i, y));
       }
     }
-    forest.partition(at -> Forest.persistent(original.apply(new Cell(at.x(), at.z(), at.y()))));
+    forest.partition(
+        at -> Forest.persistent(original.apply(new Cell(at.x(), at.z(), at.y()))), felled);
   }
 
   /// Extends each opening over the whole of a plant that has a cell in it, so that no half is left

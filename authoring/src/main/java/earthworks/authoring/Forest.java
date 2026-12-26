@@ -227,6 +227,11 @@ final class Forest {
   /// Claims trunks first so leaf traversal cannot join neighbouring trees. `placedByHand` tells
   /// whether a player placed the leaf at a cell, which shows no limb of a tree.
   void partition(Predicate<ForestCell> placedByHand) {
+    partition(placedByHand, SlantingTrunks.Felled.NONE);
+  }
+
+  /// [#partition] for a caller with a history of what it has felled.
+  void partition(Predicate<ForestCell> placedByHand, SlantingTrunks.Felled felled) {
     for (var entry : capturedVegetation.entrySet()) {
       ForestCell seed = entry.getKey();
       String species = entry.getValue();
@@ -235,7 +240,7 @@ final class Forest {
       }
     }
 
-    SlantingTrunks.join(this, blocks, placedByHand);
+    SlantingTrunks.join(this, blocks, placedByHand, felled);
     assignCrowns();
     for (Tree tree : trees) {
       var cells = new ArrayList<ForestCell>(tree.logs.size() + tree.crown.size());

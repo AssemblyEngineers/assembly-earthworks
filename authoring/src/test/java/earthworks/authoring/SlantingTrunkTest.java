@@ -278,7 +278,13 @@ final class SlantingTrunkTest {
 
     /// Cocoa pods and bee nests grow on trees, so they do not mark a limb as built.
     @ParameterizedTest
-    @ValueSource(strings = {"minecraft:cocoa", "minecraft:red_mushroom_block"})
+    @ValueSource(
+        strings = {
+          "minecraft:cocoa",
+          "minecraft:red_mushroom_block",
+          "minecraft:moss_block",
+          "minecraft:muddy_mangrove_roots"
+        })
     void whatGrowsBesideATreeDoesNotKeepALimb(String grown) {
       var tree = acacia();
       place(tree);
@@ -287,26 +293,422 @@ final class SlantingTrunkTest {
       assertEquals(tree.cells(), cleared(FOOT));
     }
 
+    /// A site may count moss as its own ground. It still grows by trees.
     @Test
-    void naturalGroundBesideALimbDoesNotKeepIt() {
+    void mossThatTheSiteCountsAsGroundDoesNotKeepALimb() {
       var tree = acacia();
       place(tree);
-      world.captureBlock(at(6, 9, 6), "minecraft:stone");
+      world.addNaturalBlock("minecraft:moss_block");
+      world.captureBlock(at(6, 9, 6), "minecraft:moss_block");
+
+      assertEquals(tree.cells(), cleared(FOOT));
+    }
+
+    /// A trunk on a hillside has soil against it, which says nothing about who laid it.
+    @Test
+    void groundBesideATrunkDoesNotKeepItFromItsLimbs() {
+      var tree = acacia();
+      place(tree);
+      world.captureBlock(at(6, 6, 5), "minecraft:stone");
+
+      assertEquals(tree.cells(), cleared(FOOT));
+    }
+
+    /// Roots hold a mangrove, so its trunk may rest on more than two columns each way.
+    @Test
+    void mangroveOnItsRootsMayRestOnMoreThanTwoColumns() {
+      var tree = mangrove().logs(6, 6, 5, 7, 6, 5);
+      place(tree);
+      world.captureBlock(at(4, 6, 5), "minecraft:mangrove_roots");
 
       assertEquals(tree.cells(), cleared(FOOT));
     }
   }
 
-  @Test
-  void earthworkTakesALimbBesideNaturalGround() throws Exception {
-    var tree = acacia();
-    place(tree);
-    world.captureBlock(at(6, 9, 6), "minecraft:stone");
-    clearAbove(1, FOOT);
+  /// Logs that somebody built beside a tree, each over an edge or a corner from it.
+  @Nested
+  class BuiltBesideTrees {
+    /// Whether clearing the room takes the logs of `taken` and none of `kept`.
+    private void assertTakes(Position room, Shape taken, Shape... kept) {
+      var cells = cleared(room);
 
-    var changed = world.apply(solved(world.solve()));
+      assertTrue(cells.containsAll(taken.logCells()), cells::toString);
+      for (Shape shape : kept) {
+        assertTrue(shape.logCells().stream().noneMatch(cells::contains), cells::toString);
+      }
+    }
 
-    assertTrue(changed.keySet().containsAll(tree.logCells()), changed::toString);
+    private void build(String block, int fromX, int toX, int fromZ, int toZ, int fromY, int toY) {
+      for (int x = fromX; x <= toX; x++) {
+        for (int z = fromZ; z <= toZ; z++) {
+          for (int y = fromY; y <= toY; y++) {
+            world.captureBlock(at(x, y, z), block);
+          }
+        }
+      }
+    }
+
+    /// The walls of a log cabin, one piece that rests on five columns each way.
+    private Shape cabin(String kind) {
+      var walls = new Shape(kind);
+      for (int i = 9; i <= 13; i++) {
+        walls.column(i, 9, 6, 8).column(i, 13, 6, 8).column(9, i, 6, 8).column(13, i, 6, 8);
+      }
+      return walls;
+    }
+
+    /// Two logs left in a tree's crown, over a corner from the corner of a cabin.
+    private Shape leftLimb() {
+      return new Shape("oak").logs(7, 9, 8, 8, 9, 8).tuft(7, 9, 8);
+    }
+
+    @Test
+    void cabinDoesNotTakeALimbThatWasLeftBesideIt() {
+      var walls = cabin("oak");
+      var limb = leftLimb();
+      place(walls);
+      place(limb);
+
+      assertTakes(at(7, 9, 8), limb, walls);
+    }
+
+    @Test
+    void earthworkThatClearsTheLimbLeavesTheCabin() throws Exception {
+      var walls = cabin("oak");
+      place(walls);
+      place(leftLimb());
+      clearAbove(4, at(7, 6, 8));
+
+      var changed = world.apply(solved(world.solve()));
+
+      assertTrue(walls.cells().stream().noneMatch(changed::containsKey), changed::toString);
+    }
+
+    /// Plank walls, one post of logs at a corner and a top course of logs from it.
+    @Test
+    void postOfAPlankCabinDoesNotTakeALimb() {
+      build("minecraft:oak_planks", 9, 13, 9, 9, 6, 8);
+      build("minecraft:oak_planks", 9, 9, 9, 13, 6, 8);
+      var frame =
+          new Shape("oak")
+              .column(9, 9, 6, 8)
+              .logs(10, 8, 9, 11, 8, 9, 12, 8, 9, 9, 8, 10, 9, 8, 11);
+      var limb = leftLimb();
+      place(frame);
+      place(limb);
+
+      assertTakes(at(7, 9, 8), limb, frame);
+    }
+
+    /// A log house with one post in each corner and a course of logs around their tops. No plank is
+    /// in it, and each post is one column, but the posts are one piece that spans the house.
+    @Test
+    void logHouseWithOnePostPerCornerTakesNoLimb() {
+      var house = new Shape("oak");
+      for (int x : new int[] {9, 13}) {
+        house.column(x, 9, 6, 9).column(x, 13, 6, 9);
+      }
+      for (int i = 10; i <= 12; i++) {
+        house.logs(i, 9, 9, i, 9, 13, 9, 9, i, 13, 9, i);
+      }
+      var limb = new Shape("oak").logs(7, 10, 8, 8, 10, 8).tuft(7, 10, 8);
+      place(house);
+      place(limb);
+
+      assertTakes(at(7, 10, 8), limb, house);
+    }
+
+    /// One wall of logs is one column wide, and longer than a trunk either way it runs.
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void straightWallOfLogsTakesNoLimb(boolean runsEast) {
+      var wall = new Shape("oak");
+      for (int i = 9; i <= 11; i++) {
+        wall.column(runsEast ? i : 9, runsEast ? 9 : i, 6, 8);
+      }
+      var limb = leftLimb();
+      place(wall);
+      place(limb);
+
+      assertTakes(at(7, 9, 8), limb, wall);
+    }
+
+    /// The corner posts of a spruce cabin are of oak: each is one column that touches spruce.
+    @Test
+    void cornerPostOfACabinOfAnotherKindTakesNoLimb() {
+      var walls = new Shape("spruce");
+      for (int i = 10; i <= 12; i++) {
+        walls.column(i, 9, 6, 8).column(9, i, 6, 8);
+      }
+      var post = new Shape("oak").column(9, 9, 6, 9);
+      var limb = new Shape("oak").logs(7, 10, 8, 8, 10, 8).tuft(7, 10, 8);
+      place(walls);
+      place(post);
+      place(limb);
+
+      assertTakes(at(7, 10, 8), limb, post);
+    }
+
+    @Test
+    void postBesideSomethingBuiltTakesNoLimb() {
+      var post = new Shape("oak").column(5, 5, 6, 9);
+      var limb = new Shape("oak").logs(6, 10, 5).tuft(6, 10, 5);
+      place(post);
+      place(limb);
+      world.captureBlock(at(4, 7, 5), "minecraft:oak_fence");
+
+      assertTakes(FOOT, post, limb);
+    }
+
+    /// The wall beside the limb is no trunk, but it still leads to it, so felling the tree on the
+    /// other side leaves the limb.
+    @Test
+    void limbBetweenATreeAndALogWallStays() {
+      var tree = new Shape("oak").column(5, 5, 6, 8);
+      var wall = new Shape("oak").column(7, 4, 6, 8).column(7, 5, 6, 8).column(7, 6, 6, 8);
+      var limb = new Shape("oak").logs(6, 9, 5).tuft(6, 9, 5);
+      place(limb);
+      place(tree);
+      place(wall);
+
+      assertTakes(FOOT, tree, limb, wall);
+    }
+
+    /// A beam from a birch post to the air, corner to corner with an oak that it does not touch.
+    @Test
+    void beamHeldByAPostOfAnotherKindStays() {
+      var tree = new Shape("oak").column(5, 5, 6, 10).tuft(5, 10, 5);
+      var post = new Shape("birch").column(6, 9, 6, 8);
+      var beam = new Shape("oak").logs(6, 8, 6, 6, 8, 7, 6, 8, 8).leaf(6, 9, 6);
+      place(tree);
+      place(post);
+      place(beam);
+
+      assertTakes(FOOT, tree, beam, post);
+    }
+
+    /// An arbor: a beam of oak between two posts of birch, one of which the oak touches.
+    @Test
+    void arborBeamBetweenBirchPostsStays() {
+      var tree = new Shape("oak").column(7, 5, 6, 10).tuft(7, 10, 5);
+      var posts = new Shape("birch").column(7, 6, 6, 8).column(11, 6, 6, 8);
+      var beam = new Shape("oak").logs(8, 8, 6, 9, 8, 6, 10, 8, 6).leaf(8, 9, 6);
+      place(tree);
+      place(posts);
+      place(beam);
+
+      assertTakes(at(7, 6, 5), tree, beam, posts);
+    }
+
+    /// A bridge of logs from bank to bank over an oak, which reaches it over an edge.
+    @Test
+    void logBridgeFromBankToBankStays() {
+      build("minecraft:stone", 1, 2, 6, 6, 6, 9);
+      build("minecraft:stone", 13, 14, 6, 6, 6, 9);
+      build("minecraft:grass_block", 1, 2, 6, 6, 10, 10);
+      build("minecraft:grass_block", 13, 14, 6, 6, 10, 10);
+      var bridge = new Shape("oak");
+      for (int x = 3; x <= 12; x++) {
+        bridge.logs(x, 10, 6);
+      }
+      bridge.leaf(7, 11, 6);
+      var tree = new Shape("oak").column(7, 5, 6, 9).tuft(7, 9, 5);
+      place(bridge);
+      place(tree);
+
+      assertTakes(at(7, 6, 5), tree, bridge);
+    }
+
+    /// A beam of acacia logs between two walls of sandstone, beside an acacia, and one log of the
+    /// acacia that the wall holds too.
+    @Test
+    void beamBetweenSandstoneWallsStays() {
+      build("minecraft:sandstone", 8, 8, 6, 8, 6, 9);
+      build("minecraft:sandstone", 12, 12, 6, 8, 6, 9);
+      var beam = new Shape("acacia").logs(9, 9, 6, 10, 9, 6, 11, 9, 6).leaf(9, 10, 6);
+      var tree = new Shape("acacia").column(7, 4, 6, 7);
+      var limb = new Shape("acacia").logs(8, 8, 5).leaf(8, 9, 5);
+      place(beam);
+      place(limb);
+      place(tree);
+
+      assertTakes(at(7, 6, 4), tree, beam, limb);
+    }
+
+    /// Ground that touches a limb holds it there, also where the limb does grow from the tree.
+    @ParameterizedTest
+    @ValueSource(strings = {"minecraft:stone", "minecraft:dirt", "minecraft:birch_log"})
+    void rockSoilAndOtherLogsHoldALimbThatTheyTouch(String beside) {
+      var tree = acacia();
+      place(tree);
+      world.captureBlock(at(6, 9, 6), beside);
+
+      assertTrue(!cleared(FOOT).contains(at(6, 9, 5)));
+    }
+
+    @Test
+    void earthworkLeavesALimbThatRockHolds() throws Exception {
+      place(acacia());
+      world.captureBlock(at(6, 9, 6), "minecraft:stone");
+      clearAbove(1, FOOT);
+
+      var changed = world.apply(solved(world.solve()));
+
+      assertTrue(changed.containsKey(at(5, 8, 5)), changed::toString);
+      assertTrue(!changed.containsKey(at(6, 9, 5)), changed::toString);
+    }
+  }
+
+  /// What an earthwork has felled stays felled when it solves again, whatever stands around it.
+  @Nested
+  class SolvedAgain {
+    private void fell() throws Exception {
+      clearAbove(1, FOOT);
+      world.acceptProposal(solved(world.solve()));
+      world.build();
+    }
+
+    private Map<Position, String> solvedAgain() throws Exception {
+      return world.apply(solved(world.solve()));
+    }
+
+    /// A branch that goes up and out past X 8, the last column of the Areas.
+    private Shape branchToTheAreasEdge() {
+      return new Shape("acacia")
+          .column(5, 5, 6, 8)
+          .logs(6, 9, 5, 7, 10, 5, 8, 11, 5, 8, 12, 5)
+          .leaf(7, 12, 5)
+          .leaf(8, 13, 5)
+          .leaf(8, 12, 4);
+    }
+
+    @Test
+    void wallBuiltAgainstAFelledLimbBringsNothingBack() throws Exception {
+      var tree = branchToTheAreasEdge();
+      place(tree);
+      world.limitAreaTo(new Box(at(0, 0, 0), at(8, 30, 15)));
+      fell();
+      for (int y = 6; y <= 12; y++) {
+        world.captureBlock(at(9, y, 5), "minecraft:oak_planks");
+      }
+
+      assertEquals(Map.of(), solvedAgain());
+    }
+
+    /// A plank in a Keep, right under a log of the limb that was felled.
+    @Test
+    void blockBuiltUnderAFelledLimbBringsNothingBack() throws Exception {
+      place(acacia());
+      fell();
+      world.captureBlock(at(6, 8, 5), "minecraft:oak_planks");
+      world.keep(new Box(at(6, 8, 5), at(6, 8, 5)));
+
+      assertEquals(Map.of(), solvedAgain());
+    }
+
+    @Test
+    void postRaisedCornerToCornerWithAFelledLimbBringsNothingBack() throws Exception {
+      place(acacia());
+      fell();
+      for (int y = 6; y <= 10; y++) {
+        world.captureBlock(at(8, y, 4), "minecraft:acacia_log");
+      }
+
+      assertEquals(Map.of(), solvedAgain());
+    }
+
+    /// The neighbor's trunk holds up the only leaf of the limb, so felling leaves it. Then someone
+    /// fells the neighbor, and the leaf decays.
+    @Test
+    void limbStaysFelledWhenTheLeafThatShowedItIsGone() throws Exception {
+      var tree = new Shape("acacia").column(5, 5, 6, 8).logs(6, 9, 5, 7, 10, 5, 7, 11, 5);
+      var neighbor = new Shape("acacia").column(10, 5, 6, 11).leaf(8, 11, 5).leaf(9, 11, 5);
+      place(tree);
+      place(neighbor);
+      fell();
+      neighbor.cells().forEach(cell -> world.captureBlock(cell, Ground.AIR));
+
+      assertEquals(Map.of(), solvedAgain());
+    }
+
+    /// A frame raised where the tree stood: posts of spruce and a beam of the tree's own kind, over
+    /// an edge from where a limb was and beside where its leaf was. Leaves that the new logs hold
+    /// up come back, as they do beside any tree.
+    @Test
+    void beamOfAFrameRaisedWhereTheTreeStoodStays() throws Exception {
+      place(acacia().leaf(8, 11, 6));
+      fell();
+      var posts = new Shape("spruce").column(7, 6, 6, 10).column(10, 6, 6, 10);
+      var beam = new Shape("acacia").logs(8, 10, 6, 9, 10, 6);
+      place(posts);
+      place(beam);
+
+      var changed = solvedAgain();
+
+      assertTrue(beam.cells().stream().noneMatch(changed::containsKey), changed::toString);
+      assertTrue(changed.values().stream().noneMatch(block -> block.endsWith("_log")));
+    }
+
+    /// Logs laid against a felled foot make the trunk no trunk, and it keeps its limbs all the
+    /// same.
+    @Test
+    void logsLaidAgainstAFelledFootDoNotBringTheLimbsBack() throws Exception {
+      var tree = acacia();
+      place(tree);
+      fell();
+      world.captureBlock(at(5, 6, 6), "minecraft:acacia_log");
+      world.captureBlock(at(5, 6, 7), "minecraft:acacia_log");
+
+      var changed = solvedAgain();
+
+      assertTrue(tree.cells().stream().noneMatch(changed::containsKey), changed::toString);
+    }
+
+    /// The new log and the felled limb are one group of which not all was taken, so it is judged as
+    /// any limb, and the birch beside it holds it.
+    @Test
+    void logLaidAgainstAFelledLimbIsNotTaken() throws Exception {
+      place(acacia());
+      fell();
+      world.captureBlock(at(8, 10, 5), "minecraft:acacia_log");
+      world.captureBlock(at(9, 10, 5), "minecraft:birch_log");
+
+      var changed = solvedAgain();
+
+      assertTrue(!changed.containsKey(at(8, 10, 5)), changed::toString);
+    }
+
+    /// An earthwork took a limb that two trunks led to, because it stood in the way itself. Solving
+    /// again draws neither trunk into it.
+    @Test
+    void limbFelledByItselfDrawsNoTrunkInLater() throws Exception {
+      var first = new Shape("acacia").column(5, 5, 6, 8);
+      var second = new Shape("acacia").column(7, 5, 6, 8);
+      var limb = new Shape("acacia").logs(6, 9, 5).leaf(6, 10, 5);
+      place(limb);
+      place(first);
+      place(second);
+      clearAbove(4, at(6, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      assertEquals(limb.cells(), world.build().keySet());
+
+      assertEquals(Map.of(), solvedAgain());
+    }
+
+    /// A solve that gave the tree back holds no taking of it, so its limbs are judged anew.
+    @Test
+    void treeThatTheHistoryGaveBackIsJudgedAnew() throws Exception {
+      place(acacia());
+      fell();
+      clearAbove(1, at(12, 6, 12));
+      world.acceptProposal(solved(world.solve()));
+      world.captureBlock(at(6, 9, 6), "minecraft:stone");
+      clearAbove(1, FOOT);
+
+      var changed = solvedAgain();
+
+      assertEquals("minecraft:acacia_log", changed.get(at(6, 9, 5)), changed::toString);
+    }
   }
 
   @Nested

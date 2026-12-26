@@ -7,6 +7,7 @@ import static earthworks.authoring.Ground.key;
 import static earthworks.authoring.Ground.name;
 import static earthworks.authoring.Ground.shortId;
 
+import earthworks.authoring.Forest.ForestCell;
 import earthworks.authoring.IntactGround.Write;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
@@ -565,6 +566,30 @@ final class SolveHistory {
           var found = claimedOr(rules, cell, captured);
           return coveredGround(rules, cell, found.block()).isPresent() ? CLEAR : found;
         });
+  }
+
+  /// The logs that the accepted history shows this element to have felled, which trees that grow on
+  /// a slant are read with.
+  SlantingTrunks.Felled felledLogs() {
+    return new SlantingTrunks.Felled(this::tookLog, this::savedBlock);
+  }
+
+  /// Whether this element wrote something else over a log, and has not given the log back.
+  private boolean tookLog(ForestCell at) {
+    var write = acceptedWrites.get(new Cell(at.x(), at.z(), at.y()));
+    return write != null
+        && acceptedOriginals
+            .saved(at.x(), at.y(), at.z())
+            .map(BlockState::block)
+            .filter(log -> Forest.log(log) && !log.equals(write.target().block()))
+            .isPresent();
+  }
+
+  /// The block ID that the history saved for a cell of a column that it holds, or null.
+  private String savedBlock(ForestCell at) {
+    var column = acceptedOriginals.columns.get(key(at.x(), at.z()));
+    boolean isInside = at.y() >= acceptedOriginals.minY && at.y() <= acceptedOriginals.maxY;
+    return column != null && isInside ? column.original(at.y()).block() : null;
   }
 
   /// What a cell held before this element first wrote there, also where its record waits and the

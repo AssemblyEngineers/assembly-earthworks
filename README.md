@@ -900,28 +900,43 @@ it:
 
 The game grows the trunks or branches of acacia, dark oak, jungle, mangrove and oak trees in
 steps that can touch over an edge or a corner alone. Earthworks and `VegetationClearing`
-follow those steps, so a tree is felled whole from its foot or from a limb.
+follow those steps, so a tree that stands by itself is felled whole from its foot or from a
+limb, with the exceptions below.
 
 Logs of one of these kinds that touch face to face make a group. A group with a log on
 something solid stands by itself, so two trunks that stand corner to corner stay two trees. A
-mangrove's log also stands where roots are below it at a slant, since the game can start the
-trunk over air. Any other group joins the trunk that leads to it by steps that go up or stay
-level, if it looks grown:
+mangrove's log also stands where roots are below it, straight or at a slant, since the game can
+start the trunk over air. Any other group is a limb. It joins the standing group that leads to
+it by steps that go up or stay level, where all of this holds:
 
-- no block that someone built touches it face to face, and
-- a leaf of its kind that is not marked persistent is beside it, or beside a group further
+- No block that someone built touches the limb face to face, and neither does a log of another
+  kind, rock or soil. Leaves, vines and plants do not count, nor do cocoa pods, bee nests,
+  mushroom blocks, moss blocks and mangrove roots, which grow by trees.
+- A leaf of its kind that is not marked persistent is beside the limb, or beside a limb further
   along.
+- The standing group looks like a trunk: what it rests on spans at most two columns each way,
+  or it is a mangrove on its roots, and no built block and no log of another kind touches it.
+  The walls of a log cabin and the frame of a log house rest on more.
+- No other standing group leads to the limb. Taking it could take a part of the neighbor.
 
-Where two trunks lead to one group, it joins neither, since taking it could take a part of the
-neighbor. Cherry branches run face to face, and birch and spruce trunks stand upright, so
-those kinds are read by faces alone.
+Cherry branches run face to face, and birch and spruce trunks stand upright, so those kinds
+are read by faces alone.
 
-The rule leaves some logs standing: a branch that rests on a hillside, a limb with no leaf of
-its own kind, and a limb that two trunks lead to. In a dense wood it can still take a branch of
-a neighbor that the neighbor's own trunk does not lead to, and it takes together whatever
-touches face to face, as before. It also reads a log as part of a tree where a player hung it
-in the crown: resting on nothing, over an edge or a corner from the trunk, with a grown leaf
-beside it and no built block against it.
+In a case of doubt a log stays. So parts of some trees are left standing: a limb that rests on
+a hillside, or has rock, soil, a torch, a lantern or a fence against it; a limb with no leaf of
+its own kind; and a limb that two trunks lead to, which is common in a dense wood. The rules
+also take logs that you may not expect:
+
+- A group that a player hung in a crown, resting on nothing, over an edge or a corner from the
+  trunk, with a grown leaf beside it and nothing against it that would hold it. All of the
+  group goes, however far it runs.
+- A limb that an earlier felling left in the air, over a corner from a living tree of its kind,
+  reads as that tree's, so clearing the limb fells the living tree.
+- In a dense wood, a limb of a neighbor that the neighbor's own trunk does not lead to.
+- Whatever touches face to face goes together, as it did before.
+
+An earthwork reads the state of a leaf beside each limb, also of a tree that it leaves
+standing, so cutting such a leaf makes its solution stale.
 
 #### Cut the crowns of standing trees
 
@@ -1307,9 +1322,15 @@ are treated in these same ways. A structure keeps its own through
 
 Earthworks 0.1.4 and earlier read a [slanting trunk](#trunks-that-grow-on-a-slant) as
 separate trees, and could fell its foot and leave the rest in the air. Their saved files still
-read. Solving such an element again takes the rest of the tree, and stops where the whole tree
-cannot be taken. It can also change what an earthwork plants, since a donor tree of these kinds
-is now copied whole or not at all.
+read. An earthwork that solves such an element again takes the limbs that join the trunk now,
+and stops where the whole tree cannot be taken. A structure that clears with
+`VegetationClearing` reads the world as it stands: what hangs over a foot that is already gone
+has no trunk to join, and goes only as far as the cells to clear reach it. A solve can also
+plant something other than before, since a donor tree of these kinds is now copied with its
+limbs.
+
+What an earthwork has felled with a trunk stays with that trunk when it solves again, so a
+wall, a post or a frame put up beside a felled tree does not put its limbs back.
 
 Keep `data/solved/<element>.solved` paired with
 `data/stores/earthworks/<element>/ground.aeground`. The ground file binds to the solved

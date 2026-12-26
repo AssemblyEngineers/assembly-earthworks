@@ -33,11 +33,13 @@ import org.assemblyengine.extension.api.space.Position;
 ///
 /// A tree is the logs of one kind that touch face to face, with the leaves and vines that are
 /// nearest to them. Acacia, dark oak, jungle, mangrove and oak trees also grow on a slant, so a
-/// piece of those logs that touches a trunk only over an edge or a corner is part of it, where the
-/// piece rests on nothing, no other trunk leads to it, no built block touches it and leaves of its
-/// kind that the game grew are beside it or further along. A tree with a log, leaf or vine in a
-/// cell to clear is felled, so a crown that only reaches into those cells takes its trunk too, and
-/// one that hangs wholly above or beside them stays.
+/// piece of those logs that touches a trunk only over an edge or a corner can be part of it. It is
+/// where all of this holds: the piece rests on nothing; it touches no built block, no log of
+/// another kind and no rock or soil; leaves of its kind that the game grew are beside it or further
+/// along; no other trunk leads to it; and the trunk rests on at most two columns each way, or is a
+/// mangrove on its roots, and touches no built block and no log of another kind. A tree with a log,
+/// leaf or vine in a cell to clear is felled, so a crown that only reaches into those cells takes
+/// its trunk too, and one that hangs wholly above or beside them stays.
 ///
 /// Leaves that a standing tree holds up stay. A standing tree can have leaves that only the felled
 /// one holds up, joined to it by a vine or by other leaves, and the solve stops where felling would
