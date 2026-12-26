@@ -799,15 +799,37 @@ final class SlantingTrunkTest {
     /// leaf up.
     @Test
     void postUnderAFelledLeafInTheWayIsNotFelledForIt() throws Exception {
-      place(acacia().leaf(5, 7, 4).leaf(6, 7, 4).leaf(7, 7, 4).leaf(7, 7, 5));
+      place(acacia().leaf(5, 7, 6).leaf(6, 7, 6).leaf(7, 7, 6).leaf(7, 7, 5));
       clearAbove(5, at(7, 6, 5));
       world.acceptProposal(solved(world.solve()));
       world.build();
-      place(new Shape("acacia").logs(5, 6, 4));
+      place(new Shape("acacia").logs(5, 6, 6));
 
       var reason = stopReason(world.solve());
 
-      assertTrue(reason.contains("trunk at X 5, Y 6, Z 4 holds up the leaves"), reason);
+      assertTrue(reason.contains("trunk at X 5, Y 6, Z 6 holds up the leaves"), reason);
+    }
+
+    /// What was added has its own crown, where no other trunk reaches it, and takes that along.
+    @Test
+    void crownOfAPostNewlyInTheWayGoesWithIt() throws Exception {
+      fellForTheTip();
+      var post = new Shape("acacia").column(6, 4, 6, 9).leaf(6, 10, 4);
+      place(post);
+      clearAbove(4, at(6, 6, 4));
+
+      assertEquals(emptied(post), solvedAgain());
+    }
+
+    /// A felled trunk that nothing was added to is read as it was, so it takes a limb that it did
+    /// not have before.
+    @Test
+    void felledTrunkWithNothingAgainstItTakesANewLog() throws Exception {
+      fellForTheTip();
+      var hung = new Shape("acacia").logs(4, 9, 6).leaf(4, 10, 6);
+      place(hung);
+
+      assertEquals(emptied(hung), solvedAgain());
     }
 
     /// The trunk that a post was set against takes no log that was hung beside it since.
