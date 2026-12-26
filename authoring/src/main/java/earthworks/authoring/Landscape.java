@@ -157,7 +157,7 @@ final class Landscape {
                     == ReplantPolicy.MATCH;
 
     settleCover(terrain, coveredAt);
-    captureForest();
+    captureForest(original);
     takeWholePlants(original);
     var obstructionColumnsByTree = selectTrees();
     var supported = retainUnsafeTrees(obstructionColumnsByTree);
@@ -290,14 +290,14 @@ final class Landscape {
   }
 
   /// Captures intact vegetation before deciding which cells the new terrain will displace.
-  private void captureForest() {
+  private void captureForest(Function<Cell, BlockState> original) {
     for (int i = 0; i < surveyedGround.columnCount; i++) {
       for (int y = surveyedGround.minY; y <= surveyedGround.maxY; y++) {
         forest.capture(
             surveyedGround.worldX[i], y, surveyedGround.worldZ[i], surveyedGround.block(i, y));
       }
     }
-    forest.partition();
+    forest.partition(at -> Forest.persistent(original.apply(new Cell(at.x(), at.z(), at.y()))));
   }
 
   /// Extends each opening over the whole of a plant that has a cell in it, so that no half is left

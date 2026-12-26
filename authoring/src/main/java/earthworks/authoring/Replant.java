@@ -146,7 +146,7 @@ final class Replant {
         }
       }
     }
-    source.partition();
+    source.partition(at -> Forest.persistent(surveyedGround.standing(at.x(), at.y(), at.z())));
 
     var bySurface = new HashMap<String, List<Sample>>();
     for (Sample sample : samples) {

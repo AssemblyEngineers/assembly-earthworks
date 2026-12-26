@@ -565,6 +565,24 @@ final class Ground implements HistoryRules, Forest.Blocks {
     return readSnapshot(x, y, z);
   }
 
+  @Override
+  public String peek(int x, int y, int z) {
+    int column = at(x, z);
+    if (column >= 0 && y >= minY && y <= maxY) {
+      return block(column, y);
+    }
+    try {
+      return intactWorld.block(x, y, z);
+    } catch (IllegalStateException unknown) {
+      return null;
+    }
+  }
+
+  @Override
+  public boolean isGround(String id) {
+    return natural.contains(id);
+  }
+
   /// Reads the intact capture, refusing at the exact cell when the snapshot does not cover it.
   private String readSnapshot(int x, int y, int z) {
     try {

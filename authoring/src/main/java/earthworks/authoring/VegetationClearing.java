@@ -11,6 +11,7 @@ import earthworks.authoring.Forest.Tree;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,10 +32,12 @@ import org.assemblyengine.extension.api.space.Position;
 /// and changes nothing: it returns the blocks for the dependent's own lowerer to remove.
 ///
 /// A tree is the logs of one kind that touch face to face, with the leaves and vines that are
-/// nearest to them. A tree with a log, leaf or vine in a cell to clear is felled, so a crown that
-/// only reaches into those cells takes its trunk too, and one that hangs wholly above or beside
-/// them stays. A trunk that steps diagonally, as an acacia's does, is more than one tree by this
-/// rule, so the pieces that have no part in those cells are left in the air.
+/// nearest to them. Acacia, dark oak, jungle, mangrove and oak trees also grow on a slant, so a
+/// piece of those logs that touches a trunk only over an edge or a corner is part of it, where the
+/// piece rests on nothing, no other trunk leads to it, no built block touches it and leaves of its
+/// kind that the game grew are beside it or further along. A tree with a log, leaf or vine in a
+/// cell to clear is felled, so a crown that only reaches into those cells takes its trunk too, and
+/// one that hangs wholly above or beside them stays.
 ///
 /// Leaves that a standing tree holds up stay. A standing tree can have leaves that only the felled
 /// one holds up, joined to it by a vine or by other leaves, and the solve stops where felling would
@@ -99,6 +102,7 @@ public final class VegetationClearing {
   private final NavigableSet<ForestCell> cleared = new TreeSet<>();
   private final NavigableSet<Long> neededColumns = new TreeSet<>();
   private final Map<Long, Boolean> columnsRead = new HashMap<>();
+  private final Map<Long, Boolean> columnsPeeked = new HashMap<>();
   private Set<Tree> felled = Set.of();
 
   private VegetationClearing(Problem problem, Predicate<Position> own, Crowns crowns) {
@@ -206,8 +210,9 @@ public final class VegetationClearing {
   }
 
   /// Captures the plants in the cells to clear and every log, leaf and vine that joins them within
-  /// the reach. A tree is grouped with its neighbors only through blocks that touch face to face,
-  /// so up to the reach this reads the same trees as a survey of the whole neighborhood.
+  /// the reach. Blocks join face to face, and logs of a kind that grows on a slant over edges and
+  /// corners too, so up to the reach this reads the same trees as a survey of the whole
+  /// neighborhood.
   private void read() {
     var frontier = new ArrayDeque<ForestCell>();
     var seen = new HashSet<ForestCell>();
@@ -233,8 +238,26 @@ public final class VegetationClearing {
           frontier.add(next);
         }
       }
+      readSlants(from, seen, frontier);
     }
-    forest.partition();
+    forest.partition(this::persistent);
+  }
+
+  /// Captures the logs that may be the next step of a slanting trunk at `from`.
+  private void readSlants(ForestCell from, Set<ForestCell> seen, Deque<ForestCell> frontier) {
+    String species = forest.capturedVegetation.get(from);
+    if (species == null || !SlantingTrunks.grows(species)) {
+      return;
+    }
+    for (ForestCell next : SlantingTrunks.around(from)) {
+      if (!seen.contains(next)
+          && inReach(next)
+          && species.equals(peek(next.x(), next.y(), next.z()))) {
+        seen.add(next);
+        forest.capture(next.x(), next.y(), next.z(), species);
+        frontier.add(next);
+      }
+    }
   }
 
   private static boolean partOfTree(String block) {
@@ -376,7 +399,7 @@ public final class VegetationClearing {
 
   /// Whether a player placed a leaf, which the game then never lets decay.
   private boolean persistent(ForestCell position) {
-    return "true".equals(state(position).properties().get("persistent"));
+    return Forest.persistent(state(position));
   }
 
   /// Takes what the trees that stay have in the cells to clear, which is leaves and vines.
@@ -582,14 +605,15 @@ public final class VegetationClearing {
   private boolean inReach(ForestCell position) {
     return Ground.contains(bounds, position.x(), position.y(), position.z())
         && columnsRead.computeIfAbsent(
-            key(position.x(), position.z()), _ -> nearNeeded(position.x(), position.z()));
+            key(position.x(), position.z()),
+            _ -> nearNeeded(position.x(), position.z(), READ_REACH));
   }
 
   /// Column keys sort by X, then Z, so each X in reach is one range of them.
-  private boolean nearNeeded(int x, int z) {
-    for (int nearX = x - READ_REACH; nearX <= x + READ_REACH; nearX++) {
-      Long column = neededColumns.ceiling(key(nearX, z - READ_REACH));
-      if (column != null && column <= key(nearX, z + READ_REACH)) {
+  private boolean nearNeeded(int x, int z, int reach) {
+    for (int nearX = x - reach; nearX <= x + reach; nearX++) {
+      Long column = neededColumns.ceiling(key(nearX, z - reach));
+      if (column != null && column <= key(nearX, z + reach)) {
         return true;
       }
     }
@@ -623,6 +647,20 @@ public final class VegetationClearing {
     }
   }
 
+  /// As [#block], but null where the capture misses a cell that nothing has to be read from, and
+  /// past the columns that a tree in reach can lie in.
+  private String peek(int x, int y, int z) {
+    if (!columnsPeeked.computeIfAbsent(key(x, z), _ -> nearNeeded(x, z, READ_REACH + 1))) {
+      return null;
+    }
+    try {
+      world.block(x, y, z);
+    } catch (IllegalStateException unknown) {
+      return null;
+    }
+    return block(x, y, z);
+  }
+
   private static Refusal refuse(String reason, ForestCell position) {
     return new Refusal(reason, cell(position.x(), position.y(), position.z()));
   }
@@ -632,6 +670,22 @@ public final class VegetationClearing {
       @Override
       public String read(int x, int y, int z) {
         return block(x, y, z);
+      }
+
+      @Override
+      public String peek(int x, int y, int z) {
+        return VegetationClearing.this.peek(x, y, z);
+      }
+
+      @Override
+      public String present(int x, int y, int z) {
+        return VegetationClearing.this.standing(new ForestCell(x, y, z));
+      }
+
+      @Override
+      public boolean isGround(String id) {
+        var kind = ground.kindOf(new BlockState(id, Map.of()));
+        return kind == NaturalGround.Kind.ROCK || kind == NaturalGround.Kind.SOIL;
       }
 
       @Override

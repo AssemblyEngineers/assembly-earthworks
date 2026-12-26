@@ -147,6 +147,7 @@ final class CapturedWorld {
       }
       case "choice" -> members.get(requireMember(arguments, "replant"));
       case "integer" -> members.get(requireMember(arguments, "max_change"));
+      case "box" -> members.get(requireMember(arguments, "replant_from"));
       case "numberOrDefault", "choiceOrDefault" ->
           readDefaulted(members, EARTHWORK_KIND.presentation().members(), (Member) arguments[0]);
       case "integerOrSetting", "numberOrSetting", "choiceOrSetting" ->
@@ -582,6 +583,12 @@ final class CapturedWorld {
 
   void replantMatching() {
     members.put("replant", 0);
+  }
+
+  /// Samples planting from these cells, up to `slope` blocks of rise to a column.
+  void replantFrom(Box donors, long slope) {
+    members.put("replant_from", donors);
+    members.put("replant_slope", new Rational(slope, 1));
   }
 
   void replantNothing() {

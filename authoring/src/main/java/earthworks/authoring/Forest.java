@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import org.assemblyengine.extension.api.space.BlockState;
 
 /// Collects captured vegetation, then partitions it once into trunks and their assigned crowns.
 final class Forest {
@@ -27,6 +28,17 @@ final class Forest {
   interface Blocks {
     /// The block ID at a cell, refusing a cell that the capture misses.
     String read(int x, int y, int z);
+
+    /// The block ID at a cell, or null where the capture misses it.
+    String peek(int x, int y, int z);
+
+    /// What stands at a cell, a caller's own block included, or null where the capture misses it.
+    default String present(int x, int y, int z) {
+      return peek(x, y, z);
+    }
+
+    /// Whether a block is natural ground.
+    boolean isGround(String id);
 
     /// Whether the block that [#read] gave at a cell can hold data.
     default boolean holdsData(int x, int y, int z, String id) {
@@ -77,7 +89,7 @@ final class Forest {
     }
   }
 
-  /// A connected trunk with its assigned crown and any evidence that makes it unsafe to move.
+  /// A trunk and its limbs, their crown, and any evidence that makes it unsafe to move.
   static final class Tree {
     private final List<ForestCell> logs = new ArrayList<>();
     private final List<ForestCell> crown = new ArrayList<>();
@@ -90,6 +102,11 @@ final class Forest {
 
     private List<ForestCell> cells;
 
+    /// The trunk alone, without the crown.
+    List<ForestCell> logs() {
+      return Collections.unmodifiableList(logs);
+    }
+
     /// The read-only trunk followed by crown, available after partitioning.
     List<ForestCell> cells() {
       return cells;
@@ -101,7 +118,7 @@ final class Forest {
   /// Captured block IDs include unowned plants as well as tree cells.
   final NavigableMap<ForestCell, String> capturedVegetation = new TreeMap<>();
 
-  /// Ownership covers each connected same-ID trunk and the leaves or vines assigned to it.
+  /// Ownership covers each same-ID trunk and the leaves or vines assigned to it.
   final NavigableMap<ForestCell, Tree> treeByCell = new TreeMap<>();
 
   final List<Tree> trees = new ArrayList<>();
@@ -117,6 +134,11 @@ final class Forest {
 
   static boolean leaf(String id) {
     return VanillaTraits.LEAVES.contains(shortId(id));
+  }
+
+  /// Whether a player placed a leaf, which the game then never lets decay.
+  static boolean persistent(BlockState state) {
+    return "true".equals(state.properties().get("persistent"));
   }
 
   static boolean vanillaLeaf(String id) {
@@ -202,8 +224,9 @@ final class Forest {
     }
   }
 
-  /// Claims trunks first so leaf traversal cannot join neighbouring trees.
-  void partition() {
+  /// Claims trunks first so leaf traversal cannot join neighbouring trees. `placedByHand` tells
+  /// whether a player placed the leaf at a cell, which shows no limb of a tree.
+  void partition(Predicate<ForestCell> placedByHand) {
     for (var entry : capturedVegetation.entrySet()) {
       ForestCell seed = entry.getKey();
       String species = entry.getValue();
@@ -212,6 +235,7 @@ final class Forest {
       }
     }
 
+    SlantingTrunks.join(this, blocks, placedByHand);
     assignCrowns();
     for (Tree tree : trees) {
       var cells = new ArrayList<ForestCell>(tree.logs.size() + tree.crown.size());
@@ -223,6 +247,15 @@ final class Forest {
       }
       tree.cells = Collections.unmodifiableList(cells);
     }
+  }
+
+  /// Moves a limb into the trunk that it grew from, which keeps its own root.
+  void absorb(Tree trunk, Tree limb) {
+    for (ForestCell log : limb.logs) {
+      treeByCell.put(log, trunk);
+      trunk.logs.add(log);
+    }
+    trees.remove(limb);
   }
 
   /// Floods face-connected logs of the same species to find the lowest root log.
