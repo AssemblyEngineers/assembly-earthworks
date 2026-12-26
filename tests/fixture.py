@@ -35,6 +35,7 @@ from fixture_runtime import (
     validate_runtime,
 )
 from fixture_session import presentation_replies
+from gate_offline import verify_combined_history, verify_house_in_the_way
 
 FIXTURE = ROOT / "fixture"
 
@@ -3117,6 +3118,8 @@ def verify(runtime, target, extension_api, authoring_api, earthworks_authoring, 
         ),
         functools.partial(verify_landform_point_elevations, runtime / "ae", target),
         functools.partial(verify_edits_of_the_example, runtime / "ae", target),
+        functools.partial(verify_house_in_the_way, runtime),
+        functools.partial(verify_combined_history, runtime),
     ]
     checks += [functools.partial(on_private_site, check, runtime, target) for check in SITE_CHECKS]
     if road_jar is not None:
