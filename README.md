@@ -1349,7 +1349,7 @@ it is cleared again while the tree is in the way. Logs of the tree's kind that r
 a place are not cleared for that, but they are not told apart from the felled tree either.
 Where only another limb is in the way, the trunk then comes back, and a bare post or pillar
 there, at most two logs wide each way, can read as that trunk and go with the limb on a later
-solve.
+solve. A fence, a plank or any other built block against it keeps it from being read so.
 
 A block that you set into a cell that the earthwork emptied stops the next solve, as with every
 tree that it fells. That holds for the crown and the limbs of a slanting tree too.
