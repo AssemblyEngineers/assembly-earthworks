@@ -811,12 +811,8 @@ block ID, so that a block that changed after the solve is left alone.
 - A tree is the logs of one kind that touch face to face, with the leaves and vines nearest to
   them. A tree with a log, leaf or vine in one of your cells is felled, so some of its blocks
   lie outside your cells. A tree whose crown only hangs above or beside them stays.
-- A trunk that steps diagonally, as an acacia's does, is more than one tree by this rule. Only
-  the pieces with a part in your cells are felled, and a higher piece that has none is left in
-  the air. Where its crown touches no felled block, it hung from nothing before too, and no
-  finding names it, as after an opening. Where a leaf of its crown does touch a felled piece,
-  that was its hold on the ground: `Problem.stranded` names the leaves as without support, and
-  an earthwork over the same cells stops for them.
+- A tree also takes in logs that touch it only over an edge or a corner, where
+  [its kind grows on a slant](#trunks-that-grow-on-a-slant).
 - Leaves that a standing tree holds up stay. The solve stops if one of them is in your cells,
   and names it and the trunk that holds it, unless you
   [ask for the crown to be cut](#cut-the-crowns-of-standing-trees).
@@ -900,6 +896,33 @@ it:
 - A write over one half of a two-block plant stops at `finish`, although the clearing takes the
   other half. To allow it, pass the plant's ID to `open` and write air at the other half.
 
+#### Trunks that grow on a slant
+
+The game grows the trunks or branches of acacia, dark oak, jungle, mangrove and oak trees in
+steps that can touch over an edge or a corner alone. Earthworks and `VegetationClearing`
+follow those steps, so a tree is felled whole from its foot or from a limb.
+
+Logs of one of these kinds that touch face to face make a group. A group with a log on
+something solid stands by itself, so two trunks that stand corner to corner stay two trees. A
+mangrove's log also stands where roots are below it at a slant, since the game can start the
+trunk over air. Any other group joins the trunk that leads to it by steps that go up or stay
+level, if it looks grown:
+
+- no block that someone built touches it face to face, and
+- a leaf of its kind that is not marked persistent is beside it, or beside a group further
+  along.
+
+Where two trunks lead to one group, it joins neither, since taking it could take a part of the
+neighbor. Cherry branches run face to face, and birch and spruce trunks stand upright, so
+those kinds are read by faces alone.
+
+The rule leaves some logs standing: a branch that rests on a hillside, a limb with no leaf of
+its own kind, and a limb that two trunks lead to. In a dense wood it can still take a branch of
+a neighbor that the neighbor's own trunk does not lead to, and it takes together whatever
+touches face to face, as before. It also reads a log as part of a tree where a player hung it
+in the crown: resting on nothing, over an edge or a corner from the trunk, with a grown leaf
+beside it and no built block against it.
+
 #### Cut the crowns of standing trees
 
 Where crowns touch, most rooms have a leaf in them that a tree outside holds up. To cut such
@@ -982,7 +1005,8 @@ plant that it takes and, for every block other than air that touches a tree that
 whether that block holds data. A chest that takes the place of such a block makes your solve
 stale, and one placed into the air beside a tree does not. A persistent leaf that the clearing
 leaves with no log is an input too, its stored distance included, and with `Crowns.CUT` so is
-every other leaf near the removals that no log holds afterwards. Most other cells that it reads
+every other leaf near the removals that no log holds afterwards. So is a leaf that shows a limb
+of a [slanting trunk](#trunks-that-grow-on-a-slant) to have grown. Most other cells that it reads
 are not recorded. A tree that grows into your room later, or water that arrives beside a leaf,
 leaves your solution as it was until you solve it again.
 
@@ -1237,7 +1261,8 @@ the highest natural block there, which is rock, soil or one of the site's `extra
 blocks, as the saved ground holds it. Logs, leaves and plants are not natural. A log set flush
 into the surface therefore counts as standing on the ground below it, and a formation at its
 height is raised there. Logs of one kind that touch face to face are one tree, so such a floor
-of oak logs is felled whole, past the formation's columns too.
+of oak logs is felled whole, past the formation's columns too. An acacia or another tree that
+[grows on a slant](#trunks-that-grow-on-a-slant) is felled whole in the same way.
 
 At and below the lower of a fitted column's top and its intact ground, the earthwork removes no
 vegetation outside an opening. A log or leaf there keeps its tree from being felled: the tree
@@ -1279,6 +1304,12 @@ are treated in these same ways. A structure keeps its own through
 [claims](#claim-the-cells-a-structure-holds).
 
 ### Re-solve from saved ground
+
+Earthworks 0.1.4 and earlier read a [slanting trunk](#trunks-that-grow-on-a-slant) as
+separate trees, and could fell its foot and leave the rest in the air. Their saved files still
+read. Solving such an element again takes the rest of the tree, and stops where the whole tree
+cannot be taken. It can also change what an earthwork plants, since a donor tree of these kinds
+is now copied whole or not at all.
 
 Keep `data/solved/<element>.solved` paired with
 `data/stores/earthworks/<element>/ground.aeground`. The ground file binds to the solved
