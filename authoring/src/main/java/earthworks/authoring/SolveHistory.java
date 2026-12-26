@@ -571,7 +571,7 @@ final class SolveHistory {
   /// The logs that the accepted history shows this element to have felled, which trees that grow on
   /// a slant are read with.
   SlantingTrunks.Felled felledLogs() {
-    return new SlantingTrunks.Felled(this::tookLog, this::savedBlock);
+    return new SlantingTrunks.Felled(this::tookLog, this::holdsNoLog, this::savedBlock);
   }
 
   /// Whether this element wrote something else over a log, and has not given the log back.
@@ -583,6 +583,10 @@ final class SolveHistory {
             .map(BlockState::block)
             .filter(log -> Forest.log(log) && !log.equals(write.target().block()))
             .isPresent();
+  }
+
+  private boolean holdsNoLog(ForestCell at) {
+    return !Forest.log(job.block(at.x(), at.y(), at.z()));
   }
 
   /// The block ID that the history saved for a cell of a column that it holds, or null.

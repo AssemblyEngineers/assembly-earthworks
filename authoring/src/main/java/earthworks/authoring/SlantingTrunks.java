@@ -38,6 +38,11 @@ import java.util.function.Predicate;
 /// that the caller has taken with its trunk before is the exception: it stays with that trunk, so
 /// that solving again does not put it back. A piece that holds both logs that the caller took and
 /// logs that it did not was added to since, so it takes no limb and is none.
+///
+/// A felled tree stays felled while any of it is in the way. So before the pieces are linked, the
+/// logs that the caller felled of a trunk with limbs are parted from the logs added against them,
+/// and read as they were. Else what was added would hide the way from the trunk to a limb, the
+/// trunk would come back, and a later solve would take what was added for its trunk.
 final class SlantingTrunks {
   /// The leaves of each kind of log that the game grows on a slant. Cherry branches run along
   /// faces, and birch and spruce trunks stand upright, so those kinds are left out.
@@ -74,10 +79,14 @@ final class SlantingTrunks {
   private static final List<int[]> SLANTS = slants();
 
   /// What a caller's history holds of the trees that it has felled. `took` tells whether the caller
-  /// took the log at a cell and has not given it back, and `saved` gives the block ID that its
-  /// history saved for a cell, or null where it saved none.
-  record Felled(Predicate<ForestCell> took, Function<ForestCell, String> saved) {
-    static final Felled NONE = new Felled(_ -> false, _ -> null);
+  /// took the log at a cell and has not given it back, `isEmpty` whether no log stands now in such
+  /// a cell, and `saved` gives the block ID that its history saved for a cell, or null where it
+  /// saved none.
+  record Felled(
+      Predicate<ForestCell> took,
+      Predicate<ForestCell> isEmpty,
+      Function<ForestCell, String> saved) {
+    static final Felled NONE = new Felled(_ -> false, _ -> false, _ -> null);
   }
 
   /// One piece of a kind that grows on a slant.
@@ -94,6 +103,10 @@ final class SlantingTrunks {
 
     /// For a limb that one standing piece alone leads to, that piece. Null otherwise.
     Piece trunk;
+
+    /// Whether the felled logs of a group were parted from those added to it, and this is one of
+    /// the two sides. Neither takes a limb or is one, but what the caller felled with it before.
+    boolean isParted;
 
     Piece(String species, Tree tree) {
       this.species = species;
@@ -136,9 +149,13 @@ final class SlantingTrunks {
       Forest forest, Forest.Blocks blocks, Predicate<ForestCell> placedByHand, Felled felled) {
     var trunks = new SlantingTrunks(forest, blocks, placedByHand, felled);
     trunks.collectPieces();
+    var parted = trunks.partFelled();
     trunks.linkPieces();
-    var takenBefore = trunks.takenBefore();
+    var takenBefore = trunks.takenBefore(trunks.pieces);
     trunks.merge(trunks.claimLimbs(takenBefore), takenBefore.keySet());
+    parted.forEach((added, felledParts) ->
+        forest.recordParted(
+            added.logs, felledParts.stream().flatMap(p -> p.logs.stream()).toList()));
   }
 
   /// The captured pieces, each followed past the capture as far as it goes there.
@@ -170,6 +187,90 @@ final class SlantingTrunks {
         }
       }
     }
+  }
+
+  /// Parts the logs that the caller felled from the logs added to them since, wherever the felled
+  /// ones, read by themselves, are a limb or a trunk with one. An upright tree has neither, so what
+  /// is added to it stays one piece with it. Returns each piece that lost logs, with what it lost.
+  private Map<Piece, List<Piece>> partFelled() {
+    var hostByGroup = emptiedGroups();
+    linkAmong(hostByGroup.keySet());
+    var trunkByLimb = takenBefore(hostByGroup.keySet());
+    var ofSlantingTrees = new HashSet<>(trunkByLimb.keySet());
+    ofSlantingTrees.addAll(trunkByLimb.values());
+
+    var parted = new LinkedHashMap<Piece, List<Piece>>();
+    hostByGroup.forEach((group, host) -> {
+      if (ofSlantingTrees.contains(group) && group.logs.size() < host.logs.size()) {
+        parted.computeIfAbsent(host, _ -> new ArrayList<>()).add(part(host, group.logs));
+      }
+    });
+    return parted;
+  }
+
+  /// The logs that the caller took and that have not come back, in groups that touch face to face,
+  /// each with the captured piece that it lies in.
+  private Map<Piece, Piece> emptiedGroups() {
+    var hostByGroup = new LinkedHashMap<Piece, Piece>();
+    var grouped = new HashSet<ForestCell>();
+    for (Piece host : pieces) {
+      for (ForestCell seed : host.logs) {
+        if (pieceByCell.get(seed) != host || !isEmptied(seed) || !grouped.add(seed)) {
+          continue;
+        }
+        var found = new ArrayList<>(List.of(seed));
+        for (int i = 0; i < found.size(); i++) {
+          for (int direction = 0; direction < FACE_NEIGHBOURS; direction++) {
+            ForestCell next = found.get(i).step(direction);
+            if (pieceByCell.get(next) == host && isEmptied(next) && grouped.add(next)) {
+              found.add(next);
+            }
+          }
+        }
+        var group = new Piece(host.species, null);
+        group.logs.addAll(found);
+        hostByGroup.put(group, host);
+      }
+    }
+    return hostByGroup;
+  }
+
+  /// Whether the caller took the log at a cell and none stands there now. A log stands there while
+  /// the plan that fells it has yet to run, and where somebody has set one since.
+  private boolean isEmptied(ForestCell log) {
+    return felled.took().test(log) && felled.isEmpty().test(log);
+  }
+
+  /// Links pieces with each other alone.
+  private static void linkAmong(Set<Piece> among) {
+    var byCell = new HashMap<ForestCell, Piece>();
+    among.forEach(piece -> piece.logs.forEach(log -> byCell.put(log, piece)));
+    for (Piece piece : among) {
+      for (ForestCell log : piece.logs) {
+        for (ForestCell next : around(log)) {
+          Piece other = byCell.get(next);
+          if (other != null && other != piece && other.species.equals(piece.species)) {
+            link(piece, log, other, next);
+          }
+        }
+      }
+    }
+  }
+
+  /// Moves felled logs out of a captured piece into a piece and a tree of their own.
+  private Piece part(Piece host, Set<ForestCell> logs) {
+    var parted = new Piece(host.species, forest.part(host.tree, logs));
+    parted.logs.addAll(logs);
+    parted.isParted = true;
+    for (Piece piece : pieces) {
+      // A piece that follows the same logs past the capture loses them too.
+      if (piece.logs.removeAll(logs)) {
+        piece.isParted = true;
+      }
+    }
+    pieces.add(parted);
+    logs.forEach(log -> pieceByCell.put(log, parted));
+    return parted;
   }
 
   /// Links every captured piece with the pieces around it, and goes on from those past the capture
@@ -214,14 +315,14 @@ final class SlantingTrunks {
     }
   }
 
-  /// The limbs that the caller has taken before, each with a trunk that it took whole and that
-  /// stands on the ground that it saved. What stands around them now does not part them again. A
-  /// piece with a log that the caller did not take takes none back, so that what somebody added to
-  /// a felled trunk does not go with a limb that is in the way.
-  private Map<Piece, Piece> takenBefore() {
+  /// Of the pieces in `among`, the limbs that the caller has taken before, each with a trunk that
+  /// it took whole and that stands on the ground that it saved. What stands around them now does
+  /// not part them again. A piece with a log that the caller did not take takes none back, so that
+  /// what somebody added to a felled trunk does not go with a limb that is in the way.
+  private Map<Piece, Piece> takenBefore(Iterable<Piece> among) {
     var trunkByLimb = new LinkedHashMap<Piece, Piece>();
     var frontier = new ArrayDeque<Piece>();
-    for (Piece piece : pieces) {
+    for (Piece piece : among) {
       if (!piece.steps.isEmpty() && piece.logs.stream().allMatch(felled.took()) && stands(piece)) {
         frontier.add(piece);
       }
@@ -335,7 +436,8 @@ final class SlantingTrunks {
     return trunkShapes.computeIfAbsent(
         piece,
         p ->
-            !isAddedTo(p)
+            !p.isParted
+                && !isAddedTo(p)
                 && !touches(p, block -> isBuilt(block, p.species))
                 && (isHeldByRoots(p) || restsOnTwoByTwo(p)));
   }
@@ -358,7 +460,8 @@ final class SlantingTrunks {
     return limbs.computeIfAbsent(
         piece,
         limb ->
-            !stands(limb)
+            !limb.isParted
+                && !stands(limb)
                 && !isAddedTo(limb)
                 && !touches(limb, block -> holds(block, limb.species)));
   }

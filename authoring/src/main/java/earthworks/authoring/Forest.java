@@ -4,7 +4,9 @@ import static earthworks.authoring.Ground.shortId;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.NavigableMap;
@@ -89,6 +91,10 @@ final class Forest {
     }
   }
 
+  /// Logs that touch face to face and are in more than one tree: those that a caller felled before,
+  /// and those added to them since.
+  record Parted(List<ForestCell> added, List<ForestCell> felled) {}
+
   /// A trunk and its limbs, their crown, and any evidence that makes it unsafe to move.
   static final class Tree {
     private final List<ForestCell> logs = new ArrayList<>();
@@ -99,6 +105,12 @@ final class Forest {
 
     boolean incomplete;
     boolean containsData;
+
+    /// Logs added against this tree since it was felled, which are no part of it.
+    private final Set<ForestCell> addedSince = new HashSet<>();
+
+    /// Whether this tree is what was added against a felled one.
+    private boolean isAddition;
 
     private List<ForestCell> cells;
 
@@ -122,6 +134,7 @@ final class Forest {
   final NavigableMap<ForestCell, Tree> treeByCell = new TreeMap<>();
 
   final List<Tree> trees = new ArrayList<>();
+  final List<Parted> parted = new ArrayList<>();
   final Set<ForestCell> attachedData = new HashSet<>();
 
   Forest(Blocks blocks) {
@@ -263,6 +276,49 @@ final class Forest {
     trees.remove(limb);
   }
 
+  /// Moves logs of a tree into a tree of their own, next in the order, and returns it. A tree that
+  /// keeps no log goes.
+  Tree part(Tree tree, Set<ForestCell> logs) {
+    var apart = new Tree();
+    for (ForestCell log : tree.logs) {
+      if (logs.contains(log)) {
+        apart.logs.add(log);
+        treeByCell.put(log, apart);
+      }
+    }
+    apart.root = lowest(apart.logs);
+    trees.add(trees.indexOf(tree) + 1, apart);
+
+    tree.logs.removeAll(logs);
+    if (tree.logs.isEmpty()) {
+      trees.remove(tree);
+    } else {
+      tree.root = lowest(tree.logs);
+    }
+    return apart;
+  }
+
+  /// Notes what [#part] took apart, once the felled logs are in the trees that they belong to. Both
+  /// lists may name cells that the capture misses.
+  void recordParted(Collection<ForestCell> added, List<ForestCell> felled) {
+    var record = new Parted(List.copyOf(added), felled);
+    parted.add(record);
+    for (ForestCell log : record.felled()) {
+      treeByCell.get(log).addedSince.addAll(record.added());
+    }
+    for (ForestCell log : record.added()) {
+      Tree tree = treeByCell.get(log);
+      if (tree != null) {
+        tree.isAddition = true;
+      }
+    }
+  }
+
+  private static ForestCell lowest(List<ForestCell> logs) {
+    return Collections.min(
+        logs, Comparator.comparingInt(ForestCell::y).thenComparing(Comparator.naturalOrder()));
+  }
+
   /// Floods face-connected logs of the same species to find the lowest root log.
   private Tree collectTrunk(ForestCell seed, String species) {
     var tree = new Tree();
@@ -286,13 +342,20 @@ final class Forest {
     return tree;
   }
 
-  /// Uses a shared breadth-first frontier so the nearest captured trunk first claims a crown cell.
+  /// What was added against a felled tree claims only the crown that no other trunk reaches. A leaf
+  /// that the history still shows beside it is the felled tree's, and must not fell it.
+  private void assignCrowns() {
+    claimCrowns(trees.stream().filter(tree -> !tree.isAddition).toList());
+    claimCrowns(trees.stream().filter(tree -> tree.isAddition).toList());
+  }
+
+  /// Uses a shared breadth-first frontier so the nearest of the trunks first claims a crown cell.
   ///
   /// Equal distances go to the first claim: trunks enter in their canonical seed order, logs in
   /// each trunk's discovery order, and both floods visit faces in `step` order.
-  private void assignCrowns() {
+  private void claimCrowns(List<Tree> claiming) {
     var frontier = new ArrayDeque<ForestCell>();
-    for (var tree : trees) {
+    for (var tree : claiming) {
       frontier.addAll(tree.logs);
     }
 
@@ -315,7 +378,7 @@ final class Forest {
   /// Detects vegetation outside the capture and data-bearing neighbours that make copying unsafe.
   private void inspectFringe(Tree tree, ForestCell neighbour) {
     String block = blocks.read(neighbour.x, neighbour.y, neighbour.z);
-    if (log(block) || crown(block)) {
+    if (crown(block) || log(block) && !tree.addedSince.contains(neighbour)) {
       tree.incomplete = true;
     }
     if (blocks.holdsData(neighbour.x, neighbour.y, neighbour.z, block)) {

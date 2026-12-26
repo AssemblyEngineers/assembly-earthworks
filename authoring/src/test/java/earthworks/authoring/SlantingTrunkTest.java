@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -668,20 +671,154 @@ final class SlantingTrunkTest {
       assertTrue(changed.values().stream().noneMatch(block -> block.endsWith("_log")));
     }
 
+    /// The cells of `shape`, all emptied.
+    private static Map<Position, String> emptied(Shape shape) {
+      var cells = new HashMap<Position, String>();
+      shape.cells().forEach(cell -> cells.put(cell, Ground.AIR));
+      return cells;
+    }
+
     /// Logs added to a felled foot go with the trunk that is in the way, as logs against a trunk
-    /// always did. The trunk that they were added to takes no limb back.
+    /// always did. The rest of the tree stays felled.
     @Test
-    void logsLaidAgainstAFelledFootGoWithItAndTheLimbsComeBack() throws Exception {
+    void logsLaidAgainstAFelledFootGoWithItAndTheTreeStaysFelled() throws Exception {
       place(acacia());
       fell();
       var added = new Shape("acacia").logs(5, 6, 6, 5, 6, 7);
       place(added);
 
-      var changed = solvedAgain();
+      assertEquals(emptied(added), solvedAgain());
+    }
 
-      added.cells().forEach(log -> assertEquals(Ground.AIR, changed.get(log), changed::toString));
-      assertEquals("minecraft:acacia_log", changed.get(at(6, 9, 5)), changed::toString);
-      assertTrue(!changed.containsKey(at(5, 8, 5)), changed::toString);
+    /// A post that the earthwork newly needs the place of goes. The log that it touches is one of
+    /// the felled tree, so that tree stays felled.
+    @Test
+    void postInTheWayBesideAFelledLimbGoesAndTheTreeStaysFelled() throws Exception {
+      fellForTheTip();
+      var post = new Shape("acacia").column(6, 4, 6, 9);
+      place(post);
+      clearAbove(4, at(6, 6, 4));
+
+      assertEquals(emptied(post), solvedAgain());
+    }
+
+    /// An upright tree has no limbs, so what is added against it is one group with it, as 0.1.4
+    /// read it: here only its crown is in the way, and the logs against its foot go.
+    @Test
+    void logsAgainstAFelledUprightTrunkGoWhereItsCrownIsInTheWay() throws Exception {
+      place(new Shape("oak").column(5, 5, 6, 10).tuft(5, 10, 5));
+      clearAbove(5, at(6, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      world.build();
+      var added = new Shape("oak").logs(5, 6, 6, 5, 6, 7);
+      place(added);
+
+      assertEquals(emptied(added), solvedAgain());
+    }
+
+    private static Stream<Arguments> builtAgainstAFelledTree() {
+      var pillar = new Shape("acacia");
+      for (int x = 6; x <= 7; x++) {
+        pillar.column(x, 3, 6, 9).column(x, 4, 6, 9);
+      }
+      return Stream.of(
+          Arguments.of("post against a limb", new Shape("acacia").column(6, 4, 6, 9)),
+          Arguments.of("pillar against a limb", pillar),
+          Arguments.of("post against the trunk", new Shape("acacia").column(5, 4, 6, 8)),
+          Arguments.of("log hung on a limb", new Shape("acacia").logs(4, 7, 4)));
+    }
+
+    /// Each of these hid the way from the trunk to the limb in the way, or made a trunk of what had
+    /// come back. The third solve then took the post with the limb.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("builtAgainstAFelledTree")
+    void whatIsBuiltAgainstAFelledTreeStaysThroughFourSolves(String name, Shape built)
+        throws Exception {
+      fellForTheTip();
+      place(built);
+
+      var changes = new ArrayList<Map<Position, String>>();
+      for (int solve = 2; solve <= 4; solve++) {
+        world.acceptProposal(solved(world.solve()));
+        changes.add(world.build());
+      }
+
+      built
+          .logCells()
+          .forEach(cell ->
+              assertEquals(
+                  "minecraft:acacia_log",
+                  world.block(cell.x(), cell.y(), cell.z()),
+                  changes::toString));
+      assertEquals(List.of(Map.of(), Map.of(), Map.of()), changes);
+    }
+
+    /// A wall that runs through the cell of the felled lower limb. The log there is the wall's now,
+    /// so it is not parted from the wall and cleared again.
+    @Test
+    void wallThroughTheCellOfAFelledLimbStaysWhole() throws Exception {
+      fellForTheTip();
+      var wall = new Shape("acacia");
+      for (int z = 5; z <= 8; z++) {
+        wall.column(6, z, 6, 9);
+      }
+      place(wall);
+
+      assertStays(wall);
+    }
+
+    /// Logs that run on past the Areas are no part of the tree that they were set against.
+    @Test
+    void logsThatRunOutOfTheAreasFromAFelledTrunkStopNothing() throws Exception {
+      var tree =
+          new Shape("acacia").column(5, 5, 6, 8).logs(6, 9, 5, 7, 10, 5, 7, 11, 5).leaf(7, 12, 5);
+      place(tree);
+      world.limitAreaTo(new Box(at(5, 0, 0), at(15, 30, 15)));
+      clearAbove(5, at(7, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      assertEquals(tree.cells(), world.build().keySet());
+      place(new Shape("acacia").logs(4, 6, 5, 3, 6, 5, 4, 7, 5, 3, 7, 5));
+
+      assertEquals(Map.of(), solvedAgain());
+    }
+
+    /// A beam on a felled lower limb, over a corner from the trunk, with a leaf: the beam is no
+    /// limb of the trunk.
+    @Test
+    void beamSetOnAFelledLimbIsNoLimbOfItsTrunk() throws Exception {
+      fellForTheTip();
+      var beam = new Shape("acacia").logs(6, 9, 6, 6, 9, 7).leaf(6, 10, 7);
+      place(beam);
+
+      assertStays(beam);
+    }
+
+    /// The history still shows the felled crown beside what was added. A post takes none of it, so
+    /// it is not felled for a felled leaf in the way: the solve stops, as the post would hold that
+    /// leaf up.
+    @Test
+    void postUnderAFelledLeafInTheWayIsNotFelledForIt() throws Exception {
+      place(acacia().leaf(5, 7, 4).leaf(6, 7, 4).leaf(7, 7, 4).leaf(7, 7, 5));
+      clearAbove(5, at(7, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      world.build();
+      place(new Shape("acacia").logs(5, 6, 4));
+
+      var reason = stopReason(world.solve());
+
+      assertTrue(reason.contains("trunk at X 5, Y 6, Z 4 holds up the leaves"), reason);
+    }
+
+    /// The trunk that a post was set against takes no log that was hung beside it since.
+    @Test
+    void trunkWithAPostAgainstItTakesNoNewLog() throws Exception {
+      fellForTheTip();
+      var post = new Shape("acacia").column(5, 4, 6, 8);
+      var hung = new Shape("acacia").logs(4, 9, 6).leaf(4, 10, 6);
+      place(post);
+      place(hung);
+
+      assertStays(hung);
     }
 
     /// Only a limb was in the way, so the trunk and the wall beside it are left as they are.

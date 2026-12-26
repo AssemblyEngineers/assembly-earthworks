@@ -402,6 +402,36 @@ final class Landscape {
     return wet ? "It holds or touches water." : null;
   }
 
+  /// Logs that touch face to face go together, also where the felled ones among them are read as
+  /// part of a tree of their own. So what was added goes where it is in the way, or a felled log
+  /// that it touches is, and the felled tree goes with it.
+  private void selectTouching(Map<Tree, Set<Long>> obstructionColumnsByTree) {
+    for (var parted : forest.parted) {
+      var columns = new HashSet<Long>();
+      var trees = new ArrayList<Tree>();
+      for (ForestCell position : parted.felled()) {
+        trees.add(forest.treeByCell.get(position));
+        if (obstructs(position)) {
+          columns.add(key(position.x(), position.z()));
+        }
+      }
+      for (ForestCell position : parted.added()) {
+        Tree added = forest.treeByCell.get(position);
+        if (added != null) {
+          trees.add(added);
+          columns.addAll(obstructionColumnsByTree.getOrDefault(added, Set.of()));
+        }
+      }
+      if (columns.isEmpty()) {
+        continue;
+      }
+      for (Tree tree : trees) {
+        obstructionColumnsByTree.computeIfAbsent(tree, _ -> new HashSet<>()).addAll(columns);
+        felled.add(tree);
+      }
+    }
+  }
+
   /// Selects trees to fell, storing obstruction columns only for mandatory removals.
   private Map<Tree, Set<Long>> selectTrees() {
     var obstructionColumnsByTree = new HashMap<Tree, Set<Long>>();
@@ -425,6 +455,7 @@ final class Landscape {
         felled.add(tree);
       }
     }
+    selectTouching(obstructionColumnsByTree);
     return obstructionColumnsByTree;
   }
 
