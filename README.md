@@ -904,10 +904,10 @@ follow those steps, so a tree that stands by itself is felled whole from its foo
 limb, with the exceptions below.
 
 Logs of one of these kinds that touch face to face make a group. A group with a log on
-something solid stands by itself, so two trunks that stand corner to corner stay two trees. A
-mangrove's log also stands where roots are below it, straight or at a slant, since the game can
-start the trunk over air. Any other group is a limb. It joins the standing group that leads to
-it by steps that go up or stay level, where all of this holds:
+something solid, ice included, stands by itself, so two trunks that stand corner to corner stay
+two trees. A mangrove's log also stands where roots are below it, straight or at a slant, since
+the game can start the trunk over air. Any other group is a limb. It joins the standing group
+that leads to it by steps that go up or stay level, where all of this holds:
 
 - No block that someone built touches the limb face to face, and neither does a log of another
   kind, rock or soil. Leaves, vines and plants do not count, nor do cocoa pods, bee nests,
@@ -927,9 +927,10 @@ a hillside, or has rock, soil, a torch, a lantern or a fence against it; a limb 
 its own kind; and a limb that two trunks lead to, which is common in a dense wood. The rules
 also take logs that you may not expect:
 
-- A group that a player hung in a crown, resting on nothing, over an edge or a corner from the
-  trunk, with a grown leaf beside it and nothing against it that would hold it. All of the
-  group goes, however far it runs.
+- A group that rests on nothing, over an edge or a corner from the trunk, with a grown leaf
+  beside it and nothing against it that would hold it: logs that a player hung in a crown, or
+  bare logs that lie on water, such as a raft or a landing stage. All of the group goes,
+  however far it runs.
 - A limb that an earlier felling left in the air, over a corner from a living tree of its kind,
   reads as that tree's, so clearing the limb fells the living tree.
 - In a dense wood, a limb of a neighbor that the neighbor's own trunk does not lead to.
@@ -1330,7 +1331,11 @@ plant something other than before, since a donor tree of these kinds is now copi
 limbs.
 
 What an earthwork has felled with a trunk stays with that trunk when it solves again, so a
-wall, a post or a frame put up beside a felled tree does not put its limbs back.
+wall, a post or a frame put up beside a felled tree does not put its limbs back. The exception
+is logs of the tree's own kind set face to face against what was felled. Against a felled limb,
+they bring a few of the felled logs back beside them. Against a felled trunk, they go with it,
+as before, and the trunk takes none of its limbs back. Where only a limb is still in the way,
+that trunk and what was set against it are left alone.
 
 Keep `data/solved/<element>.solved` paired with
 `data/stores/earthworks/<element>/ground.aeground`. The ground file binds to the solved

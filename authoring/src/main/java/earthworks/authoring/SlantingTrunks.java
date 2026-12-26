@@ -36,7 +36,8 @@ import java.util.function.Predicate;
 /// Where two standing pieces lead to one limb, neither takes it, so that felling a tree does not
 /// take what may be its neighbor's. A log that somebody built stays in any case of doubt. A limb
 /// that the caller has taken with its trunk before is the exception: it stays with that trunk, so
-/// that solving again does not put it back.
+/// that solving again does not put it back. A piece that holds both logs that the caller took and
+/// logs that it did not was added to since, so it takes no limb and is none.
 final class SlantingTrunks {
   /// The leaves of each kind of log that the game grows on a slant. Cherry branches run along
   /// faces, and birch and spruce trunks stand upright, so those kinds are left out.
@@ -63,6 +64,11 @@ final class SlantingTrunks {
 
   private static final Set<String> ROOTS =
       Set.of("minecraft:mangrove_roots", "minecraft:muddy_mangrove_roots");
+
+  /// Ice counts as water to the ground, and still holds up what lies on it.
+  private static final Set<String> ICE =
+      Set.of(
+          "minecraft:ice", "minecraft:packed_ice", "minecraft:blue_ice", "minecraft:frosted_ice");
 
   /// The offsets to the cells that share only an edge or a corner with a cell, as X, Y and Z.
   private static final List<int[]> SLANTS = slants();
@@ -208,13 +214,15 @@ final class SlantingTrunks {
     }
   }
 
-  /// The limbs that the caller has taken before, each with a trunk of which it also took a log.
-  /// What stands around them now does not part them again.
+  /// The limbs that the caller has taken before, each with a trunk that it took whole and that
+  /// stands on the ground that it saved. What stands around them now does not part them again. A
+  /// piece with a log that the caller did not take takes none back, so that what somebody added to
+  /// a felled trunk does not go with a limb that is in the way.
   private Map<Piece, Piece> takenBefore() {
     var trunkByLimb = new LinkedHashMap<Piece, Piece>();
     var frontier = new ArrayDeque<Piece>();
     for (Piece piece : pieces) {
-      if (!piece.steps.isEmpty() && stands(piece) && piece.logs.stream().anyMatch(felled.took())) {
+      if (!piece.steps.isEmpty() && piece.logs.stream().allMatch(felled.took()) && stands(piece)) {
         frontier.add(piece);
       }
     }
@@ -291,6 +299,7 @@ final class SlantingTrunks {
     }
     String under = under(log, below);
     return under == null
+        || ICE.contains(under)
         || !(air(under) || fluid(under) || Forest.crown(under) || Forest.foliage(under));
   }
 
@@ -326,8 +335,15 @@ final class SlantingTrunks {
     return trunkShapes.computeIfAbsent(
         piece,
         p ->
-            !touches(p, block -> isBuilt(block, p.species))
+            !isAddedTo(p)
+                && !touches(p, block -> isBuilt(block, p.species))
                 && (isHeldByRoots(p) || restsOnTwoByTwo(p)));
+  }
+
+  /// Whether a piece holds both logs that the caller took and logs that it did not.
+  private boolean isAddedTo(Piece piece) {
+    return piece.logs.stream().anyMatch(felled.took())
+        && !piece.logs.stream().allMatch(felled.took());
   }
 
   private boolean restsOnTwoByTwo(Piece piece) {
@@ -340,7 +356,11 @@ final class SlantingTrunks {
   /// Whether a piece can belong to a tree that reaches it over an edge or a corner.
   private boolean isLimb(Piece piece) {
     return limbs.computeIfAbsent(
-        piece, limb -> !stands(limb) && !touches(limb, block -> holds(block, limb.species)));
+        piece,
+        limb ->
+            !stands(limb)
+                && !isAddedTo(limb)
+                && !touches(limb, block -> holds(block, limb.species)));
   }
 
   /// Whether a face of one of the piece's logs has a block that `counts` beside it.

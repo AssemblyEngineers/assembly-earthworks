@@ -535,6 +535,25 @@ final class SlantingTrunkTest {
       assertTakes(at(7, 6, 4), tree, beam, limb);
     }
 
+    /// Ice is solid, so a cabin on it stands. Only dirt under the oak.
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+          "minecraft:ice",
+          "minecraft:packed_ice",
+          "minecraft:blue_ice",
+          "minecraft:frosted_ice"
+        })
+    void logCabinOnIceStays(String ice) {
+      build(ice, 9, 13, 9, 13, 5, 5);
+      var walls = cabin("oak");
+      var tree = new Shape("oak").column(8, 8, 6, 10).tuft(8, 10, 8).leaf(9, 9, 9);
+      place(walls);
+      place(tree);
+
+      assertTakes(at(8, 6, 8), tree, walls);
+    }
+
     /// Ground that touches a limb holds it there, also where the limb does grow from the tree.
     @ParameterizedTest
     @ValueSource(strings = {"minecraft:stone", "minecraft:dirt", "minecraft:birch_log"})
@@ -649,19 +668,33 @@ final class SlantingTrunkTest {
       assertTrue(changed.values().stream().noneMatch(block -> block.endsWith("_log")));
     }
 
-    /// Logs laid against a felled foot make the trunk no trunk, and it keeps its limbs all the
-    /// same.
+    /// Logs added to a felled foot go with the trunk that is in the way, as logs against a trunk
+    /// always did. The trunk that they were added to takes no limb back.
     @Test
-    void logsLaidAgainstAFelledFootDoNotBringTheLimbsBack() throws Exception {
-      var tree = acacia();
-      place(tree);
+    void logsLaidAgainstAFelledFootGoWithItAndTheLimbsComeBack() throws Exception {
+      place(acacia());
       fell();
-      world.captureBlock(at(5, 6, 6), "minecraft:acacia_log");
-      world.captureBlock(at(5, 6, 7), "minecraft:acacia_log");
+      var added = new Shape("acacia").logs(5, 6, 6, 5, 6, 7);
+      place(added);
 
       var changed = solvedAgain();
 
-      assertTrue(tree.cells().stream().noneMatch(changed::containsKey), changed::toString);
+      added.cells().forEach(log -> assertEquals(Ground.AIR, changed.get(log), changed::toString));
+      assertEquals("minecraft:acacia_log", changed.get(at(6, 9, 5)), changed::toString);
+      assertTrue(!changed.containsKey(at(5, 8, 5)), changed::toString);
+    }
+
+    /// Only a limb was in the way, so the trunk and the wall beside it are left as they are.
+    @Test
+    void wallOfTheSameLogsAgainstAFelledTrunkStaysWhereALimbIsInTheWay() throws Exception {
+      fellForTheTip();
+      var wall = new Shape("acacia");
+      for (int z = 1; z <= 4; z++) {
+        wall.column(5, z, 6, 7);
+      }
+      place(wall);
+
+      assertStays(wall);
     }
 
     /// The new log and the felled limb are one group of which not all was taken, so it is judged as
@@ -676,6 +709,142 @@ final class SlantingTrunkTest {
       var changed = solvedAgain();
 
       assertTrue(!changed.containsKey(at(8, 10, 5)), changed::toString);
+    }
+
+    /// Fells the acacia for the tip of its higher limb, the only part over the cleared column.
+    private void fellForTheTip() throws Exception {
+      place(acacia());
+      clearAbove(5, at(7, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      assertEquals(acacia().cells(), world.build().keySet());
+    }
+
+    private void assertStays(Shape built) throws Exception {
+      var changed = solvedAgain();
+
+      assertTrue(built.cells().stream().noneMatch(changed::containsKey), changed::toString);
+    }
+
+    /// A wall of the tree's own logs, face to face with the cell of the felled lower limb.
+    @Test
+    void wallOfTheSameLogsAgainstAFelledLimbStays() throws Exception {
+      fellForTheTip();
+      var wall = new Shape("acacia");
+      for (int x = 6; x <= 9; x++) {
+        wall.column(x, 4, 6, 9);
+      }
+      place(wall);
+
+      assertStays(wall);
+    }
+
+    @Test
+    void cabinOfTheSameLogsAgainstAFelledLimbStays() throws Exception {
+      fellForTheTip();
+      var cabin = new Shape("acacia");
+      for (int z = 0; z <= 4; z++) {
+        cabin.column(6, z, 6, 9).column(10, z, 6, 9);
+      }
+      for (int x = 7; x <= 9; x++) {
+        cabin.column(x, 0, 6, 9).column(x, 4, 6, 9);
+      }
+      place(cabin);
+
+      assertStays(cabin);
+    }
+
+    @Test
+    void postOfTheSameLogsAgainstAFelledLimbStays() throws Exception {
+      fellForTheTip();
+      var post = new Shape("acacia").column(6, 4, 6, 9);
+      place(post);
+
+      assertStays(post);
+    }
+
+    /// The same wall past the edge of the Areas, in a Keep: the solve must not stop at it.
+    @Test
+    void wallOfTheSameLogsInAKeepDoesNotStopTheSolve() throws Exception {
+      place(acacia());
+      world.limitAreaTo(new Box(at(0, 0, 4), at(15, 30, 15)));
+      clearAbove(5, at(7, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      world.build();
+      var wall = new Shape("acacia");
+      for (int z = 6; z <= 9; z++) {
+        wall.column(6, z, 6, 9);
+      }
+      place(wall);
+      world.keep(new Box(at(6, 6, 6), at(6, 9, 9)));
+
+      assertStays(wall);
+    }
+
+    /// Walls of the tree's own logs under a plank roof with a door, all in a Keep.
+    @Test
+    void furnishedHouseOfTheSameLogsInAKeepDoesNotStopTheSolve() throws Exception {
+      fellForTheTip();
+      var walls = new Shape("acacia");
+      for (int z = 0; z <= 4; z++) {
+        walls.column(6, z, 6, 9).column(10, z, 6, 9);
+      }
+      for (int x = 7; x <= 9; x++) {
+        walls.column(x, 0, 6, 9).column(x, 4, 6, 9);
+      }
+      place(walls);
+      for (int x = 6; x <= 10; x++) {
+        for (int z = 0; z <= 4; z++) {
+          world.captureBlock(at(x, 10, z), "minecraft:oak_planks");
+        }
+      }
+      world.captureBlock(at(10, 6, 2), "minecraft:oak_door");
+      world.keep(new Box(at(6, 6, 0), at(10, 10, 4)));
+
+      assertStays(walls);
+    }
+
+    /// One new log hung in the air against a felled limb, with nothing else beside it.
+    @Test
+    void newLogHungOnAFelledLimbStays() throws Exception {
+      place(acacia());
+      fell();
+      var hung = new Shape("acacia").logs(8, 10, 5);
+      place(hung);
+
+      assertStays(hung);
+    }
+
+    /// The post holds a felled log and new ones, so it is no trunk for a log hung beside it.
+    @Test
+    void postAgainstAFelledLimbTakesNoLogBesideIt() throws Exception {
+      fellForTheTip();
+      var post = new Shape("acacia").column(6, 4, 6, 9);
+      var hung = new Shape("acacia").logs(7, 9, 3).leaf(7, 10, 3);
+      place(post);
+      place(hung);
+      clearAbove(5, at(6, 6, 4), at(7, 6, 5));
+
+      var changed = solvedAgain();
+
+      assertTrue(!changed.containsKey(at(7, 9, 3)), changed::toString);
+    }
+
+    /// Roots hold this mangrove's trunk over air, and hold it still when it has been felled.
+    @Test
+    void mangroveThatItsRootsHeldKeepsItsFelledLimbs() throws Exception {
+      var tree = new Shape("mangrove").column(5, 5, 8, 11).logs(6, 10, 5, 7, 11, 5).leaf(7, 12, 5);
+      place(tree);
+      world.captureBlock(at(4, 7, 5), "minecraft:mangrove_roots");
+      world.captureBlock(at(4, 6, 5), "minecraft:mangrove_roots");
+      // The roots are no vegetation, so the Areas end beside them.
+      world.limitAreaTo(new Box(at(5, 0, 0), at(15, 30, 15)));
+      clearAbove(3, FOOT);
+      world.acceptProposal(solved(world.solve()));
+      assertEquals(tree.cells(), world.build().keySet());
+      world.captureBlock(at(7, 10, 5), "minecraft:oak_planks");
+      world.keep(new Box(at(7, 10, 5), at(7, 10, 5)));
+
+      assertEquals(Map.of(), solvedAgain());
     }
 
     /// An earthwork took a limb that two trunks led to, because it stood in the way itself. Solving
