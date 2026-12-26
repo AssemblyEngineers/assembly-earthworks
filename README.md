@@ -150,6 +150,10 @@ snapshot and after-apply snapshot. `planTest` runs its `combined` case that way 
 ground, and the `built-since` case of [the landscape gate](tests/landscape_gate.py) up to its
 first apply, so that neither needs a sandbox to fail.
 
+A hills sandbox that is new has to be generated and still before either case runs live. A capture
+stops at a chunk that was never generated, and lava that is still running underground counts as a
+change after the rollback. Force load the case's area and wait a minute.
+
 ## Packages
 
 Earthworks publishes two artifacts in the `org.assemblyengine` group to
