@@ -81,9 +81,9 @@ final class SlantingTrunks {
   private static final List<int[]> SLANTS = slants();
 
   /// What a caller's history holds of the trees that it has felled. `took` tells whether the caller
-  /// took the log at a cell and has not given it back, `isEmpty` whether no log stands now in such
-  /// a cell, and `saved` gives the block ID that its history saved for a cell, or null where it
-  /// saved none.
+  /// took the log at a cell and has not given it back, `isEmpty` whether no log of the tree stands
+  /// now in such a cell, and `saved` gives the block ID that its history saved for a cell, or null
+  /// where it saved none.
   record Felled(
       Predicate<ForestCell> took,
       Predicate<ForestCell> isEmpty,
@@ -193,7 +193,8 @@ final class SlantingTrunks {
 
   /// Parts the logs that the caller felled from the logs added to them since, wherever the felled
   /// ones, read by themselves, are a limb or a trunk with one. An upright tree has neither, so what
-  /// is added to it stays one piece with it. Returns each piece that lost logs, with what it lost.
+  /// is added to it stays one piece with it. Felled logs that the Areas no longer hold in full stay
+  /// too, and the history refuses them. Returns each piece that lost logs, with what it lost.
   private Map<Piece, List<Piece>> partFelled() {
     var hostByGroup = emptiedGroups();
     linkAmong(hostByGroup.keySet());
@@ -203,7 +204,9 @@ final class SlantingTrunks {
 
     var parted = new LinkedHashMap<Piece, List<Piece>>();
     hostByGroup.forEach((group, host) -> {
-      if (ofSlantingTrees.contains(group) && group.logs.size() < host.logs.size()) {
+      if (ofSlantingTrees.contains(group)
+          && group.logs.size() < host.logs.size()
+          && group.logs.stream().allMatch(forest.treeByCell::containsKey)) {
         parted.computeIfAbsent(host, _ -> new ArrayList<>()).add(part(host, group.logs));
       }
     });
@@ -237,8 +240,8 @@ final class SlantingTrunks {
     return hostByGroup;
   }
 
-  /// Whether the caller took the log at a cell and none stands there now. A log stands there while
-  /// the plan that fells it has yet to run, and where somebody has set one since.
+  /// Whether the caller took the log at a cell and no log of the tree stands there now. One stands
+  /// there while the plan that fells it has yet to run, and where somebody has set one since.
   private boolean isEmptied(ForestCell log) {
     return felled.took().test(log) && felled.isEmpty().test(log);
   }

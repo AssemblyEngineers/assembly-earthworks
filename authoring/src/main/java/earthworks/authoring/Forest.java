@@ -298,14 +298,15 @@ final class Forest {
     return apart;
   }
 
-  /// Notes what [#part] took apart, once the felled logs are in the trees that they belong to. Both
-  /// lists may name cells that the capture misses.
+  /// Notes what [#part] took apart, once the felled logs are in the trees that they belong to. The
+  /// capture holds every felled log, and may miss some of those added.
   void recordParted(Collection<ForestCell> added, List<ForestCell> felled) {
     var record = new Parted(List.copyOf(added), felled);
     parted.add(record);
-    for (ForestCell log : record.felled()) {
-      treeByCell.get(log).addedSince.addAll(record.added());
-    }
+    record.felled().stream()
+        .map(treeByCell::get)
+        .distinct()
+        .forEach(tree -> tree.addedSince.addAll(record.added()));
     for (ForestCell log : record.added()) {
       Tree tree = treeByCell.get(log);
       if (tree != null) {
