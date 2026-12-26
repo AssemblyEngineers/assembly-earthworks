@@ -521,6 +521,8 @@ final class CapturedWorld {
 
   void captureBlock(Position cell, String block) {
     blocks.put(cell, block);
+    // A state that build() left here is not the state of the block that stands here now.
+    capturedStates.remove(cell);
   }
 
   /// Makes a block of any namespace hold data.
