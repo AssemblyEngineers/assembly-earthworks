@@ -832,6 +832,103 @@ final class SlantingTrunkTest {
       assertEquals(emptied(hung), solvedAgain());
     }
 
+    /// The left limb of this acacia runs along faces, so the narrowed Areas cut through the logs
+    /// that the history holds of it, or leave the whole limb out.
+    private static Stream<Arguments> areasShrunkOverAFelledTree() {
+      var beam = new Shape("acacia").logs(5, 9, 4, 4, 9, 4, 3, 9, 4).column(3, 4, 6, 8);
+      return Stream.of(
+          Arguments.of(
+              "through a limb with a post against it", 4, new Shape("acacia").column(4, 4, 6, 9)),
+          Arguments.of("past a limb with a beam from inside against it", 5, beam));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("areasShrunkOverAFelledTree")
+    void areasShrunkOverAFelledTreeStopTheSolve(String name, int fromX, Shape built)
+        throws Exception {
+      var tree =
+          new Shape("acacia")
+              .column(5, 5, 6, 8)
+              .logs(6, 9, 5, 7, 9, 5, 8, 10, 5, 4, 9, 5, 3, 9, 5, 2, 9, 5)
+              .tuft(8, 10, 5)
+              .tuft(2, 9, 5);
+      place(tree);
+      clearAbove(5, at(8, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      assertEquals(tree.cells(), world.build().keySet());
+      place(built);
+      world.limitAreaTo(new Box(at(fromX, 0, 0), at(15, 30, 15)));
+
+      var reason = stopReason(world.solve());
+
+      assertTrue(reason.startsWith("No Area covers the terrain change at X 1, Z 5."), reason);
+    }
+
+    /// A structure that is built in the trunk's place with the tree's own logs: what it claims is
+    /// its own, and the tree stays felled.
+    @Test
+    void structureOfTheSameLogsInAFelledTrunkBringsNothingBack() throws Exception {
+      fellForTheTip();
+      var air = new BlockState(Ground.AIR, Map.of());
+      var formation = Formation.builder();
+      formation.column(7, 5, CapturedWorld.GRASS_TOP, 5);
+      formation.column(5, 5, CapturedWorld.GRASS_TOP, 0);
+      formation.hold(5, 5, 6, 7, air);
+      world.fitFormations(world.registerFormation("pier", formation));
+      place(new Shape("acacia").column(5, 5, 6, 7));
+
+      var changes = new ArrayList<Map<Position, String>>();
+      for (int solve = 2; solve <= 4; solve++) {
+        world.acceptProposal(solved(world.solve()));
+        changes.add(world.build());
+      }
+
+      var back = changes.stream().flatMap(change -> change.values().stream()).toList();
+      assertTrue(back.stream().allMatch(Ground.AIR::equals), changes::toString);
+    }
+
+    /// One wall against the trunk and against the limb, which are two groups of felled logs. It
+    /// goes where a felled log that either touches is in the way.
+    @Test
+    void wallAgainstTwoFelledGroupsGoesWhereTheSecondIsInTheWay() throws Exception {
+      fellForTheTip();
+      var wall = new Shape("acacia").column(5, 4, 6, 9).column(6, 4, 6, 9);
+      place(wall);
+      clearAbove(5, at(6, 6, 5), at(7, 6, 5));
+
+      assertEquals(emptied(wall), solvedAgain());
+    }
+
+    /// Snow that has since fallen where the trunk was is no log, so the trunk is still emptied, and
+    /// a new post beside it is no part of the tree.
+    @Test
+    void postBesideSnowInAFelledTrunkStays() throws Exception {
+      fellForTheTip();
+      for (int y = 6; y <= 8; y++) {
+        world.captureBlock(at(5, y, 5), "minecraft:snow");
+      }
+      var post = new Shape("acacia").column(6, 4, 6, 9);
+      place(post);
+
+      var changed = solvedAgain();
+
+      assertTrue(post.cells().stream().noneMatch(changed::containsKey), changed::toString);
+      assertTrue(changed.values().stream().allMatch(Ground.AIR::equals), changed::toString);
+    }
+
+    /// The history holds a felled log that the capture misses. The stop says so.
+    @Test
+    void felledLogThatTheCaptureMissesStopsTheSolve() throws Exception {
+      fellForTheTip();
+      place(new Shape("acacia").column(4, 4, 6, 7));
+      world.limitAreaTo(new Box(at(4, 0, 0), at(15, 30, 15)));
+      world.omitCapturedColumn(2, 5);
+
+      var reason = stopReason(world.solve());
+
+      assertTrue(reason.startsWith("The ground capture is missing a block"), reason);
+    }
+
     /// The trunk that a post was set against takes no log that was hung beside it since.
     @Test
     void trunkWithAPostAgainstItTakesNoNewLog() throws Exception {

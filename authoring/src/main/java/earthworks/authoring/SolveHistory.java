@@ -570,8 +570,9 @@ final class SolveHistory {
 
   /// The logs that the accepted history shows this element to have felled, which trees that grow on
   /// a slant are read with.
-  SlantingTrunks.Felled felledLogs() {
-    return new SlantingTrunks.Felled(this::tookLog, this::holdsNoLog, this::savedBlock);
+  SlantingTrunks.Felled felledLogs(HistoryRules rules) {
+    return new SlantingTrunks.Felled(
+        this::tookLog, at -> holdsNoTreeLog(rules, at), this::savedBlock);
   }
 
   /// Whether this element wrote something else over a log, and has not given the log back.
@@ -585,8 +586,17 @@ final class SolveHistory {
             .isPresent();
   }
 
-  private boolean holdsNoLog(ForestCell at) {
-    return !Forest.log(job.block(at.x(), at.y(), at.z()));
+  /// Whether no log of a felled tree stands at a cell. A log that a structure claims is the
+  /// structure's. A cell that the capture misses shows none, and the history refuses it by itself.
+  private boolean holdsNoTreeLog(HistoryRules rules, ForestCell at) {
+    if (rules.claim(at.x(), at.y(), at.z()).isPresent()) {
+      return true;
+    }
+    try {
+      return !Forest.log(job.block(at.x(), at.y(), at.z()));
+    } catch (IllegalStateException unknown) {
+      return true;
+    }
   }
 
   /// The block ID that the history saved for a cell of a column that it holds, or null.

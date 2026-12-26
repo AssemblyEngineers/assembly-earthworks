@@ -74,7 +74,7 @@ final class EarthworkSolver implements Solver {
           rows,
           cell -> history.originalState(ground, cell),
           cell -> history.groundUnderCover(ground, cell),
-          history.felledLogs());
+          history.felledLogs(ground));
       var edits = TerrainEdits.capture(ground, rules, rows, landscape);
       var placements = edits.placementsForFreeze();
       WaterBodies.Biomes surfaceClimate =
