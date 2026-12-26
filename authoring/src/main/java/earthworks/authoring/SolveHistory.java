@@ -587,16 +587,10 @@ final class SolveHistory {
   }
 
   /// Whether no log of a felled tree stands at a cell. A log that a structure claims is the
-  /// structure's. A cell that the capture misses shows none, and the history refuses it by itself.
+  /// structure's. Opening the history has read every other cell that it tracks.
   private boolean holdsNoTreeLog(HistoryRules rules, ForestCell at) {
-    if (rules.claim(at.x(), at.y(), at.z()).isPresent()) {
-      return true;
-    }
-    try {
-      return !Forest.log(job.block(at.x(), at.y(), at.z()));
-    } catch (IllegalStateException unknown) {
-      return true;
-    }
+    return rules.claim(at.x(), at.y(), at.z()).isPresent()
+        || !Forest.log(job.block(at.x(), at.y(), at.z()));
   }
 
   /// The block ID that the history saved for a cell of a column that it holds, or null.

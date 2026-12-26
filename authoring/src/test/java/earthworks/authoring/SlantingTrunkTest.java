@@ -846,16 +846,7 @@ final class SlantingTrunkTest {
     @MethodSource("areasShrunkOverAFelledTree")
     void areasShrunkOverAFelledTreeStopTheSolve(String name, int fromX, Shape built)
         throws Exception {
-      var tree =
-          new Shape("acacia")
-              .column(5, 5, 6, 8)
-              .logs(6, 9, 5, 7, 9, 5, 8, 10, 5, 4, 9, 5, 3, 9, 5, 2, 9, 5)
-              .tuft(8, 10, 5)
-              .tuft(2, 9, 5);
-      place(tree);
-      clearAbove(5, at(8, 6, 5));
-      world.acceptProposal(solved(world.solve()));
-      assertEquals(tree.cells(), world.build().keySet());
+      fellALimbThatRunsAlongFaces();
       place(built);
       world.limitAreaTo(new Box(at(fromX, 0, 0), at(15, 30, 15)));
 
@@ -916,17 +907,43 @@ final class SlantingTrunkTest {
       assertTrue(changed.values().stream().allMatch(Ground.AIR::equals), changed::toString);
     }
 
-    /// The history holds a felled log that the capture misses. The stop says so.
+    private void fellALimbThatRunsAlongFaces() throws Exception {
+      var tree =
+          new Shape("acacia")
+              .column(5, 5, 6, 8)
+              .logs(6, 9, 5, 7, 9, 5, 8, 10, 5, 4, 9, 5, 3, 9, 5, 2, 9, 5)
+              .tuft(8, 10, 5)
+              .tuft(2, 9, 5);
+      place(tree);
+      clearAbove(5, at(8, 6, 5));
+      world.acceptProposal(solved(world.solve()));
+      assertEquals(tree.cells(), world.build().keySet());
+    }
+
+    /// One wall between two felled trunks, and logs past the Areas beside the second: the second
+    /// tree knows them for added too, and is not taken to run on past the Areas.
     @Test
-    void felledLogThatTheCaptureMissesStopsTheSolve() throws Exception {
-      fellForTheTip();
-      place(new Shape("acacia").column(4, 4, 6, 7));
-      world.limitAreaTo(new Box(at(4, 0, 0), at(15, 30, 15)));
-      world.omitCapturedColumn(2, 5);
+    void logsPastTheAreasFromTheSecondOfTwoFelledTrunksStopNothing() throws Exception {
+      var trees =
+          new Shape("acacia")
+              .column(5, 5, 6, 8)
+              .logs(6, 9, 5, 7, 10, 5, 7, 11, 5)
+              .leaf(7, 12, 5)
+              .column(5, 10, 6, 8)
+              .logs(6, 9, 10, 7, 10, 10, 7, 11, 10)
+              .leaf(7, 12, 10);
+      place(trees);
+      world.limitAreaTo(new Box(at(5, 0, 0), at(15, 30, 15)));
+      clearAbove(5, at(7, 6, 5), at(7, 6, 10));
+      world.acceptProposal(solved(world.solve()));
+      assertEquals(trees.cells(), world.build().keySet());
+      var wall = new Shape("acacia").logs(4, 6, 10);
+      for (int z = 5; z <= 10; z++) {
+        wall.logs(6, 6, z);
+      }
+      place(wall);
 
-      var reason = stopReason(world.solve());
-
-      assertTrue(reason.startsWith("The ground capture is missing a block"), reason);
+      assertEquals(Map.of(), solvedAgain());
     }
 
     /// The trunk that a post was set against takes no log that was hung beside it since.
