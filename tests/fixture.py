@@ -23,6 +23,7 @@ from fixture_capture import (
     planned_changes,
     replaced_states,
     world,
+    save_capture,
 )
 from fixture_java import light_runtime
 from fixture_parallel import on_private_site, run_checks
@@ -420,7 +421,7 @@ def damaged_solution(solution, damage):
     payload = bytearray(solution[start:])
     assert payload.startswith(b"AEWS"), payload[:5]
     if damage == "later version":
-        payload[4] = 9
+        payload[4] = 10
         payload[-4:] = struct.pack(">I", zlib.crc32(payload[:-4]))
     else:
         payload[len(payload) // 2] ^= 1
@@ -1538,6 +1539,350 @@ def verify_built_and_moved_abutment(runtime, target, road_jar):
         assert removed == changed_capture(fixture.site, fixture.pristine, ground), changes
         solve_again_without_changes(fixture, removed, findings=STANDING[:2])
         print("claimed cells: a moved and removed abutment leaves the ground as never built")
+
+
+STONE = {"block": "minecraft:stone", "properties": {}}
+GRAVEL = {"block": "minecraft:gravel", "properties": {}}
+# The test road's footprint in Z, and its stations' X unless a check moves it.
+ROAD_X, ROAD_Z = range(5, 10), range(4, 8)
+
+
+def passage(*heights, z=(5, 6), x=range(2, 14)):
+    """The cells of a stand-in tunnel's passage, which crosses the whole Area under the road."""
+    return [(column, y, row) for column in x for y in heights for row in z]
+
+
+class Soil:
+    """Ground for a tunnel under the road: stone under dirt, and the dirt that a gully lacks."""
+
+    def __init__(
+        self,
+        label,
+        ground_y,
+        soil_depth,
+        level,
+        heights,
+        gully=(),
+        fill_slope=1,
+        cut_slope=1,
+        area=((2, 2), (13, 10)),
+        road_z=ROAD_Z,
+        chunks=1,
+    ):
+        self.label, self.ground_y, self.soil_depth = label, ground_y, soil_depth
+        self.level, self.heights, self.fill_slope = level, heights, fill_slope
+        self.cut_slope, self.area, self.road_z, self.chunks = cut_slope, area, road_z, chunks
+        self.gully = {(x, y, z): AIR for x in ROAD_X for y in gully for z in range(3, 9)}
+
+
+SOILS = (
+    Soil("raised by 1 over 5 blocks of soil", -57, 5, -56, (-61, -60)),
+    Soil("raised by 2 over 6 blocks of soil", -56, 6, -54, (-61, -60)),
+    # The gully's walls are upright, which only a steep fill slope lets the ground alone keep.
+    Soil("filling a gully", -57, 5, -57, (-60, -59), gully=range(-60, -56), fill_slope=4),
+)
+
+
+def square_of_chunks(site, snapshot, side):
+    """The one-chunk capture repeated over `side` chunks each way, with the site's bounds around it."""
+    design = site / "site.ae"
+    last = side * 16 - 1
+    design.write_text(design.read_text().replace("max = [15, 8, 15]", f"max = [{last}, 8, {last}]"))
+    captures = site / ".ae/snapshots"
+    seed = json.loads((captures / (snapshot + ".json")).read_bytes())
+    (chunk,) = seed["chunks"]
+    seed["box"]["count_x"] = seed["box"]["count_z"] = side
+    seed["chunks"] = [dict(chunk, chunk=[x, z]) for z in range(side) for x in range(side)]
+    return save_capture(captures, seed)
+
+
+class TunnelSite:
+    """A road fixture site whose earthwork fits the test road and stand-in tunnels.
+
+    A design is the road's station level and X, or no road, and the passage and other members of
+    each tunnel. A tunnel with an empty passage gives its cells back.
+    """
+
+    def __init__(self, ae, target, directory, road_jar, soil, *, water=False):
+        self.ae = ae
+        self.soil = soil
+        self.site = road_site(ae, target, directory, road_jar)
+        self.registry, plain = world(
+            self.site,
+            "stone",
+            ground_y=soil.ground_y,
+            soil_depth=soil.soil_depth,
+            water=water,
+            solids=(BRICKS["block"], GRAVEL["block"]),
+        )
+        if soil.chunks > 1:
+            plain = square_of_chunks(self.site, plain, soil.chunks)
+        self.pristine = changed_capture(self.site, plain, soil.gully)
+        self.water = []
+
+    def design(self, road, tunnels, xs=ROAD_X):
+        fits = list(self.water)
+        if road is None:
+            # A road that is taken out takes its published formation with it.
+            (self.site / "road.ae").unlink(missing_ok=True)
+            (self.site / "data/solved/road.formation").unlink(missing_ok=True)
+        else:
+            stations = [[x, road, z] for x in xs for z in self.soil.road_z]
+            (self.site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
+            fits.append("road")
+        for name, members in tunnels.items():
+            text = " ".join(f"{m} = {[list(c) for c in cells]}" for m, cells in members.items())
+            (self.site / f"{name}.ae").write_text(f"fixture_tunnel {name} {{ {text} }}\n")
+            fits.append(name)
+        (west, north), (east, south) = self.soil.area
+        (self.site / "grade.ae").write_text(
+            "earthwork grade {\n"
+            f"  areas = [{{ box = {{ min = [{west},-64,{north}] max = [{east},-50,{south}] }} }}]\n"
+            f"  cut_slope = {self.soil.cut_slope}\n  fill_slope = {self.soil.fill_slope}\n"
+            "  replant = none\n"
+            f"  fits = [{', '.join(fits)}]\n}}\n"
+        )
+        self.roads, self.tunnels = road is not None, list(tunnels)
+
+    def solve(self, element, solver, component, capture, expect=0):
+        return run(
+            self.ae, self.site, "solve", element, "--component", component, "--solver", solver,
+            "--registry", self.registry, "--snapshot", capture, expect=expect,
+        )[-1]["result"]
+
+    def publish(self, capture):
+        """Solve and accept what the road and each tunnel publish."""
+        solvers = [("road", "stations", "formation")] if self.roads else []
+        for name in self.tunnels:
+            solvers += [(name, "tunnel", "solved"), (name, "tunnel_formation", "formation")]
+        for element, solver, member in solvers:
+            result = self.solve(element, solver, "roadfixture", capture)
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(self.site, result, element, member, "roadfixture")
+
+    def solve_all(self, capture):
+        """Publish the structures, then solve and accept the earthwork and return its payload."""
+        self.publish(capture)
+        return self.solve_earthwork(capture)
+
+    def solve_earthwork(self, capture):
+        grade = self.solve("grade", "earthwork", "earthworks", capture)
+        assert grade["outcome"] == "done" and not grade["report"]["stops"], grade
+        accept_fixture(self.site, grade, "grade", "solved", "earthworks")
+        return solved_payload(self.site, "grade", "solved")
+
+    def plan(self, capture):
+        event = run(
+            self.ae, self.site, "plan", "--registry", self.registry, "--snapshot", capture
+        )[-1]
+        assert event["event"] == "finished", event
+        changes = planned_changes(self.site / event["path"])
+        return changes, changed_capture(self.site, capture, changes)
+
+    def build(self, capture):
+        """The capture that shows the design solved and planned over `capture`."""
+        self.solve_all(capture)
+        return self.plan(capture)[1]
+
+    def settle(self, built):
+        """A second solve and plan change nothing, and a third solve of the earthwork over the same
+        published structures says what the second did.
+        """
+        second = self.solve_all(built)
+        changes, unchanged = self.plan(built)
+        assert unchanged == built, changes
+        assert self.solve_earthwork(built) == second, "the third solve differs from the second"
+
+
+def dug(site, capture, *passages):
+    """The capture with air in every cell of the passages."""
+    return changed_capture(site, capture, {c: AIR for cells in passages for c in cells})
+
+
+def road_alone(runtime, directory, target, road_jar, soil, xs=ROAD_X):
+    """The cells that the road's earthwork changes with no tunnel under it."""
+    directory.mkdir()
+    fixture = TunnelSite(runtime / "ae", target, directory, road_jar, soil)
+    fixture.design(soil.level, {}, xs)
+    fixture.solve_all(fixture.pristine)
+    return fixture.plan(fixture.pristine)[0]
+
+
+def verify_passage_under_road(number, runtime, target, road_jar):
+    """The road comes first, the tunnel comes first, or both come at once: the same ground, with
+    no block in the passage.
+    """
+    soil = SOILS[number]
+    cells = passage(*soil.heights)
+    tunnel = {"tunnel": {"cells": cells}}
+    with tempfile.TemporaryDirectory() as tmp:
+        filled = road_alone(runtime, Path(tmp) / "alone", target, road_jar, soil)
+        in_the_way = sum(1 for c in cells if filled.get(c, AIR) != AIR)
+        assert in_the_way, "the road alone puts nothing in the passage"
+        orders = (
+            ("road first", [(soil.level, {}), (soil.level, tunnel)]),
+            ("tunnel first", [(None, tunnel), (soil.level, tunnel)]),
+            ("together", [(soil.level, tunnel)]),
+        )
+        for label, steps in orders:
+            directory = Path(tmp) / label.replace(" ", "-")
+            directory.mkdir()
+            fixture = TunnelSite(runtime / "ae", target, directory, road_jar, soil)
+            alone = changed_capture(fixture.site, fixture.pristine, filled)
+            built = fixture.pristine
+            for road, tunnels in steps:
+                fixture.design(road, tunnels)
+                built = fixture.build(built)
+            assert built == dug(fixture.site, alone, cells), label
+            fixture.settle(built)
+        print(
+            f"kept open: {soil.label} leaves the passage empty in either order, where the road"
+            f" alone puts {in_the_way} blocks in it"
+        )
+
+
+def verify_two_passages(runtime, target, road_jar):
+    """Two tunnels at two depths under one road, both in the fits."""
+    soil = SOILS[0]
+    upper, lower = passage(-59), passage(-61)
+    with tempfile.TemporaryDirectory() as tmp:
+        filled = road_alone(runtime, Path(tmp) / "alone", target, road_jar, soil)
+        fixture = TunnelSite(runtime / "ae", target, Path(tmp), road_jar, soil)
+        alone = changed_capture(fixture.site, fixture.pristine, filled)
+        fixture.design(soil.level, {"upper": {"cells": upper}, "lower": {"cells": lower}})
+        built = fixture.build(fixture.pristine)
+        assert built == dug(fixture.site, alone, upper, lower)
+        fixture.settle(built)
+        print("kept open: two tunnels at two depths under one road both stay empty")
+
+
+def verify_moved_passage(runtime, target, road_jar):
+    """The tunnel or the road moves, or either goes: the first ground comes back, and once."""
+    soil = SOILS[0]
+    cells, moved = passage(*soil.heights), passage(*soil.heights, z=(4, 5))
+    east = range(6, 11)
+    with tempfile.TemporaryDirectory() as tmp:
+        filled = road_alone(runtime, Path(tmp) / "alone", target, road_jar, soil)
+        filled_east = road_alone(runtime, Path(tmp) / "east", target, road_jar, soil, east)
+        fixture = TunnelSite(runtime / "ae", target, Path(tmp), road_jar, soil)
+        start = fixture.pristine
+        alone = changed_capture(fixture.site, start, filled)
+        alone_east = changed_capture(fixture.site, start, filled_east)
+
+        def step(capture, road, passage_cells, wanted, xs=ROAD_X):
+            fixture.design(road, {"tunnel": {"cells": passage_cells}}, xs)
+            built = fixture.build(capture)
+            assert built == wanted, (road, passage_cells[:1], xs)
+            fixture.settle(built)
+            return built
+
+        built = step(start, soil.level, cells, dug(fixture.site, alone, cells))
+        built = step(built, soil.level, moved, dug(fixture.site, alone, moved))
+        print("kept open: a moved tunnel leaves the road's ground behind it")
+        built = step(built, soil.level, moved, dug(fixture.site, alone_east, moved), east)
+        print("kept open: a moved road leaves the first ground behind it")
+        built = step(built, soil.level, [], alone_east, east)
+        step(built, None, [], start)
+        print("kept open: the tunnel and then the road taken out bring the first ground back")
+
+        built = step(start, soil.level, cells, dug(fixture.site, alone, cells))
+        built = step(built, None, cells, dug(fixture.site, start, cells))
+        step(built, None, [], start)
+        print("kept open: the road and then the tunnel taken out bring the first ground back")
+
+
+def verify_lined_passage(runtime, target, road_jar):
+    """A lined tunnel states the ground that it found above it, and that height gives way."""
+    soil = SOILS[0]
+    cells = passage(-62, -61)
+    lining = passage(-60)
+    rows = passage(soil.ground_y)
+    with tempfile.TemporaryDirectory() as tmp:
+        filled = road_alone(runtime, Path(tmp) / "alone", target, road_jar, soil)
+        fixture = TunnelSite(runtime / "ae", target, Path(tmp), road_jar, soil)
+        alone = changed_capture(fixture.site, fixture.pristine, filled)
+        fixture.design(soil.level, {"tunnel": {"cells": cells, "lining": lining, "rows": rows}})
+        built = fixture.build(fixture.pristine)
+        lined = dug(fixture.site, alone, cells)
+        assert built == changed_capture(fixture.site, lined, {c: BRICKS for c in lining})
+        fixture.settle(built)
+        print("kept open: a lined tunnel's height gives way under the road beside its passage")
+
+
+def verify_cut_over_bore(runtime, target, road_jar):
+    """A road cut 3 deep over a bore with 5 blocks of natural cover, where soil is 5 deep: none of
+    the soil that the earthwork lays under the deck and the slope gets into the bore.
+    """
+    # A cut 3 deep with a slope of 1/3 reaches 9 blocks to each side, which takes four chunks.
+    soil = Soil(
+        "a road cut 3 deep",
+        -52,
+        5,
+        -55,
+        (-58, -57),
+        cut_slope="1/3",
+        area=((2, 2), (29, 29)),
+        road_z=range(14, 18),
+        chunks=2,
+    )
+    xs = range(14, 19)
+    bore = passage(*soil.heights, z=(15, 16), x=range(2, 30))
+    with tempfile.TemporaryDirectory() as tmp:
+        filled = road_alone(runtime, Path(tmp) / "alone", target, road_jar, soil, xs)
+        in_the_way = [c for c in bore if filled.get(c) == DIRT]
+        assert any(x not in xs for x, _, _ in in_the_way), "no soil of the slope reaches the bore"
+        fixture = TunnelSite(runtime / "ae", target, Path(tmp), road_jar, soil)
+        alone = changed_capture(fixture.site, fixture.pristine, filled)
+        fixture.design(soil.level, {}, xs)
+        built = fixture.build(fixture.pristine)
+        fixture.design(soil.level, {"tunnel": {"cells": bore}}, xs)
+        built = fixture.build(built)
+        assert built == dug(fixture.site, alone, bore)
+        fixture.settle(built)
+        print(f"kept open: a bore under a road cut stays empty, where {len(in_the_way)} soil went")
+
+
+def verify_passage_stops(runtime, target, road_jar):
+    """The surface in the passage, ground that would fall into it, and water at its side."""
+    soil = SOILS[0]
+    cases = (
+        (
+            "a surface in the passage",
+            {"road": -59, "cells": passage(-59), "ground": {}, "water": False},
+            "the cell that tunnel keeps open at Y -59. Change the height of the surface here",
+        ),
+        (
+            "gravel over the passage",
+            {"road": None, "cells": passage(-61), "ground": {(7, -60, 5): GRAVEL}, "water": False},
+            "The minecraft:gravel over the cell that tunnel keeps open would fall into it.",
+        ),
+        (
+            "a passage in the bank of a pool",
+            {"road": None, "cells": [(7, -58, 7)], "ground": {}, "water": True},
+            "There is a gap in bank containment for pool",
+        ),
+    )
+    for label, case, reason in cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = TunnelSite(
+                runtime / "ae", target, Path(tmp), road_jar, soil, water=case["water"]
+            )
+            if case["water"]:
+                fixture.water = ["pool"]
+                (fixture.site / "water.ae").write_text(
+                    "settings earthworks { shore_hold = 0 shore_blend = 0 }\n"
+                    "water_body pool { shape = channel points = [[4,0,7],[6,0,7]] width = 3"
+                    ' level = -57 depth = 2 shore = "minecraft:sand" }\n'
+                )
+            capture = changed_capture(fixture.site, fixture.pristine, case["ground"])
+            fixture.design(case["road"], {"tunnel": {"cells": case["cells"]}})
+            # The tunnel is solved before the gravel comes, which its own ground history refuses.
+            fixture.publish(fixture.pristine)
+            stopped = fixture.solve("grade", "earthwork", "earthworks", capture, expect=1)
+            assert stopped["outcome"] == "stopped" and not stopped["edit"], stopped
+            (stop,) = stopped["report"]["stops"]
+            assert reason in stop["reason"], stop
+            print(f"kept open: {label} stops the earthwork: {stop['reason']}")
 
 
 def solve_again_without_changes(fixture, capture, findings):
@@ -3136,9 +3481,19 @@ CLAIMED_CELL_CHECKS = (
     verify_leaf_of_a_felled_tree,
     verify_leaf_of_a_lone_structure,
 )
+# A tunnel keeps its passage open under the test road.
+KEPT_OPEN_CHECKS = (
+    *(functools.partial(verify_passage_under_road, number) for number in range(3)),
+    verify_moved_passage,
+    verify_two_passages,
+    verify_lined_passage,
+    verify_cut_over_bore,
+    verify_passage_stops,
+)
 # The slowest come first, so that none of them runs on alone at the end.
 ROAD_CHECKS = (
     *CLAIMED_CELL_CHECKS,
+    *KEPT_OPEN_CHECKS,
     *(functools.partial(verify_plant_a_structure_splits, label) for label in split_plant_cases()),
     verify_running_water,
     *(

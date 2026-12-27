@@ -9,10 +9,10 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import org.assemblyengine.authoring.api.Job;
 import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Problem;
@@ -27,10 +27,12 @@ import org.assemblyengine.extension.api.space.Position;
 /// Stands in for a dependent's structure that builds blocks: stone bricks at each of its cells, and
 /// air at each it lists as `open`, which takes a plant there. It keeps the ground it covers in its
 /// own store, so that moving it gives the old cells back. An abutment is the same structure with a
-/// payload that tells its vacated cells apart.
+/// payload that tells its vacated cells apart. A tunnel is an abutment that writes air at its
+/// cells, its passage, and stone bricks at its `lining`.
 final class Pier implements Solver {
   private static final Name CELLS = new Name("cells");
   private static final Name OPEN = new Name("open");
+  private static final Name LINING = new Name("lining");
   private static final Name SOLVED = new Name("solved");
   private static final int PIER_PAYLOAD = 1;
   private static final int ABUTMENT_PAYLOAD = 2;
@@ -39,17 +41,23 @@ final class Pier implements Solver {
   private static final List<String> PLANTS = List.of("minecraft:grass");
 
   private final boolean abutment;
+  private final BlockState block;
 
-  private Pier(boolean abutment) {
+  private Pier(boolean abutment, BlockState block) {
     this.abutment = abutment;
+    this.block = block;
   }
 
   static Pier pier() {
-    return new Pier(false);
+    return new Pier(false, BRICKS);
   }
 
   static Pier abutment() {
-    return new Pier(true);
+    return new Pier(true, BRICKS);
+  }
+
+  static Pier tunnel() {
+    return new Pier(true, AIR);
   }
 
   @Override
@@ -61,35 +69,55 @@ final class Pier implements Solver {
     }
   }
 
-  /// The history of one solve, told every cell and not yet finished.
-  static GroundHistory plan(Problem problem) {
-    return plan(problem, List.of());
+  /// The history of one solve, told every cell that a formation claims and not yet finished.
+  GroundHistory plan(Problem problem) {
+    return plan(problem, cells(problem.element()), List.of());
   }
 
-  private static GroundHistory plan(Problem problem, List<Position> opened) {
+  private static GroundHistory plan(
+      Problem problem, Map<Position, BlockState> cells, List<String> plants) {
     Element pier = problem.element();
     var store = new StoreName(Optional.of(pier.name()), "ground.aeground");
-    var history = GroundHistory.open(problem, SOLVED, store, opened.isEmpty() ? List.of() : PLANTS);
-    for (Position cell : pier.positions(CELLS)) {
-      history.write(cell, BRICKS);
-    }
-    for (Position cell : opened) {
-      history.write(cell, AIR);
+    var history = GroundHistory.open(problem, SOLVED, store, plants);
+    for (var cell : cells.entrySet()) {
+      history.write(cell.getKey(), cell.getValue());
     }
     return history;
   }
 
-  /// The cells that an abutment empties. A pier's kind has no such member.
+  /// Each cell that the design writes into its formation, with the block it gets.
+  private Map<Position, BlockState> cells(Element pier) {
+    var cells = new LinkedHashMap<Position, BlockState>();
+    for (Position cell : pier.positions(CELLS)) {
+      cells.put(cell, block);
+    }
+    if (isTunnel() && pier.has(LINING)) {
+      for (Position cell : pier.positions(LINING)) {
+        cells.put(cell, BRICKS);
+      }
+    }
+    return cells;
+  }
+
+  /// The cells that an abutment empties. A pier's kind and a tunnel's have no such member.
   private List<Position> opened(Element structure) {
-    return abutment && structure.has(OPEN) ? structure.positions(OPEN) : List.of();
+    return abutment && !isTunnel() && structure.has(OPEN) ? structure.positions(OPEN) : List.of();
+  }
+
+  private boolean isTunnel() {
+    return block.equals(AIR);
   }
 
   private Solution build(Problem problem) {
+    Map<Position, BlockState> cells = cells(problem.element());
     List<Position> opened = opened(problem.element());
-    var history = plan(problem, opened);
+    for (Position cell : opened) {
+      cells.put(cell, AIR);
+    }
+    var history = plan(problem, cells, opened.isEmpty() ? List.of() : PLANTS);
     var changes = history.finish();
 
-    var payload = encode(changes, Set.copyOf(opened));
+    var payload = encode(changes, cells);
     String summary =
         "Pier of "
             + changes.sourceGuards().size()
@@ -100,15 +128,14 @@ final class Pier implements Solver {
   }
 
   /// Writes the layout that the engine part's lowerer reads.
-  private ByteBuffer encode(Changes changes, Set<Position> opened) {
+  private ByteBuffer encode(Changes changes, Map<Position, BlockState> cells) {
     var bytes = new ByteArrayOutputStream();
     try (var data = new DataOutputStream(bytes)) {
       data.writeByte(abutment ? ABUTMENT_PAYLOAD : PIER_PAYLOAD);
       data.writeInt(changes.sourceGuards().size() + changes.restorations().size());
       for (var guard : changes.sourceGuards()) {
         if (abutment) data.writeByte(0);
-        var state = opened.contains(guard.cell()) ? AIR : BRICKS;
-        change(data, guard.cell(), state, guard.predecessor());
+        change(data, guard.cell(), cells.get(guard.cell()), guard.predecessor());
       }
       for (var restoration : changes.restorations()) {
         if (abutment) data.writeByte(1);

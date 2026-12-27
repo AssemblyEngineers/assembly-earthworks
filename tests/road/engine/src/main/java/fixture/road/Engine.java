@@ -15,7 +15,8 @@ import org.assemblyengine.extension.api.lowering.Lowerer;
 
 /// Registers a fixture road and structure that act through solved data rather than emitted forms, a
 /// pier that builds the blocks its solver chose, an abutment that builds them as a structure an
-/// earthwork fits, and a clearance that removes the plants its solver chose.
+/// earthwork fits, a tunnel that digs a passage and keeps it open, and a clearance that removes the
+/// plants its solver chose.
 public final class Engine implements Component, Lowerer {
   @Override
   public void register(Registry registry) {
@@ -83,6 +84,21 @@ public final class Engine implements Component, Lowerer {
             List.of(),
             List.of(),
             new PierLowerer(abutmentBody, pierGround)));
+    var tunnelBody =
+        registry.role(
+            new RoleDeclaration(new Name("tunnel_body"), SpatialClass.BODY, Scope.UNSCOPED));
+    registry.elementKind(
+        new ElementKind(
+            new Name("fixture_tunnel"),
+            List.of(
+                new Member(new Name("cells"), Member.Type.POSITIONS),
+                Member.optional(new Name("lining"), Member.Type.POSITIONS),
+                Member.optional(new Name("rows"), Member.Type.POSITIONS),
+                Member.solvedDataFile(new Name("formation")),
+                Member.solvedDataFile(new Name("solved"))),
+            List.of(),
+            List.of(),
+            new PierLowerer(tunnelBody, pierGround)));
   }
 
   /// Leaves the world unchanged: only the solved formations participate in fixture solves.

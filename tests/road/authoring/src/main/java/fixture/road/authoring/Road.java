@@ -42,13 +42,44 @@ public final class Road implements Authoring {
     registry.solver(
         new SolverDeclaration(
             new Name("abutment_formation"), abutment, (problem, _) -> publishAbutment(problem)));
+    // A tunnel keeps its passage open, so it states no height there.
+    var tunnel = List.of(new Name("fixture_tunnel"));
+    registry.solver(new SolverDeclaration(new Name("tunnel"), tunnel, Pier.tunnel()));
+    registry.solver(
+        new SolverDeclaration(
+            new Name("tunnel_formation"), tunnel, (problem, _) -> publishTunnel(problem)));
+  }
+
+  /// The claims of the tunnel's cells, its passage kept open, and the fitted height of each column
+  /// that it lists as `rows`, as a lined tunnel states one.
+  private static Outcome publishTunnel(Problem problem) {
+    try {
+      var history = Pier.tunnel().plan(problem);
+      history.finish();
+      var builder = Formation.builder();
+      history.addClaimsTo(builder);
+      for (var cell : problem.element().positions(new Name("cells"))) {
+        int y = Math.toIntExact(cell.y());
+        builder.keepOpen(Math.toIntExact(cell.x()), Math.toIntExact(cell.z()), y, y);
+      }
+      var rows = new Name("rows");
+      if (problem.element().has(rows)) {
+        for (var row : problem.element().positions(rows)) {
+          builder.column(
+              Math.toIntExact(row.x()), Math.toIntExact(row.z()), Math.toIntExact(row.y()), 0);
+        }
+      }
+      return formation(problem.element(), builder, "Tunnel passage");
+    } catch (Refusal refused) {
+      return refused.stopped();
+    }
   }
 
   /// The abutment's platform and openings, with the claims of the blocks its solver would write.
   /// The cells it lists as `seals` are sealing cells, which a quay or a dam has.
   private static Outcome publishAbutment(Problem problem) {
     try {
-      var history = Pier.plan(problem);
+      var history = Pier.abutment().plan(problem);
       history.finish();
       var builder = pins(problem.element());
       history.addClaimsTo(builder);

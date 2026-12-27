@@ -45,10 +45,22 @@ def replaced_states(plan):
 
 
 def changed_capture(site, snapshot, changes):
-    """Replace cells in a synthetic one-chunk snapshot and save it under its content digest."""
+    """Replace cells in a synthetic snapshot of whole chunks and save it under its content digest."""
     captures = site / ".ae/snapshots"
     seed = json.loads((captures / (snapshot + ".json")).read_bytes())
-    (chunk,) = seed["chunks"]
+    by_chunk = {}
+    for (x, y, z), state in changes.items():
+        by_chunk.setdefault((x // 16, z // 16), {})[(x % 16, y - seed["min_y"], z % 16)] = state
+    assert set(by_chunk) <= {tuple(chunk["chunk"]) for chunk in seed["chunks"]}, sorted(by_chunk)
+    chunks = [
+        changed_chunk(chunk, seed["height"], by_chunk.get(tuple(chunk["chunk"]), {}))
+        for chunk in seed["chunks"]
+    ]
+    return save_capture(captures, {**seed, "chunks": chunks})
+
+
+def changed_chunk(chunk, height, changes):
+    """The chunk with new states at the cells given by their place in the chunk."""
     runs = chunk["runs"]
     states = [
         chunk["palette"][index]
@@ -56,17 +68,15 @@ def changed_capture(site, snapshot, changes):
         for _ in range(count)
     ]
     for (x, y, z), state in changes.items():
-        height = y - seed["min_y"]
-        assert 0 <= x < 16 and 0 <= z < 16 and 0 <= height < seed["height"]
-        states[height * PLANE + z * 16 + x] = state
+        assert 0 <= y < height
+        states[y * PLANE + z * 16 + x] = state
 
     palette, updated_runs = [], []
     for state, cells in itertools.groupby(states):
         if state not in palette:
             palette.append(state)
         updated_runs.extend((palette.index(state), sum(1 for _ in cells)))
-    updated = {**chunk, "palette": palette, "runs": updated_runs}
-    return save_capture(captures, {**seed, "chunks": [updated]})
+    return {**chunk, "palette": palette, "runs": updated_runs}
 
 
 def family(sturdy):
