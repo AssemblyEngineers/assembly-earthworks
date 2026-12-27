@@ -778,9 +778,9 @@ The earthwork that fits the formation treats a kept cell as follows.
   clear it, not even for a cut or an opening. The structure writes its own air or water there.
 - Its surface must not be in a kept cell, or lie directly on one. A block that the structure holds
   between the two is enough, such as a tunnel's lining. The solve stops otherwise, names the
-  structure and the cell, and asks you to change the height or move the structure. This applies to
-  every column inside the `areas`, the ones the earthwork leaves as they are included, so a passage
-  cannot come out through natural ground there. A surface below all the kept cells needs nothing.
+  structure and the cell, and asks you to change the height or move the structure. Only the columns
+  whose ground it cuts, fills or lays are judged, so a passage may come out through ground that
+  stays as surveyed, inside an Area too. A surface below all the kept cells needs nothing.
 - Sand or gravel may not end up directly over a kept cell, and no block that the support check
   finds standing on one. Where the structure holds the cell above, its own block goes there.
 - It counts the cell as neither bank nor bed, and never puts water in it. Water that would touch it
@@ -1672,7 +1672,8 @@ lies in the column's cut or fill, above the lower of its intact and target Y and
 the higher of them, and never holds the target. No material run, exact edit or restoration enters
 a gap, the cut passes over it, and fill may leave it. A Keep area that holds only cells of a gap
 refuses nothing. Earthworks writes v9 only for a solve with such a gap, which takes a structure
-that keeps cells open.
+that keeps cells open. [`tests/store/solved-v9.hex`](tests/store/solved-v9.hex) is a v9 example,
+with one column filled from Y 1 to 8 that keeps Y 3 to 4 and Y 6 open.
 
 AEFM is the formation file that a structure publishes. Its integers are signed and
 big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each

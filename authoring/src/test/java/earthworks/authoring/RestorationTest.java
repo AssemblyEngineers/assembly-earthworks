@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import earthworks.authoring.SolvedWriter.Cell;
+import earthworks.authoring.SolvedWriter.Gap;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;
 import earthworks.authoring.SolvedWriter.Restoration;
@@ -18,6 +19,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +65,32 @@ final class RestorationTest {
     assertEquals(Ground.cell(4, 5, 5), solid.box());
     assertEquals(GRASS, solid.part().content());
     assertEquals(List.of("minecraft:water"), solid.over());
+  }
+
+  @Test
+  void versionNineCarriesTheGapsThatAColumnKeepsOpen() throws Exception {
+    // AEWS v9: zero design digest, no fits or edges, dirt, and one column at (4, 5) filled from
+    // Y 0 to 8 that keeps Y 3 to 4 and Y 6 open.
+    byte[] golden = hex(Files.readString(Path.of("tests/store/solved-v9.hex")).strip());
+    var row =
+        new Layered(
+                4,
+                5,
+                0,
+                8,
+                0,
+                List.of(new Run(1, 2, DIRT), new Run(5, 5, DIRT), new Run(7, 8, DIRT)))
+            .keeping(List.of(new Gap(3, 4), new Gap(6, 6)));
+    assertArrayEquals(golden, encode(List.of(row), List.of(), List.of()));
+
+    var written = lower(golden).stream().map(RestorationTest::heights).toList();
+
+    assertEquals(List.of("1..2", "5..5", "7..8"), written);
+  }
+
+  private static String heights(Form form) {
+    var solid = assertInstanceOf(Form.GuardedSolid.class, form);
+    return solid.box().min().y() + ".." + solid.box().max().y();
   }
 
   @Test

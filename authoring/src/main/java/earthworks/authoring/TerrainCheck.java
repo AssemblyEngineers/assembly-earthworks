@@ -130,8 +130,9 @@ final class TerrainCheck {
   }
 
   /// A cell that a structure keeps open must lie above its column's surface, or below a surface
-  /// that rests on ground or on a block of a structure. Each surveyed column is judged, whether the
-  /// earthwork changes it or not.
+  /// that rests on ground or on a block of a structure. Only the columns whose ground the earthwork
+  /// cuts, fills or lays are judged. Elsewhere the ground stays as surveyed, so a passage may come
+  /// out through it.
   private void verifyOpenCellsUnderSurface(Map<Long, Layered> rows) {
     var claims = surveyedGround.claims;
     if (!claims.hasKeptOpen()) {
@@ -141,7 +142,10 @@ final class TerrainCheck {
       int x = surveyedGround.worldX[column];
       int z = surveyedGround.worldZ[column];
       var row = rows.get(key(x, z));
-      int surface = row == null ? surveyedGround.intactTopY[column] : row.targetY();
+      if (row == null || row.targetY() == row.intactY() && row.runs().isEmpty()) {
+        continue;
+      }
+      int surface = row.targetY();
       if (claims.keptOpen(x, surface, z)) {
         throw openUnderSurface(column, surface, surface, "be in");
       }
