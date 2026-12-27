@@ -109,6 +109,13 @@ final class CoveredGrassTest {
     return formation;
   }
 
+  /// A road's claim as the road keeps it, with the block that it found in each of its cells.
+  private Map<Position, BlockState> foundAt(List<Position> cells) {
+    var found = new LinkedHashMap<Position, BlockState>();
+    cells.forEach(cell -> found.put(cell, world.state(cell)));
+    return found;
+  }
+
   private void fit(Formation.Builder formation) throws IOException {
     world.fitFormations(world.registerFormation("road", formation));
   }
@@ -262,6 +269,44 @@ final class CoveredGrassTest {
         .filter(cell -> cell.y() == top)
         .forEach(cell -> assertEquals(GRASS, at(cell), cell::toString));
     fit(platform(top, 0));
+    assertSettled();
+  }
+
+  /// The road's claim keeps the block that it found, the earthwork's old fill, while the
+  /// earthwork's own first ground there is air. The give-back solve puts that air back, so the cell
+  /// under the deck is open in it.
+  @ParameterizedTest
+  @CsvSource({"1, false", "1, true", "2, false", "2, true", "3, false", "3, true"})
+  void grassComesBackInTheSolveThatGivesALoweredRoadBack(int lowered, boolean isDemolished)
+      throws Exception {
+    int top = 8 - lowered;
+    var deck = Structure.ROAD.cells(top);
+    fit(platform(8, 0));
+    plan();
+    var found = foundAt(deck);
+    var held = platform(top, 0);
+    found.forEach((cell, state) -> {
+      int y = (int) cell.y();
+      held.hold((int) cell.x(), (int) cell.z(), y, y, state);
+    });
+    fit(held);
+    plan();
+    build(deck);
+    age();
+    assertEquals(Map.of(), plan());
+    var given = platform(top, 0);
+    found.forEach((cell, state) -> {
+      int y = (int) cell.y();
+      given.giveBack((int) cell.x(), (int) cell.z(), y, y, state);
+    });
+    fit(given);
+    if (isDemolished) {
+      demolish(deck);
+    }
+
+    plan();
+
+    assertEquals(GRASS, at(new Position(5, top, 5)));
     assertSettled();
   }
 

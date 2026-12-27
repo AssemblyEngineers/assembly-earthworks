@@ -1256,7 +1256,9 @@ final class SolveHistory {
 
   /// What a cell holds once the solve is applied. A structure's block wins a held cell, a sealing
   /// one is solid before it is built, and a spill is open whatever stands in it now. Water that
-  /// already stands in a spill stays, since the structure writes nothing over it.
+  /// already stands in a spill stays, since the structure writes nothing over it. In any other cell
+  /// that is not written, the saved original that the solve puts back comes before the block that a
+  /// structure's claim names, which may be an earlier fill of this element.
   private BlockState leftBySolve(HistoryRules rules, RefilledSpills.Written written, Cell cell) {
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
     if (held(rules, cell.x(), cell.y(), cell.z())) {
@@ -1269,8 +1271,8 @@ final class SolveHistory {
     }
     return written
         .at(cell)
-        .or(() -> claim.map(ClaimColumn.Span::leaves))
         .or(() -> acceptedOriginals.saved(cell.x(), cell.y(), cell.z()))
+        .or(() -> claim.map(ClaimColumn.Span::leaves))
         .orElseGet(() -> capturedOrAir(cell));
   }
 
