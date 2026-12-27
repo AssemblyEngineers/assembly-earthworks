@@ -70,6 +70,7 @@ public final class Engine implements Component, Lowerer {
             new Name("fixture_abutment"),
             List.of(
                 new Member(new Name("cells"), Member.Type.POSITIONS),
+                Member.optional(new Name("open"), Member.Type.POSITIONS),
                 // A road's members, so that one method pins both formations.
                 new Member(new Name("stations"), Member.Type.POSITIONS),
                 Member.optional(new Name("west_faces"), Member.Type.POSITIONS),

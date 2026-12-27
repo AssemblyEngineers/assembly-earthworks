@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.assemblyengine.authoring.api.Job;
 import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Problem;
@@ -23,15 +24,19 @@ import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Position;
 
-/// Stands in for a dependent's structure that builds blocks: stone bricks at each of its cells. It
-/// keeps the ground it covers in its own store, so that moving it gives the old cells back. An
-/// abutment is the same structure with a payload that tells its vacated cells apart.
+/// Stands in for a dependent's structure that builds blocks: stone bricks at each of its cells, and
+/// air at each it lists as `open`, which takes a plant there. It keeps the ground it covers in its
+/// own store, so that moving it gives the old cells back. An abutment is the same structure with a
+/// payload that tells its vacated cells apart.
 final class Pier implements Solver {
   private static final Name CELLS = new Name("cells");
+  private static final Name OPEN = new Name("open");
   private static final Name SOLVED = new Name("solved");
   private static final int PIER_PAYLOAD = 1;
   private static final int ABUTMENT_PAYLOAD = 2;
   private static final BlockState BRICKS = new BlockState("minecraft:stone_bricks", Map.of());
+  private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
+  private static final List<String> PLANTS = List.of("minecraft:grass");
 
   private final boolean abutment;
 
@@ -58,20 +63,33 @@ final class Pier implements Solver {
 
   /// The history of one solve, told every cell and not yet finished.
   static GroundHistory plan(Problem problem) {
+    return plan(problem, List.of());
+  }
+
+  private static GroundHistory plan(Problem problem, List<Position> opened) {
     Element pier = problem.element();
     var store = new StoreName(Optional.of(pier.name()), "ground.aeground");
-    var history = GroundHistory.open(problem, SOLVED, store, List.of());
+    var history = GroundHistory.open(problem, SOLVED, store, opened.isEmpty() ? List.of() : PLANTS);
     for (Position cell : pier.positions(CELLS)) {
       history.write(cell, BRICKS);
+    }
+    for (Position cell : opened) {
+      history.write(cell, AIR);
     }
     return history;
   }
 
+  /// The cells that an abutment empties. A pier's kind has no such member.
+  private List<Position> opened(Element structure) {
+    return abutment && structure.has(OPEN) ? structure.positions(OPEN) : List.of();
+  }
+
   private Solution build(Problem problem) {
-    var history = plan(problem);
+    List<Position> opened = opened(problem.element());
+    var history = plan(problem, opened);
     var changes = history.finish();
 
-    var payload = encode(changes);
+    var payload = encode(changes, Set.copyOf(opened));
     String summary =
         "Pier of "
             + changes.sourceGuards().size()
@@ -82,14 +100,15 @@ final class Pier implements Solver {
   }
 
   /// Writes the layout that the engine part's lowerer reads.
-  private ByteBuffer encode(Changes changes) {
+  private ByteBuffer encode(Changes changes, Set<Position> opened) {
     var bytes = new ByteArrayOutputStream();
     try (var data = new DataOutputStream(bytes)) {
       data.writeByte(abutment ? ABUTMENT_PAYLOAD : PIER_PAYLOAD);
       data.writeInt(changes.sourceGuards().size() + changes.restorations().size());
       for (var guard : changes.sourceGuards()) {
         if (abutment) data.writeByte(0);
-        change(data, guard.cell(), BRICKS, guard.predecessor());
+        var state = opened.contains(guard.cell()) ? AIR : BRICKS;
+        change(data, guard.cell(), state, guard.predecessor());
       }
       for (var restoration : changes.restorations()) {
         if (abutment) data.writeByte(1);

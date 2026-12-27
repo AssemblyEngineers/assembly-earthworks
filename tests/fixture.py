@@ -1202,10 +1202,12 @@ class AbutmentSite:
             f"  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = {fits}\n}}\n"
         )
 
-    def design(self, cells, opening=None, stations=ABUTMENT_STATIONS):
+    def design(self, cells, opening=None, stations=ABUTMENT_STATIONS, emptied=()):
         opened = (
             f" openings = {json.dumps([opening])} opening_to = {opening[1] + 1}" if opening else ""
         )
+        if emptied:
+            opened += f" open = {json.dumps([list(c) for c in emptied])}"
         (self.site / "abutment.ae").write_text(
             f"fixture_abutment abutment {{ cells = {json.dumps([list(c) for c in cells])}"
             f" stations = {stations}{opened} }}\n"
@@ -1287,6 +1289,59 @@ def verify_support_left_to_the_plan(runtime, target, road_jar):
             again, unchanged = fixture.plan(built, findings=findings)
             assert unchanged == built, again
             print(f"claimed cells: {label} solves before and after the abutment is built")
+
+
+def verify_plant_owed_past_cut_ground(runtime, target, road_jar):
+    """A plant whose ground an earthwork cut away is not put back into the air.
+
+    A deck three wide lies at Y -58 beside ground two higher, with a kerb at that height along each
+    edge. Without its kerbs the structure gives back the grass blocks and the plants on them, and
+    the earthwork cuts both away in the same plan. Solved again, the structure gives nothing back.
+    Once it writes nothing at all, everything comes back.
+    """
+    xs = range(3, 12)
+    deck = [(x, -58, z) for x in xs for z in range(5, 8)]
+    kerbs = [(x, -56, z) for x in xs for z in (4, 8)]
+    room = [(x, y, z) for x, _, z in deck for y in (-57, -56, -55)]
+    plants = [(6, -55, 4), (6, -55, 8)]
+    stone = {"block": "minecraft:stone", "properties": {}}
+    ground = {
+        (x, y, z): stone if y < -58 else DIRT
+        for x in range(16)
+        for y in range(-60, -57)
+        for z in range(16)
+    }
+    # A rim one above the surface and a patch two above it, so that no slope is too steep.
+    ground.update({(x, -57, z): DIRT for x in xs for z in range(3, 10)})
+    ground.update({(x, -56, z): grass_block("false") for x in range(4, 11) for z in range(4, 9)})
+    ground.update(dict.fromkeys(plants, GRASS_PLANT))
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(
+            runtime / "ae", target, Path(tmp), road_jar,
+            {"minecraft:grass_block": GRASS_BLOCK_FAMILY},
+        )
+        start = changed_capture(fixture.site, fixture.pristine, ground)
+        stations = [list(cell) for cell in deck]
+        over_kerbs = [(x, -55, z) for x, _, z in kerbs]
+        fixture.design(deck + kerbs, stations=stations, emptied=room + over_kerbs)
+        fixture.solve_both(start)
+        _, built = fixture.plan(start)
+
+        fixture.design(deck, stations=stations, emptied=room)
+        fixture.solve_both(built)
+        changes, cut = fixture.plan(built)
+        assert changes == {cell: AIR for cell in kerbs}, changes
+
+        again = fixture.solve("abutment", "abutment", "roadfixture", cut)
+        assert again["report"]["summary"].endswith("restores 0."), again["report"]
+        fixture.solve_both(cut)
+        fixture.plan(cut, findings=[("AE5007", "abutment"), ("AE5007", "grade")])
+
+        fixture.design([], stations=[])
+        fixture.solve_both(cut)
+        _, restored = fixture.plan(cut)
+        assert restored == start, "the first ground and its plants did not come back"
+    print("claimed cells: a plant stays owed while the ground under it is cut away")
 
 
 def running(level):
@@ -3077,6 +3132,7 @@ CLAIMED_CELL_CHECKS = (
     verify_built_and_moved_abutment,
     verify_removed_abutment,
     verify_support_left_to_the_plan,
+    verify_plant_owed_past_cut_ground,
     verify_leaf_of_a_felled_tree,
     verify_leaf_of_a_lone_structure,
 )
