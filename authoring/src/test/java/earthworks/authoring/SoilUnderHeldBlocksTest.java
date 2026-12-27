@@ -155,15 +155,19 @@ final class SoilUnderHeldBlocksTest {
     assertEquals("minecraft:stone", after(changed, 5, 5));
   }
 
+  /// The spill holds stone, which the profile has there too. A spill that the profile would write
+  /// into stops the solve.
   @Test
   void looseSoilOverASpillIsLaidAsAnywhereElse() throws Exception {
     sand(5, 5);
-    var dirt = originalState("minecraft:dirt");
-    var formation = platform(7).hold(5, 5, 8, 8, AIR).hold(5, 5, 4, 4, dirt).spill(5, 5, 4, 4);
+    world.captureBlock(5, 4, 5, "minecraft:stone");
+    var stone = originalState("minecraft:stone");
+    var formation = platform(7).hold(5, 5, 8, 8, AIR).hold(5, 5, 4, 4, stone).spill(5, 5, 4, 4);
 
     var changed = changed(formation);
 
     assertEquals("minecraft:stone", after(changed, 5, 5));
+    assertEquals("minecraft:stone", after(changed, 5, 4));
   }
 
   @Test
