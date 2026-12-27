@@ -22,12 +22,13 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// cover, so a long structure can publish all of itself to the earthworks at its two ends.
 ///
 /// A file without a claim is version 1, or version 2 when it has an opening. A file with a claim is
-/// version 3.
+/// version 3, or version 4 when a claim keeps cells open.
 public final class Formation {
   private static final int MAGIC = 0x4145464d;
   private static final int ROWS_ONLY_VERSION = 1;
   private static final int OPENINGS_VERSION = 2;
   private static final int CLAIMS_VERSION = 3;
+  private static final int KEPT_OPEN_VERSION = 4;
   private static final int HEADER_BYTES = 9;
   private static final int ROW_BYTES = 20;
   private static final int COUNT_BYTES = 4;
@@ -87,7 +88,8 @@ public final class Formation {
   /// stands there, except that it surveys an [Holding#OWED] one as air, unless `original` is half
   /// of a two-block plant. A `sealing` run is a held one that the structure fills with solid,
   /// stable blocks, which a water body takes as bank and bed ([Builder#seal]). A `spill` run is a
-  /// held one that the structure keeps open for water to leave through ([Builder#spill]).
+  /// held one that the structure keeps open for water to leave through ([Builder#spill]). A run
+  /// that is `keptOpen` is a held one that stays empty of ground ([Builder#keepOpen]).
   public record Claim(
       int x,
       int z,
@@ -96,9 +98,11 @@ public final class Formation {
       BlockState original,
       Holding holding,
       boolean sealing,
-      boolean spill) {
-    /// Keeps the flags to the cells that a structure writes, since a block being given back goes,
-    /// and to one of the two.
+      boolean spill,
+      boolean keptOpen) {
+    /// Keeps the flags to the cells that a structure writes, since a block being given back goes. A
+    /// cell cannot seal and also spill or be kept open. A spill is open already, so a run that is
+    /// both is a spill and `keptOpen` reads false.
     public Claim {
       if (sealing && holding != Holding.HELD) {
         throw new IllegalArgumentException("only a held claim can seal; got " + holding);
@@ -106,20 +110,40 @@ public final class Formation {
       if (spill && holding != Holding.HELD) {
         throw new IllegalArgumentException("only a held claim can spill; got " + holding);
       }
+      if (keptOpen && holding != Holding.HELD) {
+        throw new IllegalArgumentException("only a held claim can be kept open; got " + holding);
+      }
       if (sealing && spill) {
         throw new IllegalArgumentException("a claim cannot both seal and spill");
       }
+      if (sealing && keptOpen) {
+        throw new IllegalArgumentException("a claim cannot both seal and be kept open");
+      }
+      keptOpen = keptOpen && !spill;
     }
 
-    /// A claim that is no spill.
+    /// A claim that is not kept open.
+    public Claim(
+        int x,
+        int z,
+        int fromY,
+        int toY,
+        BlockState original,
+        Holding holding,
+        boolean sealing,
+        boolean spill) {
+      this(x, z, fromY, toY, original, holding, sealing, spill, false);
+    }
+
+    /// A claim that is no spill and is not kept open.
     public Claim(
         int x, int z, int fromY, int toY, BlockState original, Holding holding, boolean sealing) {
-      this(x, z, fromY, toY, original, holding, sealing, false);
+      this(x, z, fromY, toY, original, holding, sealing, false, false);
     }
 
-    /// A claim that neither seals nor spills.
+    /// A claim that neither seals nor spills, and is not kept open.
     public Claim(int x, int z, int fromY, int toY, BlockState original, Holding holding) {
-      this(x, z, fromY, toY, original, holding, false, false);
+      this(x, z, fromY, toY, original, holding, false, false, false);
     }
   }
 
@@ -173,6 +197,7 @@ public final class Formation {
     private final NavigableMap<Key, ClaimColumn> claims = new TreeMap<>();
     private final NavigableMap<Key, List<Band>> seals = new TreeMap<>();
     private final NavigableMap<Key, List<Band>> spills = new TreeMap<>();
+    private final NavigableMap<Key, List<Band>> keptOpen = new TreeMap<>();
 
     private Builder() {}
 
@@ -185,8 +210,9 @@ public final class Formation {
     /// claims of a structure that keeps its ground in a [GroundHistory].
     ///
     /// The structure's blocks win these cells only as `STRUCTURE` or `ENVELOPE` parts that are not
-    /// air, as [Holding#HELD] says. A cell that the structure keeps clear needs an [#opening] or
-    /// clearance from [#column], since a claim alone does not keep earth out of it.
+    /// air, as [Holding#HELD] says. A claim alone does not keep earth out of a cell. A cell that
+    /// the structure keeps empty of ground needs [#keepOpen], an [#opening] or clearance from
+    /// [#column].
     ///
     /// @throws IllegalArgumentException if `fromY` is above `toY`, if the block ID or a property is
     ///   not 1 to 255 characters from `a` to `z`, `0` to `9` and `_./:-`, or if a cell is already
@@ -240,7 +266,8 @@ public final class Formation {
 
     /// Says that water may leave through the cells `fromY` through `toY`, both inclusive, of a
     /// column, as over a weir's crest or through an open lock gate. Each cell also needs a `hold`,
-    /// before or after this call. A cell cannot seal and spill.
+    /// before or after this call. A cell cannot seal and spill. A spill needs no [#keepOpen], and a
+    /// cell that is both is a spill.
     ///
     /// Earthworks counts such a cell neither as bank nor as water, puts no block in it and does not
     /// follow the water beyond it. The structure keeps the cell open and contains what leaves.
@@ -248,6 +275,21 @@ public final class Formation {
     /// @throws IllegalArgumentException if `fromY` is above `toY`
     public Builder spill(int x, int z, int fromY, int toY) {
       return mark(spills, "spill", new Key(x, z), fromY, toY);
+    }
+
+    /// Says that the cells `fromY` through `toY`, both inclusive, of a column hold no ground, such
+    /// as the passage of a tunnel or the trough of an aqueduct. The structure writes its own air or
+    /// water there. The column needs no top and takes any number of these runs. Each cell also
+    /// needs a `hold`, before or after this call. A cell cannot seal and be kept open.
+    ///
+    /// The earthwork that fits this formation neither fills nor clears such a cell, and lets no
+    /// block fall or rest on it. It counts the cell neither as bank nor as bed, puts no water in it
+    /// and stops where water would touch it. Unlike a [#spill], it is no way out for water. The
+    /// earthwork stops where its own surface would be in such a cell, or directly on one.
+    ///
+    /// @throws IllegalArgumentException if `fromY` is above `toY`
+    public Builder keepOpen(int x, int z, int fromY, int toY) {
+      return mark(keptOpen, "keep open", new Key(x, z), fromY, toY);
     }
 
     private Builder mark(
@@ -378,21 +420,18 @@ public final class Formation {
       }
     }
 
-    /// Marks every sealed and spill cell in its claim. Marking again changes nothing.
+    /// Marks every sealed, spill and kept open cell in its claim. Marking again changes nothing.
     private void applyMarks() {
       for (var entry : seals.entrySet()) {
         var column = claims.get(entry.getKey());
         for (var band : entry.getValue()) {
+          // An earlier write may already have marked the column.
+          var open =
+              column == null ? OptionalInt.empty() : column.lowestKeptOpen(band.fromY, band.toY);
+          refuseSealed("keep open", entry.getKey(), open, "be kept open");
           var unheld =
               column == null ? OptionalInt.of(band.fromY) : column.seal(band.fromY, band.toY);
-          if (unheld.isPresent()) {
-            throw new IllegalArgumentException(
-                "formation seal at "
-                    + entry.getKey()
-                    + ", Y "
-                    + unheld.getAsInt()
-                    + " has no hold; hold each sealed cell");
-          }
+          refuseUnheld("seal", entry.getKey(), unheld, "sealed cell");
         }
       }
 
@@ -401,25 +440,51 @@ public final class Formation {
         for (var band : entry.getValue()) {
           var sealed =
               column == null ? OptionalInt.empty() : column.lowestSeal(band.fromY, band.toY);
-          if (sealed.isPresent()) {
-            throw new IllegalArgumentException(
-                "formation spill at "
-                    + entry.getKey()
-                    + ", Y "
-                    + sealed.getAsInt()
-                    + " is sealed; a cell cannot seal and spill");
-          }
+          refuseSealed("spill", entry.getKey(), sealed, "spill");
           var unheld =
               column == null ? OptionalInt.of(band.fromY) : column.spill(band.fromY, band.toY);
-          if (unheld.isPresent()) {
-            throw new IllegalArgumentException(
-                "formation spill at "
-                    + entry.getKey()
-                    + ", Y "
-                    + unheld.getAsInt()
-                    + " has no hold; hold each spill cell");
-          }
+          refuseUnheld("spill", entry.getKey(), unheld, "spill cell");
         }
+      }
+
+      for (var entry : keptOpen.entrySet()) {
+        var column = claims.get(entry.getKey());
+        for (var band : entry.getValue()) {
+          var sealed =
+              column == null ? OptionalInt.empty() : column.lowestSeal(band.fromY, band.toY);
+          refuseSealed("keep open", entry.getKey(), sealed, "be kept open");
+          var unheld =
+              column == null ? OptionalInt.of(band.fromY) : column.keepOpen(band.fromY, band.toY);
+          refuseUnheld("keep open", entry.getKey(), unheld, "cell kept open");
+        }
+      }
+    }
+
+    private static void refuseSealed(String kind, Key key, OptionalInt sealed, String other) {
+      if (sealed.isPresent()) {
+        throw new IllegalArgumentException(
+            "formation "
+                + kind
+                + " at "
+                + key
+                + ", Y "
+                + sealed.getAsInt()
+                + " is sealed; a cell cannot seal and "
+                + other);
+      }
+    }
+
+    private static void refuseUnheld(String kind, Key key, OptionalInt unheld, String cell) {
+      if (unheld.isPresent()) {
+        throw new IllegalArgumentException(
+            "formation "
+                + kind
+                + " at "
+                + key
+                + ", Y "
+                + unheld.getAsInt()
+                + " has no hold; hold each "
+                + cell);
       }
     }
 
@@ -478,7 +543,8 @@ public final class Formation {
     /// Writes the canonical formation to a file, replacing any existing contents.
     ///
     /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
-    ///   if a sealed or spill cell has no hold, or if a cell both seals and spills
+    ///   if a sealed, spill or kept open cell has no hold, or if a cell seals and also spills or is
+    ///   kept open
     /// @throws IOException if opening or writing the formation file fails
     public void writeTo(Path file) throws IOException {
       validateOpenings();
@@ -489,11 +555,12 @@ public final class Formation {
     }
 
     /// Writes sorted big-endian rows without closing the caller's stream. A formation with a claim
-    /// is written in version 3. One without is written in version 1, or in version 2 when it has an
-    /// opening.
+    /// is written in version 3, or in version 4 when a claim keeps cells open. One without a claim
+    /// is written in version 1, or in version 2 when it has an opening.
     ///
     /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
-    ///   if a sealed or spill cell has no hold, or if a cell both seals and spills
+    ///   if a sealed, spill or kept open cell has no hold, or if a cell seals and also spills or is
+    ///   kept open
     /// @throws IOException if the stream fails to accept the formation bytes
     public void writeTo(OutputStream stream) throws IOException {
       validateOpenings();
@@ -526,6 +593,9 @@ public final class Formation {
 
     /// The oldest version that holds everything declared, so that older readers still read it.
     private int version(List<Claim> runs) {
+      if (runs.stream().anyMatch(Claim::keptOpen)) {
+        return KEPT_OPEN_VERSION;
+      }
       if (!runs.isEmpty()) {
         return CLAIMS_VERSION;
       }
@@ -563,8 +633,9 @@ public final class Formation {
     return decoded.rows();
   }
 
-  /// Reads canonical formation rows, openings and claims, in versions 1 to 3, without moving the
-  /// caller's buffer position. A version 1 file has no openings, and only version 3 has claims.
+  /// Reads canonical formation rows, openings and claims, in versions 1 to 4, without moving the
+  /// caller's buffer position. A version 1 file has no openings, only versions 3 and 4 have claims,
+  /// and only version 4 keeps cells open.
   ///
   /// @throws IllegalArgumentException if the header, length, column order, clearance, face mask,
   ///   any opening or any claim is invalid
@@ -574,7 +645,7 @@ public final class Formation {
       throw new IllegalArgumentException("invalid formation header");
     }
     int version = input.get();
-    if (version < ROWS_ONLY_VERSION || version > CLAIMS_VERSION) {
+    if (version < ROWS_ONLY_VERSION || version > KEPT_OPEN_VERSION) {
       throw new IllegalArgumentException("invalid formation header");
     }
     int count = input.getInt();
@@ -586,7 +657,7 @@ public final class Formation {
     var rows = readRows(input, count);
     var openings =
         version == ROWS_ONLY_VERSION ? List.<Opening>of() : readOpenings(input, rows, version);
-    var claims = version == CLAIMS_VERSION ? ClaimSection.read(input) : List.<Claim>of();
+    var claims = version >= CLAIMS_VERSION ? ClaimSection.read(input, version) : List.<Claim>of();
     if (input.hasRemaining()) {
       throw new IllegalArgumentException("invalid formation length");
     }
@@ -622,7 +693,7 @@ public final class Formation {
   }
 
   /// Reads the opening section and checks each opening against its row. It ends a version 2 file,
-  /// and the claims follow it in version 3.
+  /// and the claims follow it in versions 3 and 4.
   private static List<Opening> readOpenings(ByteBuffer input, List<Row> rows, int version) {
     int count = input.getInt();
     long bytes = (long) count * OPENING_BYTES;

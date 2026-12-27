@@ -1620,14 +1620,16 @@ AEFM is the formation file that a structure publishes. Its integers are signed a
 big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each
 row holds `x`, `z`, the top Y, the clearance and the face mask. Version 2 adds an opening
 count and, for each opening, `x`, `z`, `fromY` and `toY`. Version 3 keeps both sections,
-where the opening count may be zero, and adds the claims.
+where the opening count may be zero, and adds the claims. Version 4 has the layout of version 3
+and one more kind of claim, for cells that are kept open.
 
 1. A palette count and that many block states. A state is a block ID, a property count and
    each property's name and value in name order. A token is a length byte followed by 1 to
    255 characters from `a` to `z`, `0` to `9` and `_./:-`.
 2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
    and a palette index, then a byte that is 0 for held, 1 for given back, 2 for held and
-   sealing, 3 for owed and 4 for held and a spill. A reader refuses any other byte.
+   sealing, 3 for owed, 4 for held and a spill and, in version 4 alone, 5 for held and kept
+   open. A reader refuses any other byte.
 
 An earthwork takes an owed cell, byte 3, as air. Where the claim's state is half of a two-block
 plant, which is a vanilla plant with `half` set to `lower` or `upper`, it takes the cell as that
@@ -1637,10 +1639,14 @@ are the same for both.
 Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
 state and holding are one claim. The palette holds each state once, in the order the claims
 first use them. Nothing follows the last claim, so one set of claims has one encoding.
-`Formation.Builder` writes version 3 only for a formation with a claim, and otherwise version
-1 or 2 as before. `Formation.decode` reads all three, and `Formation.read` refuses a file that
-holds openings or claims.
-[`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example.
+A version 4 file holds at least one claim with byte 5, and a formation without such a claim is
+never written as version 4, so one set of claims still has one encoding.
+
+`Formation.Builder` writes version 4 only for a formation that keeps a cell open, version 3 only
+for another formation with a claim, and otherwise version 1 or 2 as before. `Formation.decode`
+reads all four, and `Formation.read` refuses a file that holds openings or claims.
+[`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example and
+[`tests/store/formation-v4.hex`](tests/store/formation-v4.hex) a version 4 example.
 
 AEGS is the companion ground file and has its own version. A dependent's ground file from
 `GroundHistory` uses the same layouts with no surveyed columns. AEGS v5 keeps the v4
@@ -1657,7 +1663,7 @@ accepting a solve that writes AEWS v7, AEWS v8 or AEGS v6, keep a backup of the 
 pair and update the Earthworks component used by Engine and Studio. An older component may
 fail to plan an AEWS v7 or v8 payload, or to re-solve and show the saved survey from AEGS
 v6. To return to an older component, restore an accepted pair that it can read. An older
-component cannot read a version 3 formation either.
+component cannot read a version 3 or 4 formation either.
 
 The Engine saves what a solve read of the world in the solved file, and from authoring API
 0.2.10 it writes that record in a shorter form. Files written before are read as before, so this

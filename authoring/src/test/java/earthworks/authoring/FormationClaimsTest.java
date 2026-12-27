@@ -18,19 +18,22 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
-/// Pins version 3 of the formation format, which adds claimed cells of every kind.
+/// Pins versions 3 and 4 of the formation format. Version 3 adds claimed cells, and version 4 the
+/// claims that keep cells open.
 final class FormationClaimsTest {
   private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
   private static final BlockState DIRT = new BlockState("minecraft:dirt", Map.of());
   private static final BlockState STAIRS =
       new BlockState("minecraft:oak_stairs", Map.of("half", "bottom", "facing", "north"));
   private static final BlockState LEAVES = new BlockState("minecraft:oak_leaves", Map.of());
+  private static final BlockState STONE = new BlockState("minecraft:stone", Map.of());
 
   /// One row and opening at (2, 3), stairs held at (-1, 4), and above the row's column one cell of
   /// air given back below five that are held, of which the lower two seal, then owed leaves and a
@@ -44,8 +47,27 @@ final class FormationClaimsTest {
           new Formation.Claim(2, 3, 10, 10, LEAVES, OWED),
           new Formation.Claim(2, 3, 11, 11, AIR, HELD, false, true));
 
+  /// The claims of the version 4 file: those of version 3, two cells kept open above them, and a
+  /// column without a row that keeps two runs open.
+  private static final List<Formation.Claim> KEPT_OPEN_CLAIMS =
+      Stream.concat(
+              FIXTURE_CLAIMS.stream(),
+              Stream.of(
+                  keptOpen(2, 3, 12, 13, AIR),
+                  keptOpen(5, 0, 1, 2, STONE),
+                  keptOpen(5, 0, 6, 7, STONE)))
+          .toList();
+
+  private static Formation.Claim keptOpen(int x, int z, int fromY, int toY, BlockState original) {
+    return new Formation.Claim(x, z, fromY, toY, original, HELD, false, false, true);
+  }
+
   private static byte[] fixture() throws IOException {
-    var text = Files.readString(Path.of("tests/store/formation-v3.hex"));
+    return fixture(3);
+  }
+
+  private static byte[] fixture(int version) throws IOException {
+    var text = Files.readString(Path.of("tests/store/formation-v" + version + ".hex"));
     return HexFormat.of().parseHex(text.replace("\n", ""));
   }
 
@@ -140,6 +162,40 @@ final class FormationClaimsTest {
               .owe(2, 3, 10, 10, LEAVES);
 
       assertArrayEquals(fixture(), written(formation));
+    }
+
+    @Test
+    void committedVersionFourFileReadsItsClaims() throws IOException {
+      var decoded = decode(fixture(4));
+
+      assertEquals(List.of(new Formation.Row(2, 3, 9, 2, 1)), decoded.rows());
+      assertEquals(List.of(new Formation.Opening(2, 3, 5, 7)), decoded.openings());
+      assertEquals(KEPT_OPEN_CLAIMS, decoded.claims());
+    }
+
+    @Test
+    void anyOrderOfTheSameClaimsIsWrittenAsTheVersionFourFile() throws IOException {
+      var formation =
+          Formation.builder()
+              .keepOpen(5, 0, 6, 7)
+              .keepOpen(2, 3, 13, 13)
+              .hold(5, 0, 6, 7, STONE)
+              .hold(5, 0, 1, 2, STONE)
+              .hold(2, 3, 11, 13, AIR)
+              .column(2, 3, 9, 2)
+              .face(2, 3, 9, Formation.Side.WEST)
+              .opening(2, 3, 5, 7)
+              .seal(2, 3, 5, 6)
+              .spill(2, 3, 11, 11)
+              .keepOpen(2, 3, 12, 12)
+              .keepOpen(5, 0, 1, 2)
+              .hold(2, 3, 8, 9, AIR)
+              .giveBack(2, 3, 4, 6, AIR)
+              .hold(2, 3, 5, 7, AIR)
+              .hold(-1, 4, -3, -1, STAIRS)
+              .owe(2, 3, 10, 10, LEAVES);
+
+      assertArrayEquals(fixture(4), written(formation));
     }
 
     @Test
@@ -443,8 +499,8 @@ final class FormationClaimsTest {
     }
 
     @Test
-    void versionFourIsRefused() throws IOException {
-      var bytes = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 2));
+    void versionFiveIsRefused() throws IOException {
+      var bytes = claimsOnly(5, ONE_AIR, new Run(2, 3, 4, 4, 0, 5));
 
       assertEquals("invalid formation header", refused(() -> decode(bytes)));
     }
@@ -594,6 +650,146 @@ final class FormationClaimsTest {
       var reason = refusedRead(ONE_AIR, new Run(2, 3, 4, 4, 0, 4), new Run(2, 3, 5, 5, 0, 4));
 
       assertTrue(reason.contains("must be one claim"), reason);
+    }
+  }
+
+  @Nested
+  class KeptOpen {
+    @Test
+    void aCellKeptOpenIsHoldingFiveInAVersionFourFile() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 4, AIR).keepOpen(2, 3, 4, 4);
+      var expected = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 5));
+
+      assertArrayEquals(expected, written(formation));
+      assertEquals(List.of(keptOpen(2, 3, 4, 4, AIR)), decode(expected).claims());
+    }
+
+    @Test
+    void aVersionFourFileKeepsACellOpen() throws IOException {
+      var without = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 2));
+      var empty = claimsOnly(4, List.of());
+
+      assertEquals("a version 4 formation must keep a cell open", refused(() -> decode(without)));
+      assertEquals("a version 4 formation must hold a claim", refused(() -> decode(empty)));
+    }
+
+    @Test
+    void aVersionFourFileStillRefusesAnUnknownHolding() throws IOException {
+      var bytes = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 6));
+
+      assertEquals(
+          "formation claim at (2, 3), Y 4 has an unknown holding: 6", refused(() -> decode(bytes)));
+    }
+
+    @Test
+    void equalRunsKeptOpenThatTouchAreRefused() throws IOException {
+      var bytes = claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 5), new Run(2, 3, 5, 5, 0, 5));
+
+      assertTrue(refused(() -> decode(bytes)).contains("must be one claim"));
+    }
+
+    @Test
+    void rowsOnlyReadRefusesAVersionFourFile() throws IOException {
+      var bytes = written(Formation.builder().hold(2, 3, 4, 4, AIR).keepOpen(2, 3, 4, 4));
+
+      assertEquals(
+          "formation holds claims; read it with Formation.decode so none is dropped",
+          refused(() -> Formation.read(ByteBuffer.wrap(bytes))));
+    }
+
+    @Test
+    void aCellThatIsAlsoASpillIsASpillInEitherOrder() throws IOException {
+      var openFirst = Formation.builder().hold(2, 3, 4, 4, AIR).keepOpen(2, 3, 4, 4);
+      openFirst.spill(2, 3, 4, 4);
+      var spillFirst = Formation.builder().hold(2, 3, 4, 4, AIR).spill(2, 3, 4, 4);
+      written(spillFirst);
+      spillFirst.keepOpen(2, 3, 4, 4);
+      var writtenOpen = Formation.builder().hold(2, 3, 4, 4, AIR).keepOpen(2, 3, 4, 4);
+      written(writtenOpen);
+      writtenOpen.spill(2, 3, 4, 4);
+
+      var expected = claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 4));
+
+      assertArrayEquals(expected, written(openFirst));
+      assertArrayEquals(expected, written(spillFirst));
+      assertArrayEquals(expected, written(writtenOpen));
+    }
+
+    @Test
+    void aClaimThatIsBothIsASpill() {
+      var both = new Formation.Claim(2, 3, 4, 4, AIR, HELD, false, true, true);
+
+      assertEquals(new Formation.Claim(2, 3, 4, 4, AIR, HELD, false, true), both);
+    }
+
+    @Test
+    void keepingACellOpenAgainOrLaterHoldingItChangesNoByte() throws IOException {
+      var builder = Formation.builder().hold(2, 3, 5, 9, AIR).keepOpen(2, 3, 5, 9);
+      var once = written(builder);
+
+      builder.keepOpen(2, 3, 6, 6).hold(2, 3, 6, 7, AIR).owe(2, 3, 6, 7, AIR);
+
+      assertArrayEquals(once, written(builder));
+    }
+
+    @Test
+    void aRunKeptOpenSplitsTheHoldAroundIt() throws IOException {
+      var formation = Formation.builder().hold(2, 3, 4, 9, AIR).keepOpen(2, 3, 6, 7);
+
+      assertEquals(
+          List.of(
+              new Formation.Claim(2, 3, 4, 5, AIR, HELD),
+              keptOpen(2, 3, 6, 7, AIR),
+              new Formation.Claim(2, 3, 8, 9, AIR, HELD)),
+          decode(written(formation)).claims());
+    }
+
+    @Test
+    void aCellKeptOpenWithoutAHoldIsRefused() {
+      var unheld = Formation.builder().hold(2, 3, 4, 5, AIR).keepOpen(2, 3, 5, 6);
+      var givenBack = Formation.builder().giveBack(2, 3, 4, 4, AIR).keepOpen(2, 3, 4, 4);
+      var alone = Formation.builder().keepOpen(2, 3, 4, 4);
+
+      assertEquals(
+          "formation keep open at (2, 3), Y 6 has no hold; hold each cell kept open",
+          refused(() -> written(unheld)));
+      assertTrue(refused(() -> written(givenBack)).contains("Y 4 has no hold"));
+      assertTrue(refused(() -> written(alone)).contains("Y 4 has no hold"));
+    }
+
+    @Test
+    void aCellCannotSealAndBeKeptOpen() throws IOException {
+      var sealFirst = Formation.builder().hold(2, 3, 4, 9, AIR).seal(2, 3, 4, 6);
+      sealFirst.keepOpen(2, 3, 6, 8);
+      var openFirst = Formation.builder().hold(2, 3, 4, 9, AIR).keepOpen(2, 3, 8, 8);
+      written(openFirst);
+      openFirst.seal(2, 3, 7, 9);
+
+      assertEquals(
+          "formation keep open at (2, 3), Y 6 is sealed; a cell cannot seal and be kept open",
+          refused(() -> written(sealFirst)));
+      assertEquals(
+          "formation keep open at (2, 3), Y 8 is sealed; a cell cannot seal and be kept open",
+          refused(() -> written(openFirst)));
+    }
+
+    @Test
+    void onlyAHeldClaimIsKeptOpenAndItDoesNotSeal() {
+      var givenBack =
+          refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, GIVING_BACK, false, false, true));
+      var sealing = refused(() -> new Formation.Claim(2, 3, 4, 4, AIR, HELD, true, false, true));
+
+      assertEquals("only a held claim can be kept open; got GIVING_BACK", givenBack);
+      assertEquals("a claim cannot both seal and be kept open", sealing);
+    }
+
+    @Test
+    void reversedRunIsRefused() {
+      var builder = Formation.builder();
+
+      var reason = refused(() -> builder.keepOpen(2, 3, 5, 4));
+
+      assertEquals("formation keep open at (2, 3) must not have fromY above toY; got 5, 4", reason);
     }
   }
 }
