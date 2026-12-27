@@ -12,9 +12,10 @@ import org.assemblyengine.extension.api.lowering.LoweringRefusal;
 import org.assemblyengine.extension.api.lowering.Part;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
+import org.assemblyengine.extension.api.space.Position;
 
-/// Reads layered terrain from AEWS v2 to v8. Later layouts add exact cells, openings, restorations
-/// and cell-specific guards on authored writes.
+/// Reads layered terrain from AEWS v2 to v9. Later layouts add exact cells, openings, restorations,
+/// cell-specific guards on authored writes and runs of cells that are kept open.
 final class LayeredSolution {
   private static final long BELOW_WIRE_HEIGHTS = -2147483649L;
   private static final int ALL_CARDINAL_FACES = 15;
@@ -22,6 +23,7 @@ final class LayeredSolution {
   private static final int OPENINGS_VERSION = 4;
   private static final int MIN_COLUMN_BYTES = 24;
   private static final int MATERIAL_RUN_BYTES = 12;
+  private static final int KEPT_OPEN_BYTES = 8;
   private static final BlockState WATER_SOURCE =
       new BlockState("minecraft:water", Map.ofEntries(Map.entry("level", "0")));
   private final Payload file;
@@ -33,6 +35,8 @@ final class LayeredSolution {
   private final SourceGuards sourceGuards;
   // V2 has no exact cell sections, so cuts can be emitted immediately.
   private final ExactCells exact;
+  // The runs that each column keeps open, for the columns that have any. Nothing is written there.
+  private final TreeMap<Long, List<Box>> keptOpen = new TreeMap<>();
 
   LayeredSolution(
       Payload file, Part[] palette, WorkArea area, List<String> natural, List<String> fillOver)
@@ -84,6 +88,10 @@ final class LayeredSolution {
         }
       }
 
+      if (file.version >= Payload.KEPT_OPEN_VERSION) {
+        readKeptOpen(x, z, columnKey, intactY, targetY);
+      }
+
       if (i > 0 && columnKey <= previousKey) {
         throw Payload.corrupt("a layered column" + atColumn(x, z) + " is out of order or repeated");
       }
@@ -107,12 +115,74 @@ final class LayeredSolution {
     return forms;
   }
 
+  /// Reads the runs that one column keeps open, from the bottom up and apart from one another. Each
+  /// lies in the column's cut or fill, clear of its target.
+  private void readKeptOpen(int x, int z, long columnKey, int intactY, int targetY)
+      throws LoweringRefusal {
+    int count = file.count("kept open runs", KEPT_OPEN_BYTES);
+    if (count == 0) return;
+    var runs = new ArrayList<Box>();
+    long previousHigh = BELOW_WIRE_HEIGHTS;
+    for (int i = 0; i < count; i++) {
+      int low = file.readSignedInt("kept open runs");
+      int high = file.readSignedInt("kept open runs");
+      if (low > high
+          || low <= previousHigh + 1
+          || low <= StrictMath.min(intactY, targetY)
+          || high > StrictMath.max(intactY, targetY)
+          || low <= targetY && targetY <= high) {
+        throw Payload.corrupt(
+            "a run kept open from y=" + low + " to y=" + high + " is misplaced" + atColumn(x, z));
+      }
+      previousHigh = high;
+      // Nothing is written here, so a Keep area may hold these cells.
+      runs.add(new Box(new Position(x, low, z), new Position(x, high, z)));
+    }
+    keptOpen.put(columnKey, runs);
+  }
+
+  private boolean isKeptOpen(long columnKey, int low, int high) {
+    List<Box> runs = keptOpen.get(columnKey);
+    if (runs == null) return false;
+    for (Box run : runs) {
+      if (run.min().y() <= high && low <= run.max().y()) return true;
+    }
+    return false;
+  }
+
+  /// The lowest cell from `y` up that fill has to cover: one that is neither in the opening nor
+  /// kept open. An empty opening has its lower end above its upper end.
+  private long firstToFill(long columnKey, long y, int openingFrom, int openingTo) {
+    long next = pastKeptOpen(columnKey, y);
+    if (next >= openingFrom && next <= openingTo) {
+      next = pastKeptOpen(columnKey, (long) openingTo + 1);
+    }
+    return next;
+  }
+
+  private long pastKeptOpen(long columnKey, long y) {
+    List<Box> runs = keptOpen.get(columnKey);
+    if (runs == null) return y;
+    long next = y;
+    for (Box run : runs) {
+      if (run.min().y() <= next && next <= run.max().y()) next = run.max().y() + 1;
+    }
+    return next;
+  }
+
+  /// A cut takes its whole height, so a Keep area refuses it as one box. Where the column keeps
+  /// cells open, only the pieces around them are checked, as they are emitted.
+  private Box cutBox(long columnKey, int x, int z, int low, int high) throws LoweringRefusal {
+    if (keptOpen.get(columnKey) == null) return area.checkedBox(x, z, low, high);
+    return new Box(new Position(x, low, z), new Position(x, high, z));
+  }
+
   /// V3 defers cut emission until exact placements have claimed any cells they replace.
   private void readColumnWrites(
       int x, int z, long columnKey, int intactY, int targetY, int openingFrom, int openingTo)
       throws LoweringRefusal {
     if (intactY > targetY) {
-      Box cut = area.checkedBox(x, z, targetY + 1, intactY);
+      Box cut = cutBox(columnKey, x, z, targetY + 1, intactY);
       if (exact == null) {
         forms.add(new Form.Removal(cut, natural));
       } else {
@@ -123,7 +193,8 @@ final class LayeredSolution {
   }
 
   /// Checks sorted, disjoint runs bounded by the target height and emits their materials. No run
-  /// enters the opening, and the opening is the only gap that fill may leave above intact ground.
+  /// enters the opening or a run kept open, and these are the only gaps that fill may leave above
+  /// intact ground.
   private void readMaterialRuns(
       int x, int z, long columnKey, int intactY, int targetY, int openingFrom, int openingTo)
       throws LoweringRefusal {
@@ -166,9 +237,13 @@ final class LayeredSolution {
                 + openingTo
                 + atColumn(x, z));
       }
-      boolean coversOpening =
-          hasOpening && openingFrom <= highestBackedY + 1 && low == (long) openingTo + 1;
-      if (low > highestBackedY + 1 && !coversOpening) throw fillGap(x, z, highestBackedY + 1);
+      if (isKeptOpen(columnKey, low, high)) {
+        throw Payload.corrupt(
+            "a material run from y=" + low + " to y=" + high + " is kept open" + atColumn(x, z));
+      }
+      if (low > firstToFill(columnKey, highestBackedY + 1, openingFrom, openingTo)) {
+        throw fillGap(x, z, highestBackedY + 1);
+      }
       previousHigh = high;
       highestBackedY = StrictMath.max(highestBackedY, high);
 
@@ -179,8 +254,27 @@ final class LayeredSolution {
     if (highestBackedY < targetY) throw fillGap(x, z, highestBackedY + 1);
   }
 
+  /// Emits one piece of a cut, leaving out the cells that its column keeps open.
   private void emitCut(Box box) throws LoweringRefusal {
-    emit(box, null, natural, true);
+    int x = (int) box.min().x();
+    int z = (int) box.min().z();
+    List<Box> runs = keptOpen.get(Terrain.key(x, z));
+    if (runs == null) {
+      emit(box, null, natural, true);
+      return;
+    }
+    long next = box.min().y();
+    for (Box run : runs) {
+      if (run.max().y() < next || run.min().y() > box.max().y()) continue;
+      if (next < run.min().y()) {
+        var below = area.checkedBox(x, z, (int) next, (int) run.min().y() - 1);
+        emit(below, null, natural, true);
+      }
+      next = run.max().y() + 1;
+    }
+    if (next <= box.max().y()) {
+      emit(area.checkedBox(x, z, (int) next, (int) box.max().y()), null, natural, true);
+    }
   }
 
   /// Splits an authored interval around each source guard while keeping its target and ordinary
@@ -385,6 +479,7 @@ final class LayeredSolution {
         previousKey = key;
         previousY = y;
         Box cell = solution.area.checkedBox(x, z, y, y);
+        requireNotKeptOpen(key, x, z, y, "a restoration");
         if (containsHeight(remainingCuts.get(key), y)) {
           throw Payload.corrupt(
               "a restoration overlaps a ground cut" + atColumn(x, z) + ", y=" + y);
@@ -437,6 +532,7 @@ final class LayeredSolution {
         previousY = y;
 
         Box cell = solution.area.checkedBox(x, z, y, y);
+        requireNotKeptOpen(columnKey, x, z, y, label);
         occupy(
             columnKey,
             cell,
@@ -450,6 +546,13 @@ final class LayeredSolution {
       }
     }
 
+    private void requireNotKeptOpen(long columnKey, int x, int z, int y, String section)
+        throws LoweringRefusal {
+      if (solution.isKeptOpen(columnKey, y, y)) {
+        throw Payload.corrupt(section + " enters cells kept open" + atColumn(x, z) + ", y=" + y);
+      }
+    }
+
     /// A placement inside excavation consumes one cut cell. A redundant removal there is corrupt.
     private void splitCut(long columnKey, int x, int z, int y, int section) throws LoweringRefusal {
       Box cut = remainingCuts.get(columnKey);
@@ -460,7 +563,7 @@ final class LayeredSolution {
       }
 
       if (y > cut.min().y()) {
-        var lower = solution.area.checkedBox(x, z, (int) cut.min().y(), y - 1);
+        var lower = solution.cutBox(columnKey, x, z, (int) cut.min().y(), y - 1);
         if (solution.file.version >= Payload.RESTORATIONS_VERSION) {
           occupy(columnKey, lower, "a ground cut");
         }
@@ -470,7 +573,7 @@ final class LayeredSolution {
       if (y == cut.max().y()) {
         remainingCuts.put(columnKey, null);
       } else {
-        remainingCuts.put(columnKey, solution.area.checkedBox(x, z, y + 1, (int) cut.max().y()));
+        remainingCuts.put(columnKey, solution.cutBox(columnKey, x, z, y + 1, (int) cut.max().y()));
       }
     }
   }

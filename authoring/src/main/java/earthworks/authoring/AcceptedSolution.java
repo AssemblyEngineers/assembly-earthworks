@@ -4,6 +4,7 @@ import static earthworks.authoring.SolvedWriter.AEWS_MAGIC;
 import static earthworks.authoring.SolvedWriter.DIGEST_BYTES;
 import static earthworks.authoring.SolvedWriter.LAYERED_CLAIM_GUARDS_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_EXACT_VERSION;
+import static earthworks.authoring.SolvedWriter.LAYERED_KEPT_OPEN_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_OPENINGS_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_PLANTING_GUARDS_VERSION;
 import static earthworks.authoring.SolvedWriter.LAYERED_RESTORATIONS_VERSION;
@@ -53,7 +54,7 @@ final class AcceptedSolution {
     if (data.getInt() != AEWS_MAGIC) return false;
 
     int version = Byte.toUnsignedInt(data.get());
-    return version >= UNIFORM_VERSION && version <= LAYERED_CLAIM_GUARDS_VERSION;
+    return version >= UNIFORM_VERSION && version <= LAYERED_KEPT_OPEN_VERSION;
   }
 
   /// Releases legacy no-ops before the survey can substitute any of their saved originals. A cell
@@ -116,7 +117,7 @@ final class AcceptedSolution {
     try {
       if (data.getInt() != AEWS_MAGIC) throw invalid("unknown header");
       int version = Byte.toUnsignedInt(data.get());
-      if (version < UNIFORM_VERSION || version > LAYERED_CLAIM_GUARDS_VERSION) {
+      if (version < UNIFORM_VERSION || version > LAYERED_KEPT_OPEN_VERSION) {
         throw invalid("unknown version " + version);
       }
       skip(data, 1, DIGEST_BYTES);
@@ -241,10 +242,10 @@ final class AcceptedSolution {
       } else {
         data.getInt(); // Face mask
         if (target < intact) {
-          footprint.claim(key, target + 1, intact);
           if (version >= LAYERED_EXACT_VERSION) parsed.cuts.put(key, new Cut(target + 1, intact));
         }
         if (hasOpenings) readOpening(data);
+        claimCut(data, version, footprint, key, new Cut(target + 1, intact));
         readRuns(data, palette, footprint, key);
       }
     }
@@ -258,6 +259,26 @@ final class AcceptedSolution {
       int high = data.getInt();
       if (low > high) throw invalid("reversed opening");
     }
+  }
+
+  /// Claims a column's cut, where it has one, apart from the gaps that a version 9 column keeps
+  /// open. The cut writes nothing there. A gap in the fill lies above the cut's range.
+  private static void claimCut(
+      ByteBuffer data, int version, AcceptedFootprint footprint, long key, Cut cut) {
+    long next = cut.low;
+    int gaps = version >= LAYERED_KEPT_OPEN_VERSION ? count(data, 2 * WORD) : 0;
+    long previousHigh = (long) Integer.MIN_VALUE - 1;
+    for (; gaps > 0; gaps--) {
+      int low = data.getInt();
+      int high = data.getInt();
+      if (low > high || low <= previousHigh) throw invalid("kept open gaps are out of order");
+      previousHigh = high;
+      if (next <= cut.high && low > next) {
+        footprint.claim(key, (int) next, Math.min(low - 1, cut.high));
+      }
+      next = Math.max(next, (long) high + 1);
+    }
+    if (next <= cut.high) footprint.claim(key, (int) next, cut.high);
   }
 
   private static void readRuns(

@@ -345,6 +345,87 @@ final class LowererTest {
     assertEquals(List.of(solid(0, 0, 1, 3, DIRT)), forms);
   }
 
+  /// A fill leaves out its gap, and a cut passes over each of its gaps.
+  @Test
+  void versionNineWritesNothingInAGap() throws IOException, LoweringRefusal {
+    var filled = new WireColumn(0, 0, 0, 9, NO_FACES, List.of(dirtRun(1, 2), dirtRun(5, 9)));
+    var cut = new WireColumn(3, 0, 9, 2, NO_FACES, List.of());
+    Element solved = SITE.element(versionNine(gaps(filled, 3, 4), gaps(cut, 4, 5, 8, 8)));
+
+    List<Form> forms = terrain.lower(solved);
+
+    assertEquals(5, forms.size());
+    assertEquals(solid(0, 0, 1, 2, DIRT), forms.get(0));
+    assertEquals(solid(0, 0, 5, 9, DIRT), forms.get(1));
+    assertNaturalCut(forms.get(2), columnBox(3, 0, 3, 3));
+    assertNaturalCut(forms.get(3), columnBox(3, 0, 6, 7));
+    assertNaturalCut(forms.get(4), columnBox(3, 0, 9, 9));
+  }
+
+  @Test
+  void versionNineFillsAroundAGapAndAnOpeningThatMeet() throws IOException, LoweringRefusal {
+    var column = new WireColumn(0, 0, 0, 9, NO_FACES, List.of(dirtRun(8, 9)));
+    var row = new GappedColumn(OpenedColumn.opening(column, 3, 5), 1, 2, 6, 7);
+
+    List<Form> forms = terrain.lower(SITE.element(versionNine(row)));
+
+    assertEquals(List.of(solid(0, 0, 8, 9, DIRT)), forms);
+  }
+
+  @Test
+  void versionNineRefusesAMisplacedGapOrAWriteInOne() throws IOException {
+    var filled = new WireColumn(0, 0, 0, 9, NO_FACES, List.of(dirtRun(1, 2), dirtRun(5, 9)));
+    var cut = new WireColumn(0, 0, 9, 2, NO_FACES, List.of());
+
+    assertRefused("is kept open", versionNine(gaps(filled, 2, 4)));
+    assertRefused("is kept open", versionNine(gaps(filled, 3, 5)));
+    assertRefused("fill leaves a gap", versionNine(gaps(filled, 3, 3)));
+    assertRefused("is misplaced", versionNine(gaps(filled, 3, 9)));
+    assertRefused("is misplaced", versionNine(gaps(filled, 0, 4)));
+    assertRefused("is misplaced", versionNine(gaps(cut, 2, 4)));
+    assertRefused("is misplaced", versionNine(gaps(cut, 4, 10)));
+    assertRefused("is misplaced", versionNine(gaps(cut, 5, 4)));
+    assertRefused("is misplaced", versionNine(gaps(cut, 4, 5, 6, 7)));
+    assertRefused("is misplaced", versionNine(gaps(cut, 6, 7, 4, 4)));
+    assertRefused(
+        "enters cells kept open",
+        versionNine(ExactEdits.place(dirtCell(0, 0, 5)), gaps(cut, 5, 5)));
+    assertRefused(
+        "enters cells kept open",
+        versionNine(ExactEdits.remove(dirtCell(0, 0, 5)), gaps(cut, 5, 5)));
+  }
+
+  private void assertRefused(String reason, byte[] payload) {
+    var refusal = assertThrows(LoweringRefusal.class, () -> terrain.lower(SITE.element(payload)));
+    assertTrue(refusal.getMessage().contains(reason), refusal::getMessage);
+  }
+
+  private static GappedColumn gaps(WireColumn column, int... bounds) {
+    return new GappedColumn(OpenedColumn.none(column), bounds);
+  }
+
+  /// The v9 wire is the v8 wire, here with no guards or restorations, with the gaps of each column
+  /// after its opening.
+  private static byte[] versionNine(ExactEdits edits, GappedColumn... rows) throws IOException {
+    var bytes = new ByteArrayOutputStream();
+    var data = new DataOutputStream(bytes);
+    writeLayeredHeader(data, 9);
+    data.writeInt(0);
+    data.writeInt(rows.length);
+    for (GappedColumn row : rows) {
+      row.writeTo(data);
+    }
+
+    writeExactSection(data, edits.removals());
+    writeExactSection(data, edits.placements());
+    data.writeInt(0);
+    return appendChecksum(bytes, data);
+  }
+
+  private static byte[] versionNine(GappedColumn... rows) throws IOException {
+    return versionNine(ExactEdits.NONE, rows);
+  }
+
   /// Each malformed case builds its own bytes before calling the real lowerer.
   @ParameterizedTest(name = "{0}")
   @MethodSource({
@@ -505,7 +586,7 @@ final class LowererTest {
             () -> versionFour(new OpenedColumn(base, 2, 3, 5), ExactEdits.NONE),
             "Saved solution is damaged: a column opening count of 2 at x=0, z=0."),
         new MalformedPayload(
-            "v9 is not supported", () -> versionWithNumber(9, FILL), "stale_solution"),
+            "v10 is not supported", () -> versionWithNumber(10, FILL), "stale_solution"),
         new MalformedPayload(
             "v0 is not supported", () -> versionWithNumber(0, FILL), "stale_solution"));
   }
@@ -930,6 +1011,33 @@ final class LowererTest {
         data.writeInt(fromY);
         data.writeInt(toY);
       }
+      data.writeInt(column.runs().size());
+
+      for (WireRun run : column.runs()) {
+        data.writeInt(run.lowY());
+        data.writeInt(run.highY());
+        data.writeInt(run.paletteIndex());
+      }
+    }
+  }
+
+  /// A v9 column exactly as serialized: a v4 column with its gaps' count and bounds after the
+  /// opening.
+  private record GappedColumn(OpenedColumn row, int... bounds) {
+    void writeTo(DataOutputStream data) throws IOException {
+      var column = row.column();
+      data.writeInt(column.x());
+      data.writeInt(column.z());
+      data.writeInt(column.intactY());
+      data.writeInt(column.targetY());
+      data.writeInt(column.faceMask());
+      data.writeInt(row.count());
+      if (row.count() > 0) {
+        data.writeInt(row.fromY());
+        data.writeInt(row.toY());
+      }
+      data.writeInt(bounds.length / 2);
+      for (int bound : bounds) data.writeInt(bound);
       data.writeInt(column.runs().size());
 
       for (WireRun run : column.runs()) {

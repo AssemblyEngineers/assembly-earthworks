@@ -1616,6 +1616,14 @@ from water that is not a source. Earthworks writes it for a write at a cell that
 giving back, and for a cut that removes a plant other than a log or leaf that it replanted, such
 as grass or a flower.
 
+AEWS v9 is AEWS v8 with the gaps that a column keeps open. Each column holds, after its opening,
+a count and that many `fromY`, `toY` pairs, from the bottom up and apart from one another. A gap
+lies in the column's cut or fill, above the lower of its intact and target Y and no higher than
+the higher of them, and never holds the target. No material run, exact edit or restoration enters
+a gap, the cut passes over it, and fill may leave it. A Keep area that holds only cells of a gap
+refuses nothing. Earthworks writes v9 only for a solve with such a gap, which takes a structure
+that keeps cells open.
+
 AEFM is the formation file that a structure publishes. Its integers are signed and
 big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row count, and each
 row holds `x`, `z`, the top Y, the clearance and the face mask. Version 2 adds an opening
@@ -1659,9 +1667,9 @@ evidence, and v5 when exact targets or witnesses suffice. The ground file pairs 
 the AEWS payload by digest, independently of either version number.
 
 Existing supported pairs can be opened directly after upgrading Earthworks. Before
-accepting a solve that writes AEWS v7, AEWS v8 or AEGS v6, keep a backup of the matching
+accepting a solve that writes AEWS v7, v8 or v9, or AEGS v6, keep a backup of the matching
 pair and update the Earthworks component used by Engine and Studio. An older component may
-fail to plan an AEWS v7 or v8 payload, or to re-solve and show the saved survey from AEGS
+fail to plan an AEWS v7, v8 or v9 payload, or to re-solve and show the saved survey from AEGS
 v6. To return to an older component, restore an accepted pair that it can read. An older
 component cannot read a version 3 or 4 formation either.
 

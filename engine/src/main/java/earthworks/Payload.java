@@ -13,6 +13,7 @@ final class Payload {
   static final int SOURCE_GUARDS_VERSION = 6;
   static final int PLANTING_GUARDS_VERSION = 7;
   static final int CLAIM_GUARDS_VERSION = 8;
+  static final int KEPT_OPEN_VERSION = 9;
   private static final int MAGIC = 0x41455753;
   private static final int DIGEST_BYTES = 32;
   private static final int CRC_POLYNOMIAL = 0xedb88320;
@@ -42,7 +43,7 @@ final class Payload {
 
     int magic = readSignedInt("header magic");
     version = readUnsignedOctet("header version");
-    if (magic != MAGIC || version < 1 || version > CLAIM_GUARDS_VERSION) throw stale();
+    if (magic != MAGIC || version < 1 || version > KEPT_OPEN_VERSION) throw stale();
   }
 
   /// CRC-32 is reflected and complemented; the registry does not expose a CRC library to lowerers.

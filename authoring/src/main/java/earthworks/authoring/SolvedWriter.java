@@ -28,6 +28,7 @@ public final class SolvedWriter {
   static final int LAYERED_SOURCE_GUARDS_VERSION = 6;
   static final int LAYERED_PLANTING_GUARDS_VERSION = 7;
   static final int LAYERED_CLAIM_GUARDS_VERSION = 8;
+  static final int LAYERED_KEPT_OPEN_VERSION = 9;
   static final int DIGEST_BYTES = 32;
   static final int MAX_TOKEN_BYTES = 255;
 
@@ -113,11 +114,17 @@ public final class SolvedWriter {
   /// Describes one inclusive, uniform material interval.
   record Run(int low, int high, BlockState material) {}
 
+  /// One inclusive interval of a column's cut or fill that is left empty, since a structure keeps
+  /// it open.
+  record Gap(int low, int high) {}
+
   /// Captures the intact and target top Y and the face breaks of a layer-aware column.
   ///
   /// Runs are strictly ordered by increasing lower Y and do not overlap. An opening is the
   /// inclusive band `openingFromY` through `openingToY` that no run touches and that fill need not
-  /// cover; a band whose lower end is above its upper end is empty.
+  /// cover; a band whose lower end is above its upper end is empty. The kept open gaps are ordered
+  /// the same way and apart from one another, and lie in the cut or the fill, clear of the target.
+  /// No run enters one and the cut passes over it.
   record Layered(
       int x,
       int z,
@@ -126,12 +133,27 @@ public final class SolvedWriter {
       int faceMask,
       int openingFromY,
       int openingToY,
-      List<Run> runs) {
+      List<Run> runs,
+      List<Gap> keptOpen) {
     private static final int EMPTY_FROM = 1;
     private static final int EMPTY_TO = 0;
 
     Layered {
       runs = List.copyOf(runs);
+      keptOpen = List.copyOf(keptOpen);
+    }
+
+    /// Describes a column that keeps no cell open.
+    Layered(
+        int x,
+        int z,
+        int intactY,
+        int targetY,
+        int faceMask,
+        int openingFromY,
+        int openingToY,
+        List<Run> runs) {
+      this(x, z, intactY, targetY, faceMask, openingFromY, openingToY, runs, List.of());
     }
 
     /// Describes a column without an opening.
@@ -141,6 +163,16 @@ public final class SolvedWriter {
 
     boolean hasOpening() {
       return openingFromY <= openingToY;
+    }
+
+    /// Whether this column leaves the cell at `y` empty for a structure.
+    boolean keepsOpen(long y) {
+      return keptOpen.stream().anyMatch(gap -> gap.low() <= y && y <= gap.high());
+    }
+
+    /// The same column with these gaps kept open.
+    Layered keeping(List<Gap> gaps) {
+      return new Layered(x, z, intactY, targetY, faceMask, openingFromY, openingToY, runs, gaps);
     }
   }
 
@@ -158,7 +190,8 @@ public final class SolvedWriter {
 
   /// V6 inserts sorted source guards after the palette. V7 keeps that layout and admits a verified
   /// planting state only as the predecessor of a cut. V8 keeps it too and admits any state as the
-  /// predecessor of any write, for the cells a structure gives back.
+  /// predecessor of any write, for the cells a structure gives back. V9 is V8 with the gaps that
+  /// each column keeps open.
   static void layered(
       OutputStream output,
       Element captured,
@@ -201,7 +234,7 @@ public final class SolvedWriter {
     if (version >= LAYERED_SOURCE_GUARDS_VERSION) {
       writeSourceGuards(data, guarded, palette);
     }
-    writeLayeredColumns(data, rows, palette, version >= LAYERED_OPENINGS_VERSION);
+    writeLayeredColumns(data, rows, palette, version);
     writePlacements(data, removals, palette);
     writePlacements(data, additions, palette);
     if (version >= LAYERED_RESTORATIONS_VERSION) {
@@ -213,6 +246,9 @@ public final class SolvedWriter {
   /// Retains earlier layouts whenever they can represent every operation.
   private static int layeredVersion(
       List<Layered> rows, List<Restoration> restorations, List<SourceGuard> guards) {
+    if (rows.stream().anyMatch(row -> !row.keptOpen().isEmpty())) {
+      return LAYERED_KEPT_OPEN_VERSION;
+    }
     if (guards.stream().anyMatch(SolvedWriter::needsAnyPredecessor)) {
       return LAYERED_CLAIM_GUARDS_VERSION;
     }
@@ -245,10 +281,10 @@ public final class SolvedWriter {
     }
   }
 
-  /// Emits material runs in their column order, after the column bounds, grade faces and, in
-  /// version 4, the opening.
+  /// Emits material runs in their column order, after the column bounds, grade faces and, from
+  /// version 4, the opening, followed from version 9 by the gaps kept open.
   private static void writeLayeredColumns(
-      DataOutput data, List<Layered> rows, Map<BlockState, Integer> palette, boolean withOpenings)
+      DataOutput data, List<Layered> rows, Map<BlockState, Integer> palette, int version)
       throws IOException {
     data.writeInt(rows.size());
     for (var column : rows) {
@@ -257,11 +293,18 @@ public final class SolvedWriter {
       data.writeInt(column.intactY);
       data.writeInt(column.targetY);
       data.writeInt(column.faceMask);
-      if (withOpenings) {
+      if (version >= LAYERED_OPENINGS_VERSION) {
         data.writeInt(column.hasOpening() ? 1 : 0);
         if (column.hasOpening()) {
           data.writeInt(column.openingFromY);
           data.writeInt(column.openingToY);
+        }
+      }
+      if (version >= LAYERED_KEPT_OPEN_VERSION) {
+        data.writeInt(column.keptOpen.size());
+        for (var gap : column.keptOpen) {
+          data.writeInt(gap.low);
+          data.writeInt(gap.high);
         }
       }
       data.writeInt(column.runs.size());

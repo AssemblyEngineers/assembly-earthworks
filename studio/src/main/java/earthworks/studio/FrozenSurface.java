@@ -38,24 +38,43 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
   }
 
   /// Intact and target heights are inclusive top solid Y. An opening ends below the target cell.
-  record Column(int x, int z, int intact, int target, Optional<Band> opening) {
+  /// The kept open bands are cells that the solve leaves to a structure, from the bottom up.
+  record Column(int x, int z, int intact, int target, Optional<Band> opening, List<Band> keptOpen) {
     Column(int x, int z, int intact, int target) {
       this(x, z, intact, target, Optional.empty());
+    }
+
+    Column(int x, int z, int intact, int target, Optional<Band> opening) {
+      this(x, z, intact, target, opening, List.of());
     }
 
     boolean cutting() {
       return intact > target;
     }
 
-    /// The opening can clip the bottom of the fill or split it in two. Cuts lie above it.
+    /// The opening can clip the bottom of the fill or split it in two, and cuts lie above it. A
+    /// kept open band splits either.
     List<Band> displacement() {
       if (intact == target) return List.of();
       long from = (long) Math.min(intact, target) + 1;
       long to = (long) Math.max(intact, target) + 1;
-      var gap = opening.orElse(null);
-      if (gap == null || gap.to() <= from) return List.of(new Band(from, to));
-      var above = new Band(gap.to(), to);
-      return gap.from() <= from ? List.of(above) : List.of(new Band(from, gap.from()), above);
+      var bands = List.of(new Band(from, to));
+      if (opening.isPresent()) bands = without(bands, opening.get());
+      for (var gap : keptOpen) bands = without(bands, gap);
+      return bands;
+    }
+
+    private static List<Band> without(List<Band> bands, Band gap) {
+      var rest = new ArrayList<Band>(bands.size() + 1);
+      for (var band : bands) {
+        if (gap.to() <= band.from() || gap.from() >= band.to()) {
+          rest.add(band);
+          continue;
+        }
+        if (gap.from() > band.from()) rest.add(new Band(band.from(), gap.from()));
+        if (gap.to() < band.to()) rest.add(new Band(gap.to(), band.to()));
+      }
+      return rest;
     }
   }
 
@@ -76,7 +95,8 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
     LAYERED_WITH_VEGETATION(6),
     LAYERED_WITH_OPENINGS(7),
     LAYERED_WITH_RESTORATIONS(7),
-    LAYERED_WITH_SOURCE_GUARDS(7);
+    LAYERED_WITH_SOURCE_GUARDS(7),
+    LAYERED_WITH_KEPT_OPEN(8);
     final int columnBytes;
 
     Layout(int columnWords) {
@@ -88,12 +108,16 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
     }
 
     private boolean hasRestorations() {
-      return this == LAYERED_WITH_RESTORATIONS || this == LAYERED_WITH_SOURCE_GUARDS;
+      return this == LAYERED_WITH_RESTORATIONS || hasSourceGuards();
+    }
+
+    private boolean hasSourceGuards() {
+      return this == LAYERED_WITH_SOURCE_GUARDS || this == LAYERED_WITH_KEPT_OPEN;
     }
 
     /// Guard refinements leave the authored footprint unchanged.
     void readSourceGuards(ByteBuffer input, int paletteSize) throws IOException {
-      if (this == LAYERED_WITH_SOURCE_GUARDS) CellLocations.read(input, 1, paletteSize);
+      if (hasSourceGuards()) CellLocations.read(input, 1, paletteSize);
     }
 
     ExactEdits exactEdits(ByteBuffer input, int paletteSize) throws IOException {
@@ -114,6 +138,7 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
         case 4 -> LAYERED_WITH_OPENINGS;
         case 5 -> LAYERED_WITH_RESTORATIONS;
         case 6, 7, 8 -> LAYERED_WITH_SOURCE_GUARDS;
+        case 9 -> LAYERED_WITH_KEPT_OPEN;
         default ->
             throw new IOException("Unsupported Earthworks solution version " + version + ".");
       };
@@ -203,8 +228,23 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
     int target = input.getInt();
     input.getInt(); // Palette index in v1, face mask in layered layouts.
     Optional<Band> opening = layout.hasOpenings() ? readOpening(input, target) : Optional.empty();
+    List<Band> keptOpen = layout == Layout.LAYERED_WITH_KEPT_OPEN ? readKeptOpen(input) : List.of();
     if (layout != Layout.UNIFORM) skip(input, input.getInt(), MATERIAL_INTERVAL_BYTES);
-    return new Column(x, z, intact, target, opening);
+    return new Column(x, z, intact, target, opening, keptOpen);
+  }
+
+  private static List<Band> readKeptOpen(ByteBuffer input) throws IOException {
+    int count = count(input, 2 * Integer.BYTES);
+    var bands = new ArrayList<Band>(count);
+    for (int i = 0; i < count; i++) {
+      int from = input.getInt();
+      int through = input.getInt();
+      if (from > through || !bands.isEmpty() && from <= bands.getLast().to()) {
+        throw new IOException("Invalid kept open bounds in the solved file.");
+      }
+      bands.add(new Band(from, (long) through + 1));
+    }
+    return Collections.unmodifiableList(bands);
   }
 
   /// An opening spans at least two cells and leaves the target cell solid.
