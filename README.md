@@ -531,14 +531,20 @@ The earthwork that fits the formation treats them as follows.
   earthwork then puts it back.
 - It keeps its ordinary writes at held cells. Where the structure's blocks win them, the plan
   skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
-- It lays no soil right under a held cell. In the three cells below it, natural ground that the
-  earthwork would not remove keeps its block, as far up as only ground lies between. The structure
-  bears on that ground and finds the same when it is solved again. Sand, red sand and gravel
-  are not kept where the cell below is opened, is a spill or holds no solid ground, since they
-  would fall: the profile is laid there as anywhere else. Where soil that the earthwork laid
-  earlier stands there in place of the first ground, the earthwork lays the soil of its new
-  profile, not its earlier soil. A claim does not say what the structure puts in a held cell, so
-  one that it keeps as air counts too. Cells given back or owed do not count.
+- It lays no soil right under a held cell that the structure puts a block in. In the three cells
+  below it, natural ground that the earthwork would not remove keeps its block, as far up as only
+  ground lies between. The structure bears on that ground and finds the same when it is solved
+  again. Sand, red sand and gravel are not kept where the cell below is opened, is a spill or
+  holds no solid ground, since they would fall: the profile is laid there as anywhere else. Where
+  soil that the earthwork laid earlier stands there in place of the first ground, the earthwork
+  lays the soil of its new profile, not its earlier soil.
+- A held cell that the structure only clears, keeps open or spills from bears on nothing, so the
+  profile is laid under it as anywhere else. A cell that one formation clears and another holds
+  is not cleared. Cells given back or owed bear on nothing either.
+- A cell that the structure gives back or owes, under a held cell that bears on it, gets its
+  first ground again. The structure's old block still stands there, so the earthwork writes the
+  ground itself, and the next solve plans nothing there. This applies where the earthwork has the
+  cell's first ground on record.
 - At a cell being given back it guards its write against the block that stands there, even air
   or the block it writes, so the same plan replaces it with the earthwork's ground and the
   structure's restoration does not take the cell.
@@ -603,8 +609,10 @@ history.addClaimsTo(formation);
 ```
 
 A structure with another record of the ground calls `Formation.Builder.hold` for the cells
-it writes, `giveBack` for the cells it vacates and `owe` for those that it leaves empty while
-it owes them a block.
+where it puts a block, `clear` for the cells that it holds as air, `giveBack` for the cells it
+vacates and `owe` for those that it leaves empty while it owes them a block. `addClaimsTo` uses
+`clear` for every write of air. A structure that publishes the claims of another formation again
+has to carry `Claim.cleared` over, or its cleared cells are held like any other.
 
 Restorations must be yielding. A cell given back is written twice in one plan: your
 restoration puts the original there and the earthwork puts its ground. Emit each restoration
@@ -788,8 +796,8 @@ The earthwork that fits the formation treats a kept cell as follows.
   leave, and a kept cell does not.
 
 A kept cell is held, so [its fitted height gives way](#two-structures-at-one-column) to a higher
-one as for any other block, and the ground below it
-[stays as surveyed](#claim-the-cells-a-structure-holds).
+one as for any other block. It bears on nothing, so
+[the ground below it](#claim-the-cells-a-structure-holds) takes the soil profile.
 
 Soil that the earthwork laid in a cell before it was kept open is left to the structure's plan to
 clear. The earthwork keeps the original ground on record and puts nothing back while the claim
@@ -799,12 +807,13 @@ or restores the original.
 
 The structure's author owes that every kept cell gets the air or the water that the design says it
 holds, and that the structure's blocks around the cells hold back what they have to.
-`GroundHistory.addClaimsTo` keeps no cell open, so call `keepOpen` for those. A claim has no effect
+`GroundHistory.addClaimsTo` keeps no cell open, so call `keepOpen` for those. Clearing a cell
+with `clear` does not keep earth out of it. A claim has no effect
 outside the `areas`, except at a cell that the earthwork's saved ground writes.
 
-A formation that keeps a cell open has file version 4, so an older Earthworks refuses it. Where a
-kept cell lies in an earthwork's cut or fill, the earthwork's solution has
-[payload version 9](#saved-formats-and-recovery). The road fixture's
+A formation that keeps a cell open or clears one has file version 4, so an older Earthworks refuses
+it. Where a kept cell lies in an earthwork's cut or fill, the earthwork's solution has [payload
+version 9](#saved-formats-and-recovery). The road fixture's
 [tunnel](tests/road/authoring/src/main/java/fixture/road/authoring/Road.java) marks its passage
 this way, and `planTest` builds, moves and removes it in the real runtime.
 
@@ -1680,7 +1689,7 @@ big-endian. It starts with the ASCII bytes `AEFM`, a version byte and a row coun
 row holds `x`, `z`, the top Y, the clearance and the face mask. Version 2 adds an opening
 count and, for each opening, `x`, `z`, `fromY` and `toY`. Version 3 keeps both sections,
 where the opening count may be zero, and adds the claims. Version 4 has the layout of version 3
-and one more kind of claim, for cells that are kept open.
+and two more kinds of claim, for cells that are kept open and for cells that are cleared.
 
 1. A palette count and that many block states. A state is a block ID, a property count and
    each property's name and value in name order. A token is a length byte followed by 1 to
@@ -1688,7 +1697,7 @@ and one more kind of claim, for cells that are kept open.
 2. A claim count of at least one, and that many claims. Each holds `x`, `z`, `fromY`, `toY`
    and a palette index, then a byte that is 0 for held, 1 for given back, 2 for held and
    sealing, 3 for owed, 4 for held and a spill and, in version 4 alone, 5 for held and kept
-   open. A reader refuses any other byte.
+   open and 6 for held and cleared. A reader refuses any other byte.
 
 An earthwork takes an owed cell, byte 3, as air. Where the claim's state is half of a two-block
 plant, which is a vanilla plant with `half` set to `lower` or `upper`, it takes the cell as that
@@ -1698,12 +1707,13 @@ are the same for both.
 Claims are sorted by `(x, z, fromY)` and do not overlap, and touching runs with the same
 state and holding are one claim. The palette holds each state once, in the order the claims
 first use them. Nothing follows the last claim, so one set of claims has one encoding.
-A version 4 file holds at least one claim with byte 5, and a formation without such a claim is
-never written as version 4, so one set of claims still has one encoding.
+A version 4 file holds at least one claim with byte 5 or 6, and a formation without such a claim
+is never written as version 4, so one set of claims still has one encoding.
 
-`Formation.Builder` writes version 4 only for a formation that keeps a cell open, version 3 only
-for another formation with a claim, and otherwise version 1 or 2 as before. `Formation.decode`
-reads all four, and `Formation.read` refuses a file that holds openings or claims.
+`Formation.Builder` writes version 4 only for a formation that keeps a cell open or clears one,
+version 3 only for another formation with a claim, and otherwise version 1 or 2 as before.
+`Formation.decode` reads all four, and `Formation.read` refuses a file that holds openings or
+claims.
 [`tests/store/formation-v3.hex`](tests/store/formation-v3.hex) is a version 3 example and
 [`tests/store/formation-v4.hex`](tests/store/formation-v4.hex) a version 4 example.
 
