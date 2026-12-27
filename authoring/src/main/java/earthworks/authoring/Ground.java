@@ -691,16 +691,32 @@ final class Ground implements HistoryRules, Forest.Blocks {
   /// structure's block bears on it. A structure holds a block at most [#BEARING_DEPTH] cells above
   /// it with only ground between, so an earthwork lays no soil here: the structure was solved on
   /// what the cell holds, and it has to find the same there when it is solved again. Where the
-  /// earthwork's own soil already stands, that is what the structure found, so it is laid as
-  /// before. A held cell itself is written as any other.
-  boolean keepsUnderStructure(int column, int y, int target) {
+  /// earthwork's own soil stands there instead, the cell is laid as the profile says, which is that
+  /// soil again for as long as the profile does not change. A held cell itself is written as any
+  /// other. Sand, red sand and gravel that would fall are not kept either.
+  ///
+  /// @param isOpenedBelow whether an opening clears the cell below
+  boolean keepsUnderStructure(int column, int y, int target, boolean isOpenedBelow) {
     int x = worldX[column];
     int z = worldZ[column];
     return y <= intactTopY[column]
         && natural.contains(block(column, y))
         && !claims.holds(x, y, z)
         && isHeldOver(x, y, z, target)
-        && standing(x, y, z).block().equals(block(column, y));
+        && !wouldFall(column, y, isOpenedBelow)
+        && capturedWorld.block(x, y, z).equals(block(column, y));
+  }
+
+  /// Whether the surveyed block of a cell is one that falls, with nothing solid to be left below.
+  private boolean wouldFall(int column, int y, boolean isOpenedBelow) {
+    String block = block(column, y);
+    boolean isLoose =
+        block.endsWith(":sand") || block.endsWith(":red_sand") || block.endsWith(":gravel");
+    return isLoose
+        && (isOpenedBelow
+            || y == minY
+            || claims.spills(worldX[column], y - 1, worldZ[column])
+            || !natural.contains(block(column, y - 1)));
   }
 
   private boolean isHeldOver(int x, int y, int z, int target) {

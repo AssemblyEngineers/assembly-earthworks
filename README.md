@@ -527,10 +527,12 @@ The earthwork that fits the formation treats them as follows.
   skips the earthwork's guarded writes once those blocks stand and reports `AE5008`.
 - It lays no soil right under a held cell. In the three cells below it, natural ground that the
   earthwork would not remove keeps its block, as far up as only ground lies between. The structure
-  bears on that ground and finds the same when it is solved again. Where soil that the earthwork
-  laid earlier already stands there, the structure was solved on that soil, so the earthwork goes
-  on laying it. A claim does not say what the structure puts in a held cell, so one that it keeps
-  as air counts too. Cells given back or owed do not count.
+  bears on that ground and finds the same when it is solved again. Sand, red sand and gravel
+  are not kept where the cell below is opened, is a spill or holds no solid ground, since they
+  would fall: the profile is laid there as anywhere else. Where soil that the earthwork laid
+  earlier stands there in place of the first ground, the earthwork lays the soil of its new
+  profile, not its earlier soil. A claim does not say what the structure puts in a held cell, so
+  one that it keeps as air counts too. Cells given back or owed do not count.
 - At a cell being given back it guards its write against the block that stands there, even air
   or the block it writes, so the same plan replaces it with the earthwork's ground and the
   structure's restoration does not take the cell.
@@ -1225,8 +1227,9 @@ row 40 of side and row 7 of street under Landforms to fit.` Move one of the stru
 its height, so that one of them lies below the ground that the other asks for.
 
 A structure is solved against the ground that stands when you solve it. Where an earthwork laid
-soil before the structure came, that soil stays, so the order in which you add two structures can
-change the soil that is buried under them.
+soil before the structure came, that soil stays for as long as the earthwork's profile there does
+not change, so the order in which you add two structures can change the soil that is buried under
+them.
 
 ### Fit a structure longer than its earthworks
 

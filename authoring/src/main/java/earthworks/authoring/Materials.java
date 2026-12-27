@@ -47,7 +47,8 @@ final class Materials {
           rows.add(new Layered(ground.worldX[i], ground.worldZ[i], before, y, faces, lining));
         }
       } else if (y != before || faces != 0) {
-        List<Run> runs = y == before ? List.of() : materialRuns(ground, i, y, donors[i], states);
+        List<Run> runs =
+            y == before ? List.of() : materialRuns(ground, grade, i, y, donors[i], states);
         rows.add(new Layered(ground.worldX[i], ground.worldZ[i], before, y, faces, runs));
       }
     }
@@ -61,7 +62,8 @@ final class Materials {
     int before = ground.intactTopY[column];
     int from = grade.openingFromY[column];
     int to = grade.openingToY[column];
-    List<Run> fill = y == before ? List.of() : materialRuns(ground, column, y, donor, states);
+    List<Run> fill =
+        y == before ? List.of() : materialRuns(ground, grade, column, y, donor, states);
     List<Run> runs = withoutCells(fill, from, to);
     if (grade.water != null && grade.water.isBedColumn(column)) {
       int bedY = from - 1;
@@ -123,7 +125,7 @@ final class Materials {
 
   /// Copies the donor's soil profile above stable backing, joining adjacent equal writes.
   private static List<Run> materialRuns(
-      Ground ground, int column, int y, int donor, Map<String, BlockState> states) {
+      Ground ground, Grade grade, int column, int y, int donor, Map<String, BlockState> states) {
     if (donor < 0) {
       throw ground
           .stop(
@@ -171,7 +173,8 @@ final class Materials {
             .at(ground.areaSubject(donor));
       }
       boolean changes = elevation > before || !ground.block(column, elevation).equals(id);
-      if (changes && !ground.keepsUnderStructure(column, elevation, y)) {
+      boolean isOpenedBelow = grade.isOpened(column, elevation - 1);
+      if (changes && !ground.keepsUnderStructure(column, elevation, y, isOpenedBelow)) {
         BlockState state = states.computeIfAbsent(id, block -> new BlockState(block, Map.of()));
         appendRun(runs, elevation, state);
       }

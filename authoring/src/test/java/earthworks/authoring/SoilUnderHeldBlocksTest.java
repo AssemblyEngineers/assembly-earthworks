@@ -3,6 +3,7 @@ package earthworks.authoring;
 import static earthworks.authoring.CapturedWorld.originalState;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.io.IOException;
@@ -25,6 +26,7 @@ final class SoilUnderHeldBlocksTest {
   private static final BlockState AIR = originalState(Ground.AIR);
   private static final BlockState GRASS = originalState("minecraft:grass_block");
   private static final String BRICKS = "minecraft:stone_bricks";
+  private static final String SAND = "minecraft:sand";
 
   private final CapturedWorld world = new CapturedWorld();
 
@@ -105,6 +107,87 @@ final class SoilUnderHeldBlocksTest {
 
     assertEquals("minecraft:grass_block", after(changed, 5, 3));
     assertEquals("minecraft:stone", after(changed, 5, 2));
+  }
+
+  /// Sand in every column of the control site from one height to another.
+  private void sand(int from, int to) {
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        for (int y = from; y <= to; y++) {
+          world.captureBlock(x, y, z, SAND);
+        }
+      }
+    }
+  }
+
+  @Test
+  void looseSoilOverAnOpeningStillStops() throws Exception {
+    sand(4, 8);
+    var formation = platform(7);
+    for (int x = 4; x <= 6; x++) {
+      for (int z = 4; z <= 6; z++) {
+        formation.hold(x, z, 8, 8, originalState(SAND)).opening(x, z, 3, 4);
+      }
+    }
+    fit(formation);
+
+    var stopped = assertInstanceOf(Stopped.class, world.solve());
+
+    assertEquals("The soil can fall because it has no solid base.", stopped.summary());
+  }
+
+  @Test
+  void looseSoilOverACaveIsLaidAsAnywhereElse() throws Exception {
+    sand(5, 5);
+    world.captureBlock(5, 4, 5, Ground.AIR);
+
+    var changed = changed(platform(7).hold(5, 5, 8, 8, AIR));
+
+    assertEquals("minecraft:stone", after(changed, 5, 5));
+  }
+
+  @Test
+  void looseSoilOverAnOpeningIsLaidAsAnywhereElse() throws Exception {
+    sand(5, 5);
+
+    var changed = changed(platform(7).hold(5, 5, 8, 8, AIR).opening(5, 5, 3, 4));
+
+    assertEquals("minecraft:stone", after(changed, 5, 5));
+  }
+
+  @Test
+  void looseSoilOverASpillIsLaidAsAnywhereElse() throws Exception {
+    sand(5, 5);
+    var dirt = originalState("minecraft:dirt");
+    var formation = platform(7).hold(5, 5, 8, 8, AIR).hold(5, 5, 4, 4, dirt).spill(5, 5, 4, 4);
+
+    var changed = changed(formation);
+
+    assertEquals("minecraft:stone", after(changed, 5, 5));
+  }
+
+  @Test
+  void looseSoilOverSolidGroundIsKept() throws Exception {
+    sand(5, 5);
+
+    var changed = changed(platform(7).hold(5, 5, 8, 8, AIR));
+
+    assertEquals(SAND, after(changed, 5, 5));
+  }
+
+  /// A plan is stale once a state that its solve read has changed, and a cell that the earthwork
+  /// leaves alone is none of its business. The history reads a column's states when it starts to
+  /// track it, so a later solve is the one that can show this.
+  @Test
+  void theStateOfAKeptCellIsNotRead() throws Exception {
+    fit(platform(6).hold(5, 5, 6, 6, AIR));
+    world.acceptProposal(solved(world.solve()));
+    world.forgetStateReads();
+
+    var changed = world.apply(solved(world.solve()));
+
+    assertEquals("minecraft:grass_block", after(changed, 5, 5));
+    assertFalse(world.exactStateReads().contains(new Position(5, 5, 5)));
   }
 
   private enum Gone {

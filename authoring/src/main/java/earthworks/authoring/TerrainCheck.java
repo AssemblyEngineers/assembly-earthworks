@@ -898,20 +898,17 @@ final class TerrainCheck {
         throw surveyedGround.stop("The soil is missing its solid base.", column, y);
       }
       String actual = reconstructedCells[column][y - surveyedGround.minY];
-      // Under a structure's block the ground stays as it was surveyed, whatever the profile.
-      if (surveyedGround.keepsUnderStructure(column, y, target)
-          && actual.equals(surveyedGround.block(column, y))) {
-        y--;
-        continue;
-      }
-      if (!expected.equals(actual)) {
+      // Under a structure's block the ground stays as it was surveyed, whatever the profile. It
+      // is held to the same rule about falling.
+      boolean isKept =
+          surveyedGround.keepsUnderStructure(column, y, target, isOpen(column, y - 1))
+              && actual.equals(surveyedGround.block(column, y));
+      if (!isKept && !expected.equals(actual)) {
         throw surveyedGround.stop(
             "The soil should use " + expected + " here, but uses " + actual + ".", column, y);
       }
       boolean falling =
-          expected.endsWith(":sand")
-              || expected.endsWith(":red_sand")
-              || expected.endsWith(":gravel");
+          actual.endsWith(":sand") || actual.endsWith(":red_sand") || actual.endsWith(":gravel");
       if (falling
           && (y == surveyedGround.minY
               || !surveyedGround.natural.contains(

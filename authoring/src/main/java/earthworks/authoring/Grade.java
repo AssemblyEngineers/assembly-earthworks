@@ -226,6 +226,11 @@ final class Grade {
     }
   }
 
+  /// Whether an opening keeps a cell of a column clear.
+  boolean isOpened(int column, int y) {
+    return hasOpening[column] && y >= openingFromY[column] && y <= openingToY[column];
+  }
+
   /// Installs fitted pins and face cuts from one declared fit that has no openings.
   Optional<OutsideRows> formation(List<Formation.Row> rows, StopSubject subject) {
     return formation(rows, List.of(), subject);
