@@ -128,6 +128,37 @@ final class CoverWithoutGroundTest {
     assertEquals(List.of(), build(narrowed()).restorations());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"dirt", "podzol", "mycelium", "coarse_dirt", "rooted_dirt"})
+  void plantComesBackOntoAnotherSoil(String soil) {
+    narrowAndCut();
+    build(narrowed());
+
+    world.captureState(SOIL, originalState("minecraft:" + soil));
+
+    assertEquals(restored(COVER, PLANT), build(narrowed()).restorations());
+  }
+
+  /// The history saves the whole column when the road first writes the cell at Y 4, with dirt at Y
+  /// 5. Grass and a tall plant came later, and the road never wrote the grass.
+  @Test
+  void bothHalvesOfATallPlantComeBackOntoGrassThatSpreadSinceTheColumnWasSaved() {
+    var lower = new BlockState("minecraft:tall_grass", Map.of("half", "lower"));
+    var upper = new BlockState("minecraft:tall_grass", Map.of("half", "upper"));
+    var buried = new Position(5, 4, 5);
+    world.captureState(SOIL, originalState("minecraft:dirt"));
+    build(Map.of(buried, BRICKS));
+    world.captureState(SOIL, GRASS);
+    world.captureState(COVER, lower);
+    world.captureState(ABOVE, upper);
+    build(Map.of(buried, BRICKS, COVER, AIR, ABOVE, AIR));
+
+    assertEquals(List.of(), build(Map.of(buried, BRICKS, ABOVE, AIR)).restorations());
+    assertEquals(
+        List.of(new Restoration(COVER, AIR, lower), new Restoration(ABOVE, AIR, upper)),
+        build(Map.of(buried, BRICKS)).restorations());
+  }
+
   @Test
   void blockThatAPlayerPutsInTheCellIsLeftAlone() {
     narrowAndCut();

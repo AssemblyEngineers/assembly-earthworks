@@ -25,7 +25,21 @@ final class GroundCover {
   private static final Set<String> HANGING =
       Set.of("cave_vines", "cave_vines_plant", "hanging_roots", "spore_blossom");
 
+  // Grass spreads over dirt and dies back to it, and any of these holds what another held.
+  private static final Set<String> SOILS =
+      Set.of("coarse_dirt", "dirt", "grass_block", "mycelium", "podzol", "rooted_dirt");
+
   private GroundCover() {}
+
+  /// Whether a plant or snow that stood on one block has its ground on the other: the same block,
+  /// or another of the soils that turn into one another.
+  static boolean sameGround(String stoodOn, String block) {
+    return block.equals(stoodOn) || soil(stoodOn) && soil(block);
+  }
+
+  private static boolean soil(String block) {
+    return block.startsWith("minecraft:") && SOILS.contains(shortId(block));
+  }
 
   /// Whether the block is a plant or snow that the game breaks without the block below it.
   static boolean stands(String block) {

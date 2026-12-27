@@ -389,7 +389,7 @@ the leaf is back. Once you accept a solve that plans it back, it is no longer ow
 The same applies to a plant, snow or vine whose ground is taken again after the structure gave it
 back, as when a road is made narrower and the earthwork cuts the ground it gave back and the plant
 on it in one plan. The next solve of the structure leaves the cell empty and owes it the plant,
-which comes back once ground that it can stand on is there. Air is never read as leave to put the
+which comes back once the block it stood on is there, or another soil where it stood on soil. Air is never read as leave to put the
 ground back.
 
 Where a leaf would replace a block of the structure, no captured block holds it and the capture

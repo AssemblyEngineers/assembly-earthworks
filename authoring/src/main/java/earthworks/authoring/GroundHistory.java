@@ -662,14 +662,17 @@ public final class GroundHistory {
                 || isVine && direction == Forest.UP);
   }
 
-  /// Whether the cell will show the block that history saved there, or is past the capture.
+  /// Whether the cell will show the ground that history saved there, or is past the capture. A
+  /// column saves a cell that the structure never wrote as it was once, and grass may have spread
+  /// over its dirt since.
   private boolean showsItsOriginal(ForestCell at, Map<Cell, BlockState> planned) {
     var there = standing(at, planned);
     if (there == null) {
       return true;
     }
     var cell = new Cell(at.x(), at.z(), at.y());
-    return !Ground.air(there) && there.equals(history.rememberedState(rules, cell).block());
+    return !Ground.air(there)
+        && GroundCover.sameGround(history.rememberedState(rules, cell).block(), there);
   }
 
   /// Whether air at a given-back cell would leave something that stands now with nothing to hold
