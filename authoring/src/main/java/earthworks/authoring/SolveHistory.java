@@ -1441,16 +1441,8 @@ final class SolveHistory {
           continue;
         }
         var original = column.original(y);
-        // A structure holds this cell, so putting the original back would take its block. The entry
-        // stays as it is, which keeps the saved original until the structure gives the cell back or
-        // the block is gone without a claim. Old water in a spill still goes, where air is what
-        // goes back.
         if (held(rules, x, y, z)) {
-          if (isKeptOpen(rules, cell)) {
-            giveUp(previous);
-          } else {
-            clearOldSource(rules, cell, original, previous).ifPresent(restorations::add);
-          }
+          leaveHeld(rules, cell, original, previous).ifPresent(restorations::add);
           continue;
         }
         var captured = asRecorded(rules, cell, original, state(x, y, z), previous.getValue());
@@ -1497,8 +1489,18 @@ final class SolveHistory {
     return List.copyOf(restorations);
   }
 
-  private static boolean isKeptOpen(HistoryRules rules, Cell cell) {
-    return rules.claim(cell.x(), cell.y(), cell.z()).filter(ClaimColumn.Span::keptOpen).isPresent();
+  /// A structure holds this cell, so putting the original back would take its block. The entry
+  /// stays, which keeps the saved original until the structure gives the cell back or the block is
+  /// gone without a claim. A cell kept open is left to the structure's plan to empty. Old water in
+  /// a spill still goes, where air is what goes back.
+  private Optional<Restoration> leaveHeld(
+      HistoryRules rules, Cell cell, BlockState original, Map.Entry<Integer, Write> previous) {
+    var claim = rules.claim(cell.x(), cell.y(), cell.z());
+    if (claim.filter(ClaimColumn.Span::keptOpen).isPresent()) {
+      giveUp(previous);
+      return Optional.empty();
+    }
+    return clearOldSource(rules, cell, original, previous);
   }
 
   /// Records that this element has left a cell to the structure that keeps it open: the plan of the
