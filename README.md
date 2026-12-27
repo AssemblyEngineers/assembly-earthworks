@@ -1521,6 +1521,10 @@ lily pad on water that the earthwork placed. A plant or snow on the surface of a
 or rock was never in open air, and stops the solve like any other change. So does a block that
 someone built on finished ground.
 
+The game turns covered grass and mycelium into dirt, and where the earthwork laid it that dirt
+stops no solve. It stays while something other than air, a plant or snow is on it or a structure
+holds the cell above, and the grass is laid again once the cell is open.
+
 To remove former planting while keeping a valley, keep the cut in the design and
 set `replant = none` before re-solving. Grass, flowers and trees that the earthwork
 planted also go when a later design cuts deeper or opens the ground there. A plant
