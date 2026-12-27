@@ -17,7 +17,7 @@ import org.assemblyengine.extension.api.space.BlockState;
 
 /// The claim section that ends a version 3 or 4 formation: a palette of block states, then the
 /// claimed runs. One set of claims has exactly one encoding, so the reader refuses every other.
-/// Version 4 is version 3 with one more code, for a run that is kept open.
+/// Version 4 is version 3 with two more codes, for a run that is kept open and one that is cleared.
 final class ClaimSection {
   private static final int MIN_STATE_BYTES = 6;
   private static final int MIN_PROPERTY_BYTES = 4;
@@ -28,7 +28,8 @@ final class ClaimSection {
   private static final int OWED = 3;
   private static final int SPILL = 4;
   private static final int KEPT_OPEN = 5;
-  private static final int KEPT_OPEN_VERSION = 4;
+  private static final int CLEARED = 6;
+  private static final int EMPTY_CELLS_VERSION = 4;
 
   private ClaimSection() {}
 
@@ -71,6 +72,9 @@ final class ClaimSection {
     if (claim.keptOpen()) {
       return KEPT_OPEN;
     }
+    if (claim.cleared()) {
+      return CLEARED;
+    }
     return switch (claim.holding()) {
       case HELD -> HELD;
       case GIVING_BACK -> GIVING_BACK;
@@ -80,7 +84,7 @@ final class ClaimSection {
 
   private static Formation.Holding holding(int code) {
     return switch (code) {
-      case HELD, SEALING, SPILL, KEPT_OPEN -> Formation.Holding.HELD;
+      case HELD, SEALING, SPILL, KEPT_OPEN, CLEARED -> Formation.Holding.HELD;
       case GIVING_BACK -> Formation.Holding.GIVING_BACK;
       case OWED -> Formation.Holding.OWED;
       default -> throw new IllegalArgumentException("unknown holding: " + code);
@@ -131,7 +135,7 @@ final class ClaimSection {
     if (count == 0) {
       throw new IllegalArgumentException("a version " + version + " formation must hold a claim");
     }
-    int highestCode = version == KEPT_OPEN_VERSION ? KEPT_OPEN : SPILL;
+    int highestCode = version == EMPTY_CELLS_VERSION ? CLEARED : SPILL;
 
     var claims = new ArrayList<Formation.Claim>(count);
     var used = new LinkedHashMap<Integer, BlockState>();
@@ -145,8 +149,9 @@ final class ClaimSection {
     if (used.size() != palette.size()) {
       throw new IllegalArgumentException("formation palette holds an unused state");
     }
-    if (version == KEPT_OPEN_VERSION && claims.stream().noneMatch(Formation.Claim::keptOpen)) {
-      throw new IllegalArgumentException("a version 4 formation must keep a cell open");
+    if (version == EMPTY_CELLS_VERSION
+        && claims.stream().noneMatch(claim -> claim.keptOpen() || claim.cleared())) {
+      throw new IllegalArgumentException("a version 4 formation must keep open or clear a cell");
     }
     return List.copyOf(claims);
   }
@@ -182,7 +187,8 @@ final class ClaimSection {
         holding(code),
         code == SEALING,
         code == SPILL,
-        code == KEPT_OPEN);
+        code == KEPT_OPEN,
+        code == CLEARED);
   }
 
   private static void requireAfter(Formation.Claim before, Formation.Claim after) {

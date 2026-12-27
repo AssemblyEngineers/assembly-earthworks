@@ -22,13 +22,13 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// cover, so a long structure can publish all of itself to the earthworks at its two ends.
 ///
 /// A file without a claim is version 1, or version 2 when it has an opening. A file with a claim is
-/// version 3, or version 4 when a claim keeps cells open.
+/// version 3, or version 4 when a claim keeps cells open or clears them.
 public final class Formation {
   private static final int MAGIC = 0x4145464d;
   private static final int ROWS_ONLY_VERSION = 1;
   private static final int OPENINGS_VERSION = 2;
   private static final int CLAIMS_VERSION = 3;
-  private static final int KEPT_OPEN_VERSION = 4;
+  private static final int EMPTY_CELLS_VERSION = 4;
   private static final int HEADER_BYTES = 9;
   private static final int ROW_BYTES = 20;
   private static final int COUNT_BYTES = 4;
@@ -70,7 +70,7 @@ public final class Formation {
     /// that are not air, where a `STRUCTURE` part is one of a role of class `BODY`, `SURFACE`,
     /// `OVERLAY`, `EDGE` or `FIXTURE`. A cell that the structure keeps clear needs
     /// [Builder#keepOpen], an opening or clearance in its formation, since a claim alone does not
-    /// keep earth out of it.
+    /// keep earth out of it. A cell where the structure sets air is claimed with [Builder#clear].
     HELD,
     /// The structure no longer writes these cells, but its blocks still stand there until the plan
     /// replaces them.
@@ -90,7 +90,9 @@ public final class Formation {
   /// of a two-block plant. A `sealing` run is a held one that the structure fills with solid,
   /// stable blocks, which a water body takes as bank and bed ([Builder#seal]). A `spill` run is a
   /// held one that the structure keeps open for water to leave through ([Builder#spill]). A run
-  /// that is `keptOpen` is a held one that stays empty of ground ([Builder#keepOpen]).
+  /// that is `keptOpen` is a held one that stays empty of ground ([Builder#keepOpen]). A run that
+  /// is `cleared` is a held one where the structure sets air, so no ground is kept as surveyed on
+  /// its account ([Builder#clear]).
   public record Claim(
       int x,
       int z,
@@ -100,20 +102,18 @@ public final class Formation {
       Holding holding,
       boolean sealing,
       boolean spill,
-      boolean keptOpen) {
+      boolean keptOpen,
+      boolean cleared) {
     /// Keeps the flags to the cells that a structure writes, since a block being given back goes. A
     /// cell cannot seal and also spill or be kept open. A spill is open already, so a run that is
-    /// both is a spill and `keptOpen` reads false.
+    /// both is a spill and `keptOpen` reads false. A spill and a run that is kept open bear
+    /// nothing, as a cleared run does, and a sealing run gets a block, so `cleared` reads false for
+    /// all three.
     public Claim {
-      if (sealing && holding != Holding.HELD) {
-        throw new IllegalArgumentException("only a held claim can seal; got " + holding);
-      }
-      if (spill && holding != Holding.HELD) {
-        throw new IllegalArgumentException("only a held claim can spill; got " + holding);
-      }
-      if (keptOpen && holding != Holding.HELD) {
-        throw new IllegalArgumentException("only a held claim can be kept open; got " + holding);
-      }
+      requireHeld(sealing, "seal", holding);
+      requireHeld(spill, "spill", holding);
+      requireHeld(keptOpen, "be kept open", holding);
+      requireHeld(cleared, "be cleared", holding);
       if (sealing && spill) {
         throw new IllegalArgumentException("a claim cannot both seal and spill");
       }
@@ -121,9 +121,30 @@ public final class Formation {
         throw new IllegalArgumentException("a claim cannot both seal and be kept open");
       }
       keptOpen = keptOpen && !spill;
+      cleared = cleared && !sealing && !spill && !keptOpen;
     }
 
-    /// A claim that is not kept open.
+    private static void requireHeld(boolean marked, String can, Holding holding) {
+      if (marked && holding != Holding.HELD) {
+        throw new IllegalArgumentException("only a held claim can " + can + "; got " + holding);
+      }
+    }
+
+    /// A claim that is not cleared.
+    public Claim(
+        int x,
+        int z,
+        int fromY,
+        int toY,
+        BlockState original,
+        Holding holding,
+        boolean sealing,
+        boolean spill,
+        boolean keptOpen) {
+      this(x, z, fromY, toY, original, holding, sealing, spill, keptOpen, false);
+    }
+
+    /// A claim that is not kept open or cleared.
     public Claim(
         int x,
         int z,
@@ -133,18 +154,18 @@ public final class Formation {
         Holding holding,
         boolean sealing,
         boolean spill) {
-      this(x, z, fromY, toY, original, holding, sealing, spill, false);
+      this(x, z, fromY, toY, original, holding, sealing, spill, false, false);
     }
 
-    /// A claim that is no spill and is not kept open.
+    /// A claim that is no spill and is not kept open or cleared.
     public Claim(
         int x, int z, int fromY, int toY, BlockState original, Holding holding, boolean sealing) {
-      this(x, z, fromY, toY, original, holding, sealing, false, false);
+      this(x, z, fromY, toY, original, holding, sealing, false, false, false);
     }
 
-    /// A claim that neither seals nor spills, and is not kept open.
+    /// A claim that neither seals nor spills, and is not kept open or cleared.
     public Claim(int x, int z, int fromY, int toY, BlockState original, Holding holding) {
-      this(x, z, fromY, toY, original, holding, false, false, false);
+      this(x, z, fromY, toY, original, holding, false, false, false, false);
     }
   }
 
@@ -219,7 +240,22 @@ public final class Formation {
     ///   not 1 to 255 characters from `a` to `z`, `0` to `9` and `_./:-`, or if a cell is already
     ///   claimed with another original
     public Builder hold(int x, int z, int fromY, int toY, BlockState original) {
-      return claim(new Key(x, z), fromY, toY, original, Holding.HELD);
+      return claim(new Key(x, z), fromY, toY, original, Holding.HELD, false);
+    }
+
+    /// Claims cells in which the structure sets air, such as the space that it takes out of a
+    /// hillside or through the lower half of a plant. They are held in every way but one: an
+    /// earthwork keeps the ground below a structure's block as it was surveyed, and no block bears
+    /// on that ground here. The arguments are those of `hold`. `GroundHistory.addClaimsTo` declares
+    /// these cells for the writes that are air.
+    ///
+    /// A cell that another claim of this formation holds is not cleared, and neither is one that is
+    /// sealed. The earthwork may still fill a cleared cell; one that stays empty of ground needs
+    /// [#keepOpen], an [#opening] or clearance from [#column].
+    ///
+    /// @throws IllegalArgumentException as `hold` does
+    public Builder clear(int x, int z, int fromY, int toY, BlockState original) {
+      return claim(new Key(x, z), fromY, toY, original, Holding.HELD, true);
     }
 
     /// Claims cells that a structure no longer writes while its blocks still stand in them, so that
@@ -234,7 +270,7 @@ public final class Formation {
     ///
     /// @throws IllegalArgumentException as `hold` does
     public Builder giveBack(int x, int z, int fromY, int toY, BlockState original) {
-      return claim(new Key(x, z), fromY, toY, original, Holding.GIVING_BACK);
+      return claim(new Key(x, z), fromY, toY, original, Holding.GIVING_BACK, false);
     }
 
     /// Claims cells that a structure has let go while its history still owes each `original`, which
@@ -246,7 +282,7 @@ public final class Formation {
     ///
     /// @throws IllegalArgumentException as `hold` does
     public Builder owe(int x, int z, int fromY, int toY, BlockState original) {
-      return claim(new Key(x, z), fromY, toY, original, Holding.OWED);
+      return claim(new Key(x, z), fromY, toY, original, Holding.OWED, false);
     }
 
     /// Says that the structure fills the cells `fromY` through `toY`, both inclusive, of a column
@@ -310,7 +346,8 @@ public final class Formation {
       return this;
     }
 
-    private Builder claim(Key key, int fromY, int toY, BlockState original, Holding holding) {
+    private Builder claim(
+        Key key, int fromY, int toY, BlockState original, Holding holding, boolean cleared) {
       Objects.requireNonNull(original, "a claim needs an original block state");
       if (fromY > toY) {
         throw new IllegalArgumentException(
@@ -323,7 +360,7 @@ public final class Formation {
       }
       requireEncodable(original);
       var column = claims.computeIfAbsent(key, _ -> new ClaimColumn());
-      var conflict = column.add(fromY, toY, original, holding, false);
+      var conflict = column.add(fromY, toY, original, holding, false, cleared);
       if (conflict.isPresent()) {
         throw new IllegalArgumentException(
             "formation claims disagree at "
@@ -556,8 +593,8 @@ public final class Formation {
     }
 
     /// Writes sorted big-endian rows without closing the caller's stream. A formation with a claim
-    /// is written in version 3, or in version 4 when a claim keeps cells open. One without a claim
-    /// is written in version 1, or in version 2 when it has an opening.
+    /// is written in version 3, or in version 4 when a claim keeps cells open or clears them. One
+    /// without a claim is written in version 1, or in version 2 when it has an opening.
     ///
     /// @throws IllegalArgumentException if an opening has no column or does not end below its top,
     ///   if a sealed, spill or kept open cell has no hold, or if a cell seals and also spills or is
@@ -594,8 +631,8 @@ public final class Formation {
 
     /// The oldest version that holds everything declared, so that older readers still read it.
     private int version(List<Claim> runs) {
-      if (runs.stream().anyMatch(Claim::keptOpen)) {
-        return KEPT_OPEN_VERSION;
+      if (runs.stream().anyMatch(claim -> claim.keptOpen() || claim.cleared())) {
+        return EMPTY_CELLS_VERSION;
       }
       if (!runs.isEmpty()) {
         return CLAIMS_VERSION;
@@ -646,7 +683,7 @@ public final class Formation {
       throw new IllegalArgumentException("invalid formation header");
     }
     int version = input.get();
-    if (version < ROWS_ONLY_VERSION || version > KEPT_OPEN_VERSION) {
+    if (version < ROWS_ONLY_VERSION || version > EMPTY_CELLS_VERSION) {
       throw new IllegalArgumentException("invalid formation header");
     }
     int count = input.getInt();

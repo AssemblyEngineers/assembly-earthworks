@@ -15,8 +15,9 @@ import org.assemblyengine.extension.api.space.BlockState;
 /// The claimed runs of one column, kept disjoint. A cell claimed twice keeps one claim, by one rule
 /// for the claims of one formation ([#add]) and another for those of the formations that one
 /// earthwork fits ([#addFitted]). It seals if either claim seals, spills if either claim spills and
-/// is kept open if either claim keeps it open and neither spills. A caller keeps a cell from
-/// sealing and also spilling or being kept open.
+/// is kept open if either claim keeps it open and neither spills. It is cleared only if no claim
+/// that holds it writes a block there, and it is no sealing, spill or kept open cell. A caller
+/// keeps a cell from sealing and also spilling or being kept open.
 final class ClaimColumn {
   private static final BlockState AIR = new BlockState(Ground.AIR, Map.of());
 
@@ -27,7 +28,8 @@ final class ClaimColumn {
       Formation.Holding holding,
       boolean sealing,
       boolean spill,
-      boolean keptOpen) {
+      boolean keptOpen,
+      boolean cleared) {
     /// The block that the cell counts as in the earthwork's solve: the original, but air where the
     /// structure still owes it. Half of a two-block plant counts as the plant even then, so that
     /// the earthwork takes the plant as its own original and can put it back whole.
@@ -42,7 +44,12 @@ final class ClaimColumn {
     }
 
     private Span endingAt(int y) {
-      return new Span(y, original, holding, sealing, spill, keptOpen);
+      return new Span(y, original, holding, sealing, spill, keptOpen, cleared);
+    }
+
+    /// Whether the structure holds the cell and writes a block there, as far as this claim says.
+    private boolean fills() {
+      return holding == Formation.Holding.HELD && !cleared;
     }
   }
 
@@ -55,8 +62,13 @@ final class ClaimColumn {
   /// one original. It is held if either claim holds it, or else owed if either owes it, and seals
   /// if either claim seals. A conflict leaves the column as it was.
   Optional<Conflict> add(
-      int fromY, int toY, BlockState original, Formation.Holding holding, boolean sealing) {
-    var added = new Span(toY, original, holding, sealing, false, false);
+      int fromY,
+      int toY,
+      BlockState original,
+      Formation.Holding holding,
+      boolean sealing,
+      boolean cleared) {
+    var added = new Span(toY, original, holding, sealing, false, false, cleared);
     return merge(fromY, added, ClaimColumn::inOneFormation);
   }
 
@@ -67,8 +79,13 @@ final class ClaimColumn {
   /// leave it owed air. Otherwise the rule is that of [#add], so that the order of two formations
   /// decides nothing.
   Optional<Conflict> addFitted(
-      int fromY, int toY, BlockState original, Formation.Holding holding, boolean sealing) {
-    var added = new Span(toY, original, holding, sealing, false, false);
+      int fromY,
+      int toY,
+      BlockState original,
+      Formation.Holding holding,
+      boolean sealing,
+      boolean cleared) {
+    var added = new Span(toY, original, holding, sealing, false, false, cleared);
     return merge(fromY, added, ClaimColumn::betweenFormations);
   }
 
@@ -77,15 +94,16 @@ final class ClaimColumn {
       return Optional.empty();
     }
     var holding = rank(one.holding()) >= rank(other.holding()) ? one.holding() : other.holding();
+    boolean sealing = one.sealing() || other.sealing();
     boolean spill = one.spill() || other.spill();
+    boolean keptOpen = (one.keptOpen() || other.keptOpen()) && !spill;
+    boolean cleared =
+        holding == Formation.Holding.HELD
+            && !one.fills()
+            && !other.fills()
+            && !(sealing || spill || keptOpen);
     return Optional.of(
-        new Span(
-            one.toY(),
-            one.original(),
-            holding,
-            one.sealing() || other.sealing(),
-            spill,
-            (one.keptOpen() || other.keptOpen()) && !spill));
+        new Span(one.toY(), one.original(), holding, sealing, spill, keptOpen, cleared));
   }
 
   private static Optional<Span> betweenFormations(Span one, Span other) {
@@ -93,7 +111,7 @@ final class ClaimColumn {
     boolean isOtherOwed = other.holding() == Formation.Holding.OWED;
     if (isOneOwed && isOtherOwed) {
       var same = one.original().equals(other.original());
-      var air = new Span(one.toY(), AIR, Formation.Holding.OWED, false, false, false);
+      var air = new Span(one.toY(), AIR, Formation.Holding.OWED, false, false, false, false);
       return Optional.of(same ? one : air);
     }
     if (isOneOwed || isOtherOwed) {
@@ -214,15 +232,12 @@ final class ClaimColumn {
       if (low < from) {
         spans.put(low, span.endingAt(from - 1));
       }
+      boolean seals = sealing || span.sealing();
+      boolean spilling = spill || span.spill();
+      boolean open = (keptOpen || span.keptOpen()) && !spilling;
+      boolean cleared = span.cleared() && !(seals || spilling || open);
       spans.put(
-          from,
-          new Span(
-              to,
-              span.original(),
-              span.holding(),
-              sealing || span.sealing(),
-              spill || span.spill(),
-              (keptOpen || span.keptOpen()) && !(spill || span.spill())));
+          from, new Span(to, span.original(), span.holding(), seals, spilling, open, cleared));
       if (span.toY() > to) {
         spans.put(to + 1, span);
       }
@@ -253,7 +268,8 @@ final class ClaimColumn {
               span.holding(),
               span.sealing(),
               span.spill(),
-              span.keptOpen());
+              span.keptOpen(),
+              span.cleared());
       if (!claims.isEmpty() && continues(claims.getLast(), claim)) {
         var below = claims.removeLast();
         claim =
@@ -266,7 +282,8 @@ final class ClaimColumn {
                 claim.holding(),
                 claim.sealing(),
                 claim.spill(),
-                claim.keptOpen());
+                claim.keptOpen(),
+                claim.cleared());
       }
       claims.add(claim);
     }
@@ -280,6 +297,7 @@ final class ClaimColumn {
         && below.holding() == above.holding()
         && below.sealing() == above.sealing()
         && below.spill() == above.spill()
-        && below.keptOpen() == above.keptOpen();
+        && below.keptOpen() == above.keptOpen()
+        && below.cleared() == above.cleared();
   }
 }

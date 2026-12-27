@@ -23,7 +23,7 @@ final class ClaimColumnTest {
   private final ClaimColumn column = new ClaimColumn();
 
   private void add(int fromY, int toY, boolean sealing) {
-    column.add(fromY, toY, AIR, HELD, sealing);
+    column.add(fromY, toY, AIR, HELD, sealing, false);
   }
 
   private static Formation.Claim run(int fromY, int toY, boolean sealing) {
@@ -97,7 +97,12 @@ final class ClaimColumnTest {
     for (var claim : List.of(first, second)) {
       var conflict =
           column.addFitted(
-              claim.fromY(), claim.toY(), claim.original(), claim.holding(), claim.sealing());
+              claim.fromY(),
+              claim.toY(),
+              claim.original(),
+              claim.holding(),
+              claim.sealing(),
+              claim.cleared());
       assertEquals(Optional.empty(), conflict);
     }
     return column.claims(0, 0);
@@ -152,11 +157,29 @@ final class ClaimColumnTest {
     var other = claim(DIRT, holding);
     var first = isOwedFirst ? owed : other;
     var second = isOwedFirst ? other : owed;
-    column.addFitted(4, 4, first.original(), first.holding(), false);
+    column.addFitted(4, 4, first.original(), first.holding(), false, false);
 
-    var conflict = column.addFitted(4, 4, second.original(), second.holding(), false);
+    var conflict = column.addFitted(4, 4, second.original(), second.holding(), false, false);
 
     assertEquals(Optional.of(new ClaimColumn.Conflict(4, first.original())), conflict);
+  }
+
+  private static Formation.Claim cleared(BlockState original) {
+    return new Formation.Claim(0, 0, 4, 4, original, HELD, false, false, false, true);
+  }
+
+  @Test
+  void aCellThatOneFormationClearsAndAnotherHoldsIsNotCleared() {
+    var runs = fitted(cleared(DIRT), claim(DIRT, HELD));
+
+    assertEquals(List.of(claim(DIRT, HELD)), runs);
+  }
+
+  @Test
+  void aCellStaysClearedWhereEveryFormationClearsOrOwesIt() {
+    assertEquals(List.of(cleared(DIRT)), fitted(cleared(DIRT), cleared(DIRT)));
+    assertEquals(List.of(cleared(DIRT)), fitted(cleared(DIRT), claim(DIRT, OWED)));
+    assertEquals(List.of(cleared(DIRT)), fitted(cleared(DIRT), claim(DIRT, GIVING_BACK)));
   }
 
   @Test
@@ -168,10 +191,10 @@ final class ClaimColumnTest {
 
   @Test
   void holdAndGiveBackOfDifferentOriginalsStillConflictAfterAnOwedClaim() {
-    column.addFitted(4, 4, AIR, OWED, false);
-    column.addFitted(4, 4, DIRT, HELD, false);
+    column.addFitted(4, 4, AIR, OWED, false, false);
+    column.addFitted(4, 4, DIRT, HELD, false, false);
 
-    var conflict = column.addFitted(4, 4, STONE, GIVING_BACK, false);
+    var conflict = column.addFitted(4, 4, STONE, GIVING_BACK, false, false);
 
     assertEquals(Optional.of(new ClaimColumn.Conflict(4, DIRT)), conflict);
   }
@@ -194,12 +217,12 @@ final class ClaimColumnTest {
   @ValueSource(booleans = {true, false})
   void aSpillOfOneFormationWinsOverACellThatAnotherOwes(boolean isOwedFirst) {
     if (isOwedFirst) {
-      column.addFitted(2, 8, DIRT, OWED, false);
+      column.addFitted(2, 8, DIRT, OWED, false, false);
     }
-    column.addFitted(4, 6, STONE, HELD, false);
+    column.addFitted(4, 6, STONE, HELD, false, false);
     column.spill(4, 6);
     if (!isOwedFirst) {
-      column.addFitted(2, 8, DIRT, OWED, false);
+      column.addFitted(2, 8, DIRT, OWED, false, false);
     }
 
     assertRuns(
@@ -210,7 +233,7 @@ final class ClaimColumnTest {
 
   private ClaimColumn.Span owed(String block, String half) {
     var properties = half == null ? Map.<String, String>of() : Map.of("half", half);
-    column.add(0, 0, new BlockState(block, properties), OWED, false);
+    column.add(0, 0, new BlockState(block, properties), OWED, false, false);
     return column.at(0).orElseThrow();
   }
 

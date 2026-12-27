@@ -109,7 +109,8 @@ final class SurveyClaims {
     var original = defaults.completeClaimed(claim.original(), at);
     var column = columns.computeIfAbsent(key(claim.x(), claim.z()), _ -> new ClaimColumn());
     requireOneMark(column, claim, fromY, toY);
-    var conflict = column.addFitted(fromY, toY, original, claim.holding(), claim.sealing());
+    var conflict =
+        column.addFitted(fromY, toY, original, claim.holding(), claim.sealing(), claim.cleared());
     if (conflict.isPresent()) {
       throw new Refusal(
           "Two formations in Landforms to fit claim this block with different originals: "
@@ -165,6 +166,17 @@ final class SurveyClaims {
   boolean holds(int x, int y, int z) {
     var claim = at(x, y, z);
     return claim.isPresent() && claim.get().holding() == Formation.Holding.HELD;
+  }
+
+  /// Whether a structure's block can bear on the ground below this cell: it writes the cell and
+  /// neither clears it, keeps it open nor spills through it.
+  boolean bears(int x, int y, int z) {
+    var claim = at(x, y, z);
+    return claim.isPresent()
+        && claim.get().holding() == Formation.Holding.HELD
+        && !claim.get().cleared()
+        && !claim.get().keptOpen()
+        && !claim.get().spill();
   }
 
   /// Whether a structure fills this cell with a block that holds water back.
