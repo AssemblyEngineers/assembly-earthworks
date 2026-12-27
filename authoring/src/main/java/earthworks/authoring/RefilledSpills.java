@@ -128,8 +128,7 @@ final class RefilledSpills {
           return Optional.of(run.material());
         }
       }
-      boolean isCut =
-          cell.y() > row.targetY() && cell.y() <= row.intactY() && !row.keepsOpen(cell.y());
+      boolean isCut = cell.y() > row.targetY() && cell.y() <= row.intactY();
       return isCut ? Optional.of(new BlockState(Ground.AIR, Map.of())) : Optional.empty();
     }
   }

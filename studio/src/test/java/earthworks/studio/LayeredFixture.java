@@ -17,6 +17,7 @@ final class LayeredFixture {
   private static final int DIGEST_BYTES = 32;
   private static final int WITH_VEGETATION = 3;
   private static final int WITH_OPENINGS = 4;
+  private static final int WITH_KEPT_OPEN = 9;
 
   private LayeredFixture() {}
 
@@ -59,6 +60,19 @@ final class LayeredFixture {
         WITH_OPENINGS,
         new int[] {5, 5, -61, -56, 0, count, from, to, 2, -60, -60, 0, -57, -56, 0},
         new int[] {6, 5, -58, -60, 0, 0, 0});
+  }
+
+  /// A v9 fill with an opening and a gap that a structure keeps open, and a cut with a gap.
+  static byte[] keptOpen(int gapFrom, int gapThrough) throws IOException {
+    // No source guards and no restorations.
+    return payload(
+        WITH_KEPT_OPEN,
+        new int[] {0},
+        new int[] {0},
+        new int[] {
+          5, 5, -61, -56, 0, 1, -59, -58, 1, gapFrom, gapThrough, 2, -60, -60, 0, -56, -56, 0
+        },
+        new int[] {6, 5, -56, -61, 0, 0, 1, -59, -59, 0});
   }
 
   static byte[] restored(int... records) throws IOException {
