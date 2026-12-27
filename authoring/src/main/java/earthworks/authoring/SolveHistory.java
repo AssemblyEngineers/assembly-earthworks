@@ -601,10 +601,19 @@ final class SolveHistory {
   }
 
   /// What a cell held before this element first wrote there, also where its record waits and the
-  /// rest of this solve treats the cell as one that it never wrote.
+  /// rest of this solve treats the cell as one that it never wrote. A cell that has left the
+  /// history still has what its column saved, for as long as the column holds another record. That
+  /// is the block that a plant above it stood on. Where the column saved air, as once the cell has
+  /// entered the history empty, the cell counts as holding what it holds now.
   BlockState rememberedState(HistoryRules rules, Cell cell) {
     var waits = waiting.get(cell);
-    return waits != null ? waits.column().original(cell.y()) : originalState(rules, cell);
+    if (waits != null) {
+      return waits.column().original(cell.y());
+    }
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return column != null && !Ground.air(column.original(cell.y()).block())
+        ? column.original(cell.y())
+        : originalState(rules, cell);
   }
 
   private static BlockState claimedOr(
@@ -925,6 +934,16 @@ final class SolveHistory {
   /// recorded there since.
   boolean wasOwed(Cell cell) {
     return isMarkedOwed(acceptedWrites.get(cell));
+  }
+
+  /// Whether the accepted solution only put back what stood at a cell, so that no capture has shown
+  /// a plan of it since.
+  boolean wasPendingRestoration(HistoryRules rules, Cell cell) {
+    var write = acceptedWrites.get(cell);
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return write != null
+        && column != null
+        && isPendingRestoration(rules, column.original(cell.y()), write);
   }
 
   /// Whether the record carries the mark of [#owe]: a dependent left its cell empty, such as for a

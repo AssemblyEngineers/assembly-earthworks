@@ -325,6 +325,10 @@ public final class GroundHistory {
   /// A plant, snow or vine that was left empty comes back only onto the blocks it stood on. Where
   /// another block has taken the cell of the leaf under it, it stays owed until the leaf is back.
   ///
+  /// The same holds where the ground under it is gone again after it was given back, as where an
+  /// earthwork cut both away in the same plan. Its cell is then left empty until that ground is
+  /// there, and air never counts as leave to put the ground back.
+  ///
   /// One half of a two-block plant cannot stand while the structure still covers the other. Its
   /// cell becomes air and stays tracked, and both halves come back once neither is covered. A
   /// plant's cell is owed: natural ground that later fills it is left alone, and a write there
@@ -516,10 +520,8 @@ public final class GroundHistory {
     for (boolean grew = true; grew; ) {
       grew = false;
       for (var cell : retired) {
-        // With nothing unheld, nothing lost its hold, and no cell has to be read to see it.
         if (!unheld.contains(cell.cell())
-            && (!unheld.isEmpty() && losesItsHold(cell.cell(), cell.original(), unheld, planned)
-                || isOwedPastItsSupport(cell, planned))
+            && hasNoHold(cell, unheld, planned)
             && !airWouldStrand(cell, planned)) {
           unheld.add(cell.cell());
           planned.put(cell.cell(), AIR);
@@ -528,6 +530,16 @@ public final class GroundHistory {
       }
     }
     return unheld;
+  }
+
+  /// Whether a block to put back has nothing to hold it, for any of three reasons: what held it
+  /// stays empty, it is owed and still waits for its ground, or that ground is gone.
+  private boolean hasNoHold(
+      SolvedWriter.Restoration cell, Set<Cell> unheld, Map<Cell, BlockState> planned) {
+    // With nothing unheld, nothing lost its hold, and no cell has to be read to see it.
+    return !unheld.isEmpty() && losesItsHold(cell.cell(), cell.original(), unheld, planned)
+        || isOwedPastItsSupport(cell, planned)
+        || hasLostItsGround(cell, planned);
   }
 
   /// Whether what held a block up is among the cells that stay empty: the cell below snow or a
@@ -602,6 +614,39 @@ public final class GroundHistory {
     return holdDirections(original)
         .mapToObj(at::step)
         .noneMatch(next -> showsItsOriginal(next, planned));
+  }
+
+  /// Whether a plant, snow or vine would be put back on air, and history knows that nothing is to
+  /// be expected under it. Either the accepted solution only put it back, so its ground came back
+  /// in the same plan or has been taken since, as where an earthwork cut both away. Or this plan
+  /// empties what held it, as where that ground was already gone when the structure wrote its cell
+  /// again. It then stays owed. A plant over ground that no history of this structure tracks goes
+  /// back as planned, since a fill in the same plan can put that ground there.
+  private boolean hasLostItsGround(SolvedWriter.Restoration cell, Map<Cell, BlockState> planned) {
+    var original = cell.original();
+    if (!standsOnAnother(original.block())) {
+      return false;
+    }
+    var at = new ForestCell(cell.cell().x(), cell.cell().y(), cell.cell().z());
+    boolean isExpected =
+        !history.wasPendingRestoration(rules, cell.cell())
+            && holdDirections(original)
+                .mapToObj(at::step)
+                .noneMatch(next -> changes(next, planned));
+    if (isExpected) {
+      return false;
+    }
+    if (CLINGING.contains(original.block())) {
+      return !isHeldOn(at, original, planned);
+    }
+    var under = standing(at.step(Forest.DOWN), planned);
+    return under != null && Ground.air(under);
+  }
+
+  /// Whether this plan writes, puts back or removes a cell.
+  private boolean changes(ForestCell at, Map<Cell, BlockState> planned) {
+    var cell = new Cell(at.x(), at.z(), at.y());
+    return planned.containsKey(cell) || removals.contains(cell);
   }
 
   /// The faces that can hold a block up: the one below snow or a plant, and for a vine or lichen

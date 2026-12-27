@@ -386,6 +386,12 @@ block has taken the cell of the leaf under it, such as another structure's, it s
 the leaf is back. Once you accept a solve that plans it back, it is no longer owed,
 [whether or not you apply that plan](#changes-that-stay-refused).
 
+The same applies to a plant, snow or vine whose ground is taken again after the structure gave it
+back, as when a road is made narrower and the earthwork cuts the ground it gave back and the plant
+on it in one plan. The next solve of the structure leaves the cell empty and owes it the plant,
+which comes back once ground that it can stand on is there. Air is never read as leave to put the
+ground back.
+
 Where a leaf would replace a block of the structure, no captured block holds it and the capture
 misses one that could, `finish` stops at the missing block, since the Engine counts it as no
 log. Capture that block and solve again.
