@@ -1214,7 +1214,8 @@ One height then counts, the one that keeps the buried structure covered. A struc
 a column counts as not given when all of the following hold.
 
 - It holds blocks in that column, and all of them are below the height that the other one states.
-- The other one holds a block in that column at or above its height, or none at all.
+- The other one could not give way in turn: it holds a block at or above the first one's height,
+  holds none there, or asks for clear blocks.
 - It asks for no clear blocks above its own height there.
 - Neither one has an opening, a sealing cell or a spill in the column.
 

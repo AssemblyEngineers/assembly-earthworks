@@ -129,28 +129,37 @@ final class RowsGivingWay {
     }
   }
 
-  /// Whether exactly one of each two rows that disagree can give way. Where both or neither of some
-  /// two can, the column keeps all its rows and the solve stops at it.
-  private static boolean isSettled(List<Stated> stated) {
-    for (var one : stated) {
-      for (var other : stated) {
-        boolean disagree = one.row().topY() != other.row().topY();
-        if (disagree
-            && (one.marked()
-                || other.marked()
-                || one.canGiveWay(other.row().topY()) == other.canGiveWay(one.row().topY()))) {
-          return false;
-        }
-      }
-    }
-    return true;
+  /// Whether two rows disagree and not exactly one of them can give way.
+  private static boolean conflicts(Stated one, Stated other) {
+    int height = one.row().topY();
+    int otherHeight = other.row().topY();
+    return height != otherHeight
+        && (one.marked()
+            || other.marked()
+            || one.canGiveWay(otherHeight) == other.canGiveWay(height));
   }
 
-  /// Names the highest and the lowest of a column's rows, whatever the order of Landforms to fit.
+  /// Whether no two rows of a column conflict. Where some do, the column keeps all its rows and the
+  /// solve stops at it.
+  private static boolean isSettled(List<Stated> stated) {
+    return stated.stream()
+        .noneMatch(one -> stated.stream().anyMatch(other -> conflicts(one, other)));
+  }
+
+  /// Names two rows of a column that conflict with each other, the higher first, whatever the order
+  /// of Landforms to fit: the highest row that conflicts with a lower one, and the lowest of those.
   private static Clash clash(List<Stated> stated) {
     var sorted = stated.stream().sorted(HIGHEST_FIRST).toList();
-    var higher = sorted.getFirst();
-    var lower = sorted.getLast();
+    var higher =
+        sorted.stream()
+            .filter(one -> sorted.stream().anyMatch(other -> isBelow(other, one)))
+            .findFirst()
+            .orElseThrow();
+    var lower =
+        sorted.reversed().stream()
+            .filter(other -> isBelow(other, higher))
+            .findFirst()
+            .orElseThrow();
     String reason =
         "The fitted height Y "
             + higher.row().topY()
@@ -170,6 +179,11 @@ final class RowsGivingWay {
             + lower.name().text()
             + " under Landforms to fit.";
     return new Clash(reason, higher.fit(), higher.row().topY());
+  }
+
+  /// Whether a row conflicts with another and is the lower of the two.
+  private static boolean isBelow(Stated one, Stated other) {
+    return one.row().topY() < other.row().topY() && conflicts(one, other);
   }
 
   /// The stop for a column where two rows that did not give way state different heights.

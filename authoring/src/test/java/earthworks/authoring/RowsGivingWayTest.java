@@ -260,8 +260,9 @@ final class RowsGivingWayTest {
     assertArrayEquals(expected, bytes(solved(world.solve())));
   }
 
-  /// Two footings that could each give way to the other leave no answer, and the stop names the
-  /// highest and the lowest of the three structures in whatever order they are fitted.
+  /// Two footings that could each give way to the other leave no answer, and the stop names those
+  /// two in whatever order the three structures are fitted. The road, which asks for clear blocks,
+  /// conflicts with neither.
   @Test
   void twoStructuresUnderTheDeckThatDisagreeStop() throws Exception {
     var road = register("road", road());
@@ -276,10 +277,75 @@ final class RowsGivingWayTest {
             new Name[] {second, road, wall})) {
       world.fitFormations(order);
       assertEquals(
-          "The fitted height Y 6 of second conflicts with the fitted height Y 4 of road. See fitted"
-              + " surface row 1 of second and row 1 of road under Landforms to fit.",
+          "The fitted height Y 6 of second conflicts with the fitted height Y 5 of wall. See fitted"
+              + " surface row 1 of second and row 1 of wall under Landforms to fit.",
           stop(world.solve()).reason());
     }
+  }
+
+  /// The wall holds a footing under the road's height and a deck over it, so its row would uncover
+  /// the deck.
+  @Test
+  void aColumnHeldBelowAndAboveTheOtherHeightKeepsItsRow() throws Exception {
+    var both = wall();
+    for (int z = 4; z <= 6; z++) {
+      both.hold(4, z, FOUND + 2, FOUND + 2, STONE);
+    }
+
+    fit(road(), both);
+
+    assertTrue(stop(world.solve()).reason().contains(" of wall conflicts with "));
+  }
+
+  @Test
+  void buriedStructuresThatAgreeBothKeepTheirRows() throws Exception {
+    world.fitFormations(
+        register("wall", pinned(footing(FOOTING), UNDER_DECK)),
+        register("second", pinned(footing(FOOTING), UNDER_DECK)));
+
+    var changed = world.apply(solved(world.solve()));
+
+    assertEquals(Ground.AIR, after(changed, 4, FOUND, 5));
+  }
+
+  @Test
+  void theStopNamesTheSameOfTwoEqualRowsInAnyOrder() throws Exception {
+    var road = register("road", road());
+    var first = register("a_wall", pinned(footing(UNDER_DECK), FOUND));
+    var second = register("b_wall", pinned(footing(UNDER_DECK), FOUND));
+
+    for (var order : List.of(new Name[] {road, first, second}, new Name[] {road, second, first})) {
+      world.fitFormations(order);
+      var reason = stop(world.solve()).reason();
+      assertTrue(reason.startsWith("The fitted height Y 5 of a_wall conflicts with "), reason);
+    }
+  }
+
+  /// The wall gives way to the road, so the two are no conflict, though the wall's name sorts
+  /// before the slab's.
+  @Test
+  void theStopNamesTwoStructuresThatConflict() throws Exception {
+    world.fitFormations(
+        register("road", road()),
+        register("a_wall", wall()),
+        register("b_slab", pinned(Formation.builder(), FOUND)));
+
+    var reason = stop(world.solve()).reason();
+
+    assertTrue(
+        reason.startsWith(
+            "The fitted height Y 5 of b_slab conflicts with the fitted height Y 4 of road."),
+        reason);
+  }
+
+  @Test
+  void theStopNamesTheRowOfEachStructure() throws Exception {
+    var formation = wall().column(3, 4, FOUND, 0).hold(4, 6, UNDER_DECK, UNDER_DECK, STONE);
+
+    fit(road(), formation);
+
+    var reason = stop(world.solve()).reason();
+    assertTrue(reason.contains("See fitted surface row 4 of wall and row 3 of road"), reason);
   }
 
   private enum Mark {
