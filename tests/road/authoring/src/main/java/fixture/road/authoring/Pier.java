@@ -32,13 +32,14 @@ import org.assemblyengine.extension.api.space.Position;
 final class Pier implements Solver {
   private static final Name CELLS = new Name("cells");
   private static final Name OPEN = new Name("open");
+  private static final Name CLEARS = new Name("clears");
   private static final Name LINING = new Name("lining");
   private static final Name SOLVED = new Name("solved");
   private static final int PIER_PAYLOAD = 1;
   private static final int ABUTMENT_PAYLOAD = 2;
   private static final BlockState BRICKS = new BlockState("minecraft:stone_bricks", Map.of());
   private static final BlockState AIR = new BlockState("minecraft:air", Map.of());
-  private static final List<String> PLANTS = List.of("minecraft:grass");
+  private static final List<String> PLANTS = List.of("minecraft:grass", "minecraft:tall_grass");
 
   private final boolean abutment;
   private final BlockState block;
@@ -71,7 +72,8 @@ final class Pier implements Solver {
 
   /// The history of one solve, told every cell that a formation claims and not yet finished.
   GroundHistory plan(Problem problem) {
-    return plan(problem, cells(problem.element()), List.of());
+    Element structure = problem.element();
+    return plan(problem, cells(structure), cleared(structure).isEmpty() ? List.of() : PLANTS);
   }
 
   private static GroundHistory plan(
@@ -96,7 +98,17 @@ final class Pier implements Solver {
         cells.put(cell, BRICKS);
       }
     }
+    for (Position cell : cleared(pier)) {
+      cells.put(cell, AIR);
+    }
     return cells;
+  }
+
+  /// The cells that an abutment empties and claims in its formation too.
+  private List<Position> cleared(Element structure) {
+    return abutment && !isTunnel() && structure.has(CLEARS)
+        ? structure.positions(CLEARS)
+        : List.of();
   }
 
   /// The cells that an abutment empties. A pier's kind and a tunnel's have no such member.
@@ -114,7 +126,8 @@ final class Pier implements Solver {
     for (Position cell : opened) {
       cells.put(cell, AIR);
     }
-    var history = plan(problem, cells, opened.isEmpty() ? List.of() : PLANTS);
+    boolean takesPlants = !opened.isEmpty() || !cleared(problem.element()).isEmpty();
+    var history = plan(problem, cells, takesPlants ? PLANTS : List.of());
     var changes = history.finish();
 
     var payload = encode(changes, cells);

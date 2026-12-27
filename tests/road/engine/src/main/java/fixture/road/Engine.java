@@ -7,6 +7,7 @@ import org.assemblyengine.extension.api.ElementKind;
 import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Registry;
+import org.assemblyengine.extension.api.Role;
 import org.assemblyengine.extension.api.RoleDeclaration;
 import org.assemblyengine.extension.api.Scope;
 import org.assemblyengine.extension.api.SpatialClass;
@@ -72,6 +73,7 @@ public final class Engine implements Component, Lowerer {
             List.of(
                 new Member(new Name("cells"), Member.Type.POSITIONS),
                 Member.optional(new Name("open"), Member.Type.POSITIONS),
+                Member.optional(new Name("clears"), Member.Type.POSITIONS),
                 // A road's members, so that one method pins both formations.
                 new Member(new Name("stations"), Member.Type.POSITIONS),
                 Member.optional(new Name("west_faces"), Member.Type.POSITIONS),
@@ -84,6 +86,10 @@ public final class Engine implements Component, Lowerer {
             List.of(),
             List.of(),
             new PierLowerer(abutmentBody, pierGround)));
+    registerTunnel(registry, pierGround);
+  }
+
+  private void registerTunnel(Registry registry, Role pierGround) {
     var tunnelBody =
         registry.role(
             new RoleDeclaration(new Name("tunnel_body"), SpatialClass.BODY, Scope.UNSCOPED));

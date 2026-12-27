@@ -1203,12 +1203,14 @@ class AbutmentSite:
             f"  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = {fits}\n}}\n"
         )
 
-    def design(self, cells, opening=None, stations=ABUTMENT_STATIONS, emptied=()):
+    def design(self, cells, opening=None, stations=ABUTMENT_STATIONS, emptied=(), clears=()):
         opened = (
             f" openings = {json.dumps([opening])} opening_to = {opening[1] + 1}" if opening else ""
         )
         if emptied:
             opened += f" open = {json.dumps([list(c) for c in emptied])}"
+        if clears:
+            opened += f" clears = {json.dumps([list(c) for c in clears])}"
         (self.site / "abutment.ae").write_text(
             f"fixture_abutment abutment {{ cells = {json.dumps([list(c) for c in cells])}"
             f" stations = {stations}{opened} }}\n"
@@ -1233,6 +1235,9 @@ class AbutmentSite:
     def solve_both(self, capture):
         """Publish the abutment, then solve and accept the earthwork and return its payload."""
         self.publish(capture)
+        return self.solve_earthwork(capture)
+
+    def solve_earthwork(self, capture):
         grade = self.solve("grade", "earthwork", "earthworks", capture)
         assert grade["outcome"] == "done" and not grade["report"]["stops"], grade
         accept_fixture(self.site, grade, "grade", "solved", "earthworks")
@@ -1468,6 +1473,75 @@ def verify_changed_lock(fixture, wet, chamber, gate, water):
     changes, unchanged = fixture.plan(wet, findings=STANDING)
     assert unchanged == wet, changes
     print("running water: the chamber comes back before its removal was applied")
+
+
+# A platform three blocks over the plain at Y -61, so that under it the profile lays stone from Y -61
+# down where the plain has dirt.
+HIGH_STATIONS = [[x, -58, z] for x, _, z in ABUTMENT_STATIONS]
+
+
+def verify_cleared_plant_bears_nothing(runtime, target, road_jar):
+    """A structure clears both cells of a tall plant under a raised road, and the earthwork fills
+    them. The ground below takes the profile at once, and stays so when the structure has gone.
+    """
+    lower, upper = (7, -60, 6), (7, -59, 6)
+    under = [(7, -63, 6), (7, -62, 6)]
+    plant = {
+        lower: {"block": TALL_GRASS, "properties": {"half": "lower"}},
+        upper: {"block": TALL_GRASS, "properties": {"half": "upper"}},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(
+            runtime / "ae", target, Path(tmp), road_jar, {TALL_GRASS: TALL_PLANT_FAMILY}
+        )
+        start = changed_capture(fixture.site, fixture.pristine, plant)
+        (fixture.site / "road.ae").write_text(
+            f"fixture_road road {{ stations = {HIGH_STATIONS} }}\n"
+        )
+        fixture.design([], stations=[], clears=[lower, upper])
+        fixture.grade(fits="[road, abutment]")
+        road = fixture.solve("road", "stations", "roadfixture", start)
+        accept_fixture(fixture.site, road, "road", "formation", "roadfixture")
+        fixture.solve_both(start)
+        formation = solved_payload(fixture.site, "abutment", "formation")
+        assert formation[:5] == b"AEFM\4", formation[:5]
+        changes, built = fixture.plan(start, findings=[("AE5007", "road")])
+        assert changes[lower] == DIRT and changes[upper] == DIRT, changes
+        assert {cell: changes.get(cell) for cell in under} == {c: STONE for c in under}, changes
+
+        for path in list(fixture.site.rglob("abutment*")):
+            shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+        fixture.grade(fits="[road]")
+        fixture.solve_earthwork(built)
+        changes, unchanged = fixture.plan(built, findings=[("AE5007", "grade"), ("AE5007", "road")])
+        assert unchanged == built, changes
+    print("claimed cells: a cleared plant leaves the ground under it to the profile")
+
+
+def verify_floor_lowered_and_raised(runtime, target, road_jar):
+    """A structure that reaches two blocks down and comes up again gets its first ground back under
+    the block that it still holds, where the world still shows what it had written there.
+    """
+    floor = (7, -61, 6)
+    deep = [(7, -63, 6), (7, -62, 6)]
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar)
+        fixture.design([floor], stations=HIGH_STATIONS)
+        fixture.solve_both(fixture.pristine)
+        changes, built = fixture.plan(fixture.pristine)
+        assert not [cell for cell in deep if cell in changes], changes
+
+        fixture.design([*deep, floor], stations=HIGH_STATIONS)
+        fixture.solve_both(built)
+        changes, lowered = fixture.plan(built, findings=[("AE5008", "grade")])
+        assert {cell: changes[cell] for cell in deep} == {c: BRICKS for c in deep}, changes
+
+        fixture.design([floor], stations=HIGH_STATIONS)
+        fixture.solve_both(lowered)
+        changes, raised = fixture.plan(lowered, findings=[("AE5008", "grade")])
+        assert raised == built, changes
+        solve_again_without_changes(fixture, raised, findings=STANDING)
+    print("claimed cells: a floor lowered and raised again has its first ground under it")
 
 
 def verify_built_and_moved_abutment(runtime, target, road_jar):
@@ -3480,6 +3554,8 @@ CLAIMED_CELL_CHECKS = (
     verify_plant_owed_past_cut_ground,
     verify_leaf_of_a_felled_tree,
     verify_leaf_of_a_lone_structure,
+    verify_cleared_plant_bears_nothing,
+    verify_floor_lowered_and_raised,
 )
 # A tunnel keeps its passage open under the test road.
 KEPT_OPEN_CHECKS = (
