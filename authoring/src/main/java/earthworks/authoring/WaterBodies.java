@@ -419,13 +419,13 @@ final class WaterBodies {
 
   /// A spill is a way out of a body, so no source may go in it.
   private Refusal floodedSpill(Body body, int column, int y) {
+    String where =
+        surveyedGround.holdsNoGround(column, y)
+            ? " in a cell that a structure keeps open."
+            : " in a spill that a structure keeps open.";
     return surveyedGround
         .stop(
-            "Water body points for "
-                + body.name.text()
-                + " would put water at Y "
-                + y
-                + " in a spill that a structure keeps open.",
+            "Water body points for " + body.name.text() + " would put water at Y " + y + where,
             column,
             y)
         .at(body.subject("points"));
@@ -734,7 +734,7 @@ final class WaterBodies {
   /// The stop for a falling shore that would stand on a spill, or null where no bank lining with
   /// one reaches the cell or the earthwork may not write it. The caller has a falling block there
   /// and judges whether the column takes a lining.
-  Refusal shoreOverSpill(int column, int y, Name spill) {
+  Refusal shoreOverSpill(int column, int y, String opening) {
     Body body = isBankColumn(column) ? bankLining(column, y) : null;
     if (body == null || !falls(body.shore.block()) || !surveyedGround.writable(column, y)) {
       return null;
@@ -745,8 +745,8 @@ final class WaterBodies {
                 + body.shore.block()
                 + " for "
                 + body.name.text()
-                + " would fall into the spill of "
-                + spill.text()
+                + " would fall into "
+                + opening
                 + " under it.",
             column,
             y)

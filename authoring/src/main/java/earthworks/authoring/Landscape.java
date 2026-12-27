@@ -168,6 +168,11 @@ final class Landscape {
       new Replant(this, element).place(terrain);
     }
 
+    // The structure that keeps a cell open clears it itself.
+    exactClears
+        .keySet()
+        .removeIf(position ->
+            column(position) >= 0 && surveyedGround.holdsNoGround(column(position), position.y()));
     displacedVegetation.addAll(exactClears.keySet());
     coalesceRemovals(terrain);
   }

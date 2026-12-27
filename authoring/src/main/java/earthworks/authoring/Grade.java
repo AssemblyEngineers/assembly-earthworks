@@ -399,6 +399,10 @@ final class Grade {
     }
 
     for (int y = opening.fromY(); y <= opening.toY(); y++) {
+      // The structure that keeps a cell open clears it itself.
+      if (surveyedGround.holdsNoGround(column, y)) {
+        continue;
+      }
       String block = surveyedGround.block(column, y);
       boolean isDryPlant =
           Forest.organism(block)

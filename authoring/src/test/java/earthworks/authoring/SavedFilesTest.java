@@ -65,9 +65,9 @@ final class SavedFilesTest {
   /// The ways that a solved payload stops being readable. A whole one has a right checksum, so
   /// whatever wrote it saved the ground that holds its digest.
   enum UnreadableSolution {
-    LATER_VERSION(true, payload -> checksummed(with(payload, 4, 9))),
+    LATER_VERSION(true, payload -> checksummed(with(payload, 4, 10))),
     ANOTHER_TYPE(true, payload -> checksummed(with(payload, 0, 'Z'))),
-    HEADER_ONLY(true, payload -> checksummed(Arrays.copyOf(with(payload, 4, 9), 9))),
+    HEADER_ONLY(true, payload -> checksummed(Arrays.copyOf(with(payload, 4, 10), 9))),
     CHANGED_BYTE(false, payload -> with(payload, 20, payload[20] ^ 1)),
     INCOMPLETE(false, payload -> new byte[] {payload[0], payload[1], payload[2]}),
     NO_VERSION(false, payload -> checksummed(Arrays.copyOf(payload, 8)));

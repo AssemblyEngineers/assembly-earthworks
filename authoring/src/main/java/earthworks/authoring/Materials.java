@@ -52,7 +52,20 @@ final class Materials {
         rows.add(new Layered(ground.worldX[i], ground.worldZ[i], before, y, faces, runs));
       }
     }
+    rows.replaceAll(row -> keepingOpen(ground, row));
     return rows;
+  }
+
+  /// Names the cells of a row's cut or fill that are kept open, which the row passes over. The
+  /// independent check stops a surface that is one of them.
+  private static Layered keepingOpen(Ground ground, Layered row) {
+    int low = Math.min(row.intactY(), row.targetY());
+    int high = Math.max(row.intactY(), row.targetY());
+    if (low == high) {
+      return row;
+    }
+    var gaps = ground.keptOpenGaps(ground.at(row.x(), row.z()), low + 1, high);
+    return gaps.isEmpty() ? row : row.keeping(gaps);
   }
 
   /// Builds the row of a fitted column that keeps a band clear: the usual fill, with the band's
@@ -115,7 +128,10 @@ final class Materials {
       for (int y = grade.openingFromY[column]; y <= top; y++) {
         String block = ground.block(column, y);
         var cell = Cell.fromWorldCoordinates(ground.worldX[column], y, ground.worldZ[column]);
-        if (!Ground.air(block) && ground.natural.contains(block) && !sources.contains(cell)) {
+        if (!Ground.air(block)
+            && ground.natural.contains(block)
+            && !sources.contains(cell)
+            && !ground.holdsNoGround(column, y)) {
           clears.add(new Placement(cell, new BlockState(block, Map.of())));
         }
       }
@@ -174,7 +190,9 @@ final class Materials {
       }
       boolean changes = elevation > before || !ground.block(column, elevation).equals(id);
       boolean isOpenedBelow = grade.isOpened(column, elevation - 1);
-      if (changes && !ground.keepsUnderStructure(column, elevation, y, isOpenedBelow)) {
+      if (changes
+          && !ground.holdsNoGround(column, elevation)
+          && !ground.keepsUnderStructure(column, elevation, y, isOpenedBelow)) {
         BlockState state = states.computeIfAbsent(id, block -> new BlockState(block, Map.of()));
         appendRun(runs, elevation, state);
       }

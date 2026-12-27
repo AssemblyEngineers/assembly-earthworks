@@ -1105,6 +1105,8 @@ final class SolveHistory {
     if (row.targetY() >= row.intactY()) return;
     var column = acceptedOriginals.columns.get(key(row.x(), row.z()));
     for (long y = (long) row.targetY() + 1; y <= row.intactY(); y++) {
+      // The cut writes nothing in a cell that is kept open, so it claims no history there.
+      if (row.keepsOpen(y)) continue;
       var previous = column == null ? null : column.writes().get((int) y);
       var captured = touch(survey, row.x(), (int) y, row.z(), CLEAR);
       var cell = new Cell(row.x(), row.z(), (int) y);
@@ -1278,7 +1280,8 @@ final class SolveHistory {
         return CLEAR;
       }
       var captured = capturedOrAir(cell);
-      boolean isOpened = claim.orElseThrow().spill() && !WaterBodies.SOURCE.equals(captured);
+      var span = claim.orElseThrow();
+      boolean isOpened = (span.spill() || span.keptOpen()) && !WaterBodies.SOURCE.equals(captured);
       return isOpened ? CLEAR : captured;
     }
     return written
@@ -1443,7 +1446,11 @@ final class SolveHistory {
         // the block is gone without a claim. Old water in a spill still goes, where air is what
         // goes back.
         if (held(rules, x, y, z)) {
-          clearOldSource(rules, cell, original, previous).ifPresent(restorations::add);
+          if (isKeptOpen(rules, cell)) {
+            giveUp(previous);
+          } else {
+            clearOldSource(rules, cell, original, previous).ifPresent(restorations::add);
+          }
           continue;
         }
         var captured = asRecorded(rules, cell, original, state(x, y, z), previous.getValue());
@@ -1488,6 +1495,21 @@ final class SolveHistory {
       }
     }
     return List.copyOf(restorations);
+  }
+
+  private static boolean isKeptOpen(HistoryRules rules, Cell cell) {
+    return rules.claim(cell.x(), cell.y(), cell.z()).filter(ClaimColumn.Span::keptOpen).isPresent();
+  }
+
+  /// Records that this element has left a cell to the structure that keeps it open: the plan of the
+  /// structure empties it, and nothing goes back while the claim stands. The record then reads as a
+  /// write of air that saw what this element had written, so that either is expected there once the
+  /// claim is gone, and the saved original goes back.
+  private static void giveUp(Map.Entry<Integer, Write> record) {
+    var write = record.getValue();
+    if (!Ground.air(write.target().block())) {
+      record.setValue(new Write(CLEAR, write.applied().orElse(write.target())));
+    }
   }
 
   /// Whether this solve writes the cell, or leaves the ground that fills its owed plant.

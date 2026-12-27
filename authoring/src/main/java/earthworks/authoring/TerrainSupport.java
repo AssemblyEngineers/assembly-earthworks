@@ -142,16 +142,20 @@ final class TerrainSupport {
   }
 
   /// Whether a structure writes this cell or the one under it. Its block is not there to be asked
-  /// about yet, and the plan checks support again with it.
+  /// about yet, and the plan checks support again with it. A cell under it that the structure keeps
+  /// open holds nothing.
   private static boolean atOrOnHeldCell(SurveyClaims claims, Position at) {
     int x = Math.toIntExact(at.x());
     int y = Math.toIntExact(at.y());
     int z = Math.toIntExact(at.z());
-    return claims.holds(x, y, z) || claims.holds(x, y - 1, z) && !claims.spills(x, y - 1, z);
+    return claims.holds(x, y, z)
+        || claims.holds(x, y - 1, z)
+            && !claims.spills(x, y - 1, z)
+            && !claims.keptOpen(x, y - 1, z);
   }
 
   /// Reports the block evaluated by Engine, including a replacement that is itself unsupported, and
-  /// the spill that it would stand on.
+  /// the spill or cell kept open that it would stand on.
   private Refusal stranded(Problem problem, SurveyClaims claims, Position at) {
     var replacement = replacements.get(at);
     var location = new Box(at, at);
@@ -165,10 +169,8 @@ final class TerrainSupport {
     int below = Math.toIntExact(at.y()) - 1;
     int z = Math.toIntExact(at.z());
     String where =
-        claims.spills(x, below, z)
-            ? " on a spill of "
-                + claims.spillFormation(x, below, z).text()
-                + ", which holds nothing up"
+        claims.spills(x, below, z) || claims.keptOpen(x, below, z)
+            ? " on " + claims.opening(x, below, z) + ", which holds nothing up"
             : " without support";
     return new Refusal(
         "The work would leave "

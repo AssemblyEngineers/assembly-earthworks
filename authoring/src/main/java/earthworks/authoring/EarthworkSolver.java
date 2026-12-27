@@ -246,7 +246,7 @@ final class EarthworkSolver implements Solver {
     long cutVolume = 0;
     long fillVolume = 0;
     for (var row : edits.rows()) {
-      cutVolume += Math.max(0L, (long) row.intactY() - row.targetY());
+      cutVolume += cutCells(row);
       fillVolume += fillCells(row);
     }
     job.progress(TOTAL_PHASES, TOTAL_PHASES);
@@ -274,17 +274,35 @@ final class EarthworkSolver implements Solver {
         name("solved"), payload, summary, edits.vegetation().stops(), List.of(storeFile));
   }
 
-  /// Counts the rise above intact ground, excluding only the part occupied by the opening.
+  /// Counts the cells that a row cuts, apart from those kept open.
+  private static long cutCells(Layered row) {
+    long depth = (long) row.intactY() - row.targetY();
+    if (depth <= 0) {
+      return 0;
+    }
+    return depth - row.keptOpen().stream().mapToLong(gap -> gap.high() - gap.low() + 1L).sum();
+  }
+
+  /// Counts the rise above intact ground, excluding the parts occupied by the opening and kept
+  /// open.
   private static long fillCells(Layered row) {
     long rise = (long) row.targetY() - row.intactY();
     if (rise <= 0) {
       return 0;
+    }
+    for (var gap : row.keptOpen()) {
+      rise -= gap.high() - gap.low() + 1L;
     }
     if (!row.hasOpening()) {
       return rise;
     }
     long first = Math.max((long) row.intactY() + 1, row.openingFromY());
     long last = Math.min(row.targetY(), row.openingToY());
-    return rise - Math.max(0L, last - first + 1);
+    for (long y = first; y <= last; y++) {
+      if (!row.keepsOpen(y)) {
+        rise--;
+      }
+    }
+    return rise;
   }
 }

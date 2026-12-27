@@ -475,6 +475,13 @@ final class CapturedWorld {
     return new Ground(problem, job, claims.over(problem.world()), claims);
   }
 
+  /// The survey of an earthwork that fits these formations, as a solve without saved ground sees
+  /// it.
+  Ground surveyFits() {
+    var claims = new SurveyClaims(FitReader.readAll(problem), Map.of());
+    return new Ground(problem, job, claims.over(problem.world()), claims);
+  }
+
   Grade grading(Ground ground) {
     return new Grade(ground, element);
   }

@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.extension.api.Element;
-import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Rational;
 
 /// Reconstructs terrain from final operations using constraints frozen before grading.
@@ -94,6 +93,7 @@ final class TerrainCheck {
     var vegetation = edits.vegetation();
     verifyStructures(vegetation);
     var exact = verifyFootprint(edits);
+    verifyOpenCellsUnderSurface(exact.rows());
     // Replay owns the outer array. Columns still belong to the capture until a write
     // detaches one; the water-source replay observes the same copy-on-write rule.
     String[][] reconstructedCells = surveyedGround.cells.clone();
@@ -101,6 +101,7 @@ final class TerrainCheck {
     boolean[] soilCheckColumns = new boolean[surveyedGround.columnCount];
 
     removeVegetation(reconstructedCells, vegetation);
+    emptyKeptOpen(reconstructedCells);
     for (var row : edits.rows()) {
       applyColumn(reconstructedCells, finalTopY, row, exact);
     }
@@ -111,7 +112,7 @@ final class TerrainCheck {
     }
     applyPlantings(reconstructedCells, vegetation.plantings());
     // Ahead of containment, which would report falling ground over a spill as a gap in the bank.
-    verifyNothingFallsIntoSpills(reconstructedCells, finalTopY);
+    verifyNothingFallsIntoOpenCells(reconstructedCells, finalTopY);
 
     if (water != null) {
       water.verify(reconstructedCells, edits.sources(), biomes);
@@ -128,11 +129,67 @@ final class TerrainCheck {
     return exact;
   }
 
-  /// A spill holds nothing up, so no block that falls may end up directly over one. Where a
-  /// structure holds the cell above, its own block goes there.
-  private void verifyNothingFallsIntoSpills(String[][] reconstructedCells, int[] finalTopY) {
+  /// A cell that a structure keeps open must lie above its column's surface, or below a surface
+  /// that rests on ground or on a block of a structure. Each surveyed column is judged, whether the
+  /// earthwork changes it or not.
+  private void verifyOpenCellsUnderSurface(Map<Long, Layered> rows) {
     var claims = surveyedGround.claims;
-    if (!claims.hasSpills()) {
+    if (!claims.hasKeptOpen()) {
+      return;
+    }
+    for (int column = 0; column < surveyedGround.columnCount; column++) {
+      int x = surveyedGround.worldX[column];
+      int z = surveyedGround.worldZ[column];
+      var row = rows.get(key(x, z));
+      int surface = row == null ? surveyedGround.intactTopY[column] : row.targetY();
+      if (claims.keptOpen(x, surface, z)) {
+        throw openUnderSurface(column, surface, surface, "be in");
+      }
+      if (claims.keptOpen(x, surface - 1, z) && !claims.holds(x, surface, z)) {
+        throw openUnderSurface(column, surface, surface - 1, "rest on");
+      }
+    }
+  }
+
+  private Refusal openUnderSurface(int column, int surface, int open, String does) {
+    String keeper =
+        surveyedGround.claims.opening(
+            surveyedGround.worldX[column], open, surveyedGround.worldZ[column]);
+    return surveyedGround
+        .stop(
+            "The surface at Y "
+                + surface
+                + " would "
+                + does
+                + " "
+                + keeper
+                + " at Y "
+                + open
+                + ". Change the height of the surface here or move that structure, so that the"
+                + " surface is below the cells it keeps open, or rests on ground or on a block that"
+                + " it holds.",
+            column,
+            open)
+        .at(surveyedGround.subject("fits"));
+  }
+
+  /// A cell that a structure keeps open holds its air or its water once the plan is applied, and no
+  /// ground, whatever the survey saw there.
+  private void emptyKeptOpen(String[][] reconstructedCells) {
+    for (var at : surveyedGround.claims.keptOpenCells()) {
+      int column = surveyedGround.at(at.x(), at.z());
+      int offset = (int) at.y() - surveyedGround.minY;
+      if (column >= 0 && offset >= 0 && offset < surveyedGround.cells[column].length) {
+        editableColumn(reconstructedCells, column)[offset] = AIR;
+      }
+    }
+  }
+
+  /// A spill or a cell kept open holds nothing up, so no block that falls may end up directly over
+  /// one. Where a structure holds the cell above, its own block goes there.
+  private void verifyNothingFallsIntoOpenCells(String[][] reconstructedCells, int[] finalTopY) {
+    var claims = surveyedGround.claims;
+    if (!claims.hasSpills() && !claims.hasKeptOpen()) {
       return;
     }
     for (int column = 0; column < surveyedGround.columnCount; column++) {
@@ -146,19 +203,21 @@ final class TerrainCheck {
             || claims.holds(x, y, z)) {
           continue;
         }
-        Name spill = claims.spillFormation(x, y - 1, z);
+        String open = claims.opening(x, y - 1, z);
         var shore =
             usesStandaloneLining(column, finalTopY[column])
-                ? water.shoreOverSpill(column, y, spill)
+                ? water.shoreOverSpill(
+                    column,
+                    y,
+                    claims.spills(x, y - 1, z)
+                        ? "the spill of " + claims.spillFormation(x, y - 1, z).text()
+                        : open)
                 : null;
         if (shore != null) {
           throw shore;
         }
         throw surveyedGround
-            .stop(
-                "The " + block + " over a spill of " + spill.text() + " would fall into it.",
-                column,
-                y)
+            .stop("The " + block + " over " + open + " would fall into it.", column, y)
             .at(surveyedGround.subject("fits"));
       }
     }
@@ -258,6 +317,14 @@ final class TerrainCheck {
       throw surveyedGround.noAreaCovers(cell.x(), cell.y(), cell.z());
     }
     writeAllowed(column, cell.y());
+    var claims = surveyedGround.claims;
+    if (claims.keptOpen(cell.x(), cell.y(), cell.z())) {
+      throw stopped(
+          cell,
+          "The terrain change would change "
+              + claims.opening(cell.x(), cell.y(), cell.z())
+              + " here.");
+    }
     var row = rows.get(key(cell.x(), cell.z()));
     boolean inCut = row != null && cell.y() > row.targetY() && cell.y() <= row.intactY();
     if (!claimed.add(cell) || inRun(row, cell.y()) || !canReplaceCut && inCut) {
@@ -327,6 +394,7 @@ final class TerrainCheck {
     int intact = surveyedGround.intactTopY[column];
     int target = row.targetY();
     validateRow(row, column, intact, target);
+    verifyGaps(row, column, intact, target);
 
     // A witness-only row makes no edit and can be verified against the shared column.
     String[] blocks =
@@ -370,6 +438,9 @@ final class TerrainCheck {
       return;
     }
     for (int y = openingFromY[column]; y <= openingToY[column]; y++) {
+      if (surveyedGround.holdsNoGround(column, y)) {
+        continue;
+      }
       String existing = blocks[y - surveyedGround.minY];
       var cell = new Cell(row.x(), row.z(), y);
       var clear = exact.openingClears().remove(cell);
@@ -445,11 +516,35 @@ final class TerrainCheck {
     }
   }
 
+  /// A row passes over exactly the cells of its cut or fill that are kept open.
+  private void verifyGaps(Layered row, int column, int intact, int target) {
+    var claims = surveyedGround.claims;
+    int low = Math.min(intact, target);
+    int high = Math.max(intact, target);
+    for (var gap : row.keptOpen()) {
+      if (gap.low() <= low || gap.high() > high) {
+        throw surveyedGround.stop(
+            "The proposed terrain keeps cells open outside its cut and fill.", column, gap.low());
+      }
+    }
+    if (row.keptOpen().isEmpty() && !claims.hasKeptOpen()) {
+      return;
+    }
+    for (int y = low + 1; y <= high; y++) {
+      if (row.keepsOpen(y) != claims.keptOpen(row.x(), y, row.z())) {
+        throw surveyedGround.stop(
+            "The proposed terrain does not keep open the cells that the structures keep open.",
+            column,
+            y);
+      }
+    }
+  }
+
   /// Requires backing all the way up to the declared fill height and measures the top
   /// independently.
   private int verifyReplayedHeight(String[] blocks, int column, int intact, int target) {
     for (int y = intact + 1; y <= target; y++) {
-      if (isOpen(column, y)) {
+      if (isOpen(column, y) || surveyedGround.holdsNoGround(column, y)) {
         continue;
       }
       if (!surveyedGround.natural.contains(blocks[y - surveyedGround.minY])) {
@@ -478,6 +573,10 @@ final class TerrainCheck {
   /// Allows a cut only through dry natural ground or an already empty cell.
   private void applyCut(String[] blocks, int column, int target, int intact) {
     for (int y = target + 1; y <= intact; y++) {
+      // The cut passes over a cell that is kept open.
+      if (surveyedGround.holdsNoGround(column, y)) {
+        continue;
+      }
       writeAllowed(column, y);
       verifyDryExcavation(column, y, "cut");
       String existing = blocks[y - surveyedGround.minY];
@@ -495,13 +594,12 @@ final class TerrainCheck {
     String existing = blocks[offset];
     String material = run.material().block();
     if (surveyedGround.keptOpen(column, y)) {
+      String into =
+          surveyedGround.holdsNoGround(column, y)
+              ? " into a cell that a structure keeps open."
+              : " into a spill that a structure keeps open.";
       throw surveyedGround
-          .stop(
-              "The terrain change would write "
-                  + material
-                  + " into a spill that a structure keeps open.",
-              column,
-              y)
+          .stop("The terrain change would write " + material + into, column, y)
           .at(surveyedGround.subject("fits"));
     }
     verifyReplaceableGround(column, y, existing);
@@ -625,12 +723,20 @@ final class TerrainCheck {
     if (profileViolation != null && profileViolation.origin() == column) {
       throw profileRefusal(profileViolation, finalTopY);
     }
-    if (y != surveyedGround.intactTopY[column]
-        && (y <= surveyedGround.minY
-            || !surveyedGround.natural.contains(blocks[y - 1 - surveyedGround.minY])
-                && !surveyedGround.sealed(column, y - 1))) {
+    if (y != surveyedGround.intactTopY[column] && !isBacked(blocks, column, y)) {
       throw surveyedGround.stop("The changed surface has no solid ground beneath it.", column, y);
     }
+  }
+
+  /// Whether the surface at `y` may stand on the cell below it.
+  private boolean isBacked(String[] blocks, int column, int y) {
+    if (y <= surveyedGround.minY) {
+      return false;
+    }
+    return surveyedGround.natural.contains(blocks[y - 1 - surveyedGround.minY])
+        || surveyedGround.sealed(column, y - 1)
+        // A structure's block is the surface there, as the check of open cells requires.
+        || surveyedGround.holdsNoGround(column, y - 1);
   }
 
   /// A recess or fin needs four connected neighbours; a declared face breaks that check.
@@ -897,6 +1003,10 @@ final class TerrainCheck {
       if (y < surveyedGround.minY) {
         throw surveyedGround.stop("The soil is missing its solid base.", column, y);
       }
+      if (surveyedGround.holdsNoGround(column, y)) {
+        y--;
+        continue;
+      }
       String actual = reconstructedCells[column][y - surveyedGround.minY];
       // Under a structure's block the ground stays as it was surveyed, whatever the profile. It
       // is held to the same rule about falling.
@@ -912,6 +1022,7 @@ final class TerrainCheck {
       boolean falling =
           actual.endsWith(":sand") || actual.endsWith(":red_sand") || actual.endsWith(":gravel");
       if (falling
+          && !surveyedGround.holdsNoGround(column, y - 1)
           && (y == surveyedGround.minY
               || !surveyedGround.natural.contains(
                   reconstructedCells[column][y - surveyedGround.minY - 1]))) {

@@ -109,7 +109,8 @@ final class GroundCover {
         row.faceMask(),
         row.openingFromY(),
         row.openingToY(),
-        runs);
+        runs,
+        row.keptOpen());
   }
 
   /// The state without the mark of snow lying on it, or the state itself where it has none.

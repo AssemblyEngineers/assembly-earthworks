@@ -36,6 +36,8 @@ final class SurveyClaims {
   private final Set<Integer> effectiveFits = new HashSet<>();
   // The first formation in Landforms to fit that marks each spill cell.
   private final Map<Position, Name> spillFormations = new HashMap<>();
+  // The first formation in Landforms to fit that keeps each other cell open.
+  private final Map<Position, Name> keepingFormations = new HashMap<>();
 
   /// The claims of `fits`, which also take effect on the `written` cells of the saved ground, given
   /// as the written heights of each column.
@@ -49,8 +51,8 @@ final class SurveyClaims {
   /// captured block.
   ///
   /// @throws Refusal at the later `fits` row if two formations name different originals for a cell
-  ///   or one seals a cell that another spills, or at the claim's row if an original has a property
-  ///   that its block lacks
+  ///   or one seals a cell that another spills or keeps open, or at the claim's row if an original
+  ///   has a property that its block lacks
   void place(Set<Long> surveyed, int minY, int maxY, Name earthwork, DefaultBlockStates defaults) {
     for (var fit : fits) {
       var subject = new StopSubject(earthwork, name("fits"), fit.fit().row());
@@ -68,7 +70,7 @@ final class SurveyClaims {
           } else {
             isEffective = addAtWrittenCells(claim, fromY, toY, defaults);
           }
-          nameSpill(claim, fromY, toY, fit.fit().element().name());
+          nameOpenCells(claim, fromY, toY, fit.fit().element().name());
           if (isEffective) {
             effectiveFits.add(fit.fit().row());
           }
@@ -92,12 +94,13 @@ final class SurveyClaims {
     return !covered.isEmpty();
   }
 
-  private void nameSpill(Formation.Claim claim, int fromY, int toY, Name formation) {
-    if (!claim.spill()) {
+  private void nameOpenCells(Formation.Claim claim, int fromY, int toY, Name formation) {
+    if (!claim.spill() && !claim.keptOpen()) {
       return;
     }
+    var names = claim.spill() ? spillFormations : keepingFormations;
     for (long y = fromY; y <= toY; y++) {
-      spillFormations.putIfAbsent(new Position(claim.x(), y, claim.z()), formation);
+      names.putIfAbsent(new Position(claim.x(), y, claim.z()), formation);
     }
   }
 
@@ -119,21 +122,30 @@ final class SurveyClaims {
     if (claim.spill()) {
       column.spill(fromY, toY);
     }
+    if (claim.keptOpen()) {
+      column.keepOpen(fromY, toY);
+    }
   }
 
-  /// One formation cannot seal a cell that another keeps open.
+  /// One formation cannot seal a cell that another spills or keeps open.
   private static void requireOneMark(
       ClaimColumn column, Formation.Claim claim, int fromY, int toY) {
-    var other = OptionalInt.empty();
     if (claim.sealing()) {
-      other = column.lowestSpill(fromY, toY);
+      refuseBoth(claim, column.lowestSpill(fromY, toY), "marks it as a spill");
+      refuseBoth(claim, column.lowestKeptOpen(fromY, toY), "keeps it open");
     } else if (claim.spill()) {
-      other = column.lowestSeal(fromY, toY);
+      refuseBoth(claim, column.lowestSeal(fromY, toY), "marks it as a spill");
+    } else if (claim.keptOpen()) {
+      refuseBoth(claim, column.lowestSeal(fromY, toY), "keeps it open");
     }
+  }
+
+  private static void refuseBoth(Formation.Claim claim, OptionalInt other, String does) {
     if (other.isPresent()) {
       throw new Refusal(
-          "One formation in Landforms to fit seals water with this block and another marks it as a"
-              + " spill. Details: conflicting claims.",
+          "One formation in Landforms to fit seals water with this block and another "
+              + does
+              + ". Details: conflicting claims.",
           cell(claim.x(), other.getAsInt(), claim.z()));
     }
   }
@@ -180,6 +192,33 @@ final class SurveyClaims {
   /// The name of the first formation in Landforms to fit that marks this spill cell.
   Name spillFormation(int x, int y, int z) {
     return spillFormations.get(new Position(x, y, z));
+  }
+
+  /// Whether any formation keeps a cell open that is no spill.
+  boolean hasKeptOpen() {
+    return !keepingFormations.isEmpty();
+  }
+
+  /// Every cell that a formation keeps open and none spills, in no order.
+  List<Position> keptOpenCells() {
+    return keepingFormations.keySet().stream()
+        .filter(at -> keptOpen((int) at.x(), (int) at.y(), (int) at.z()))
+        .toList();
+  }
+
+  /// Whether a structure keeps this cell empty of ground. A spill reads false.
+  boolean keptOpen(int x, int y, int z) {
+    var claim = at(x, y, z);
+    return claim.isPresent() && claim.get().keptOpen();
+  }
+
+  /// What keeps this cell open, to say in a stop: the spill or the cell of the first formation in
+  /// Landforms to fit that marks it.
+  String opening(int x, int y, int z) {
+    var at = new Position(x, y, z);
+    return spills(x, y, z)
+        ? "a spill of " + spillFormations.get(at).text()
+        : "the cell that " + keepingFormations.get(at).text() + " keeps open";
   }
 
   /// The captured world with each claimed cell showing the block that it counts as.

@@ -1,5 +1,6 @@
 package earthworks.authoring;
 
+import earthworks.authoring.SolvedWriter.Gap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -715,7 +716,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
     return isLoose
         && (isOpenedBelow
             || y == minY
-            || claims.spills(worldX[column], y - 1, worldZ[column])
+            || keptOpen(column, y - 1)
             || !natural.contains(block(column, y - 1)));
   }
 
@@ -824,16 +825,43 @@ final class Ground implements HistoryRules, Forest.Blocks {
     return areaNumberAt(column, y) > 0 && claims.seals(worldX[column], y, worldZ[column]);
   }
 
-  /// Whether a structure keeps this cell open. Such a cell is no bank and no bed and takes no
-  /// block, inside an Area or not.
+  /// Whether a structure keeps this cell open, as a spill or otherwise. Such a cell is no bank and
+  /// no bed, takes no water and holds nothing up, inside an Area or not.
   boolean keptOpen(int column, int y) {
-    return claims.spills(worldX[column], y, worldZ[column]);
+    int x = worldX[column];
+    int z = worldZ[column];
+    return claims.spills(x, y, z) || claims.keptOpen(x, y, z);
+  }
+
+  /// Whether the earthwork writes and clears nothing at this cell, since a structure keeps it open
+  /// and it is no spill.
+  boolean holdsNoGround(int column, int y) {
+    return claims.hasKeptOpen() && claims.keptOpen(worldX[column], y, worldZ[column]);
+  }
+
+  /// The runs of the cells `low` through `high` of a column that take nothing, from the bottom up.
+  List<Gap> keptOpenGaps(int column, int low, int high) {
+    var gaps = new ArrayList<Gap>();
+    if (!claims.hasKeptOpen()) {
+      return gaps;
+    }
+    for (long y = low; y <= high; y++) {
+      if (!holdsNoGround(column, (int) y)) {
+        continue;
+      }
+      if (!gaps.isEmpty() && gaps.getLast().high() == y - 1) {
+        gaps.set(gaps.size() - 1, new Gap(gaps.getLast().low(), (int) y));
+      } else {
+        gaps.add(new Gap((int) y, (int) y));
+      }
+    }
+    return gaps;
   }
 
   /// Whether water beside this cell may leave through it. A spill counts for that only inside an
   /// Area, as a sealing cell counts as bank.
   boolean spills(int column, int y) {
-    return areaNumberAt(column, y) > 0 && keptOpen(column, y);
+    return areaNumberAt(column, y) > 0 && claims.spills(worldX[column], y, worldZ[column]);
   }
 
   boolean withinAreas(int x, int y, int z) {
