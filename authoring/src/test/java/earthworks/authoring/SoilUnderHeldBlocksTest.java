@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/// The ground under a block that a fitted structure holds keeps its state.
+/// The ground under a block that a fitted structure holds keeps its state. A cell that the
+/// structure only clears, keeps open or spills from is no such block.
 ///
 /// The ground is the control plain: grass at Y 5 over dirt at Y 4 over stone. A stand-in structure
 /// asks for the nine columns around (5, 5) and holds one block over the middle one.
@@ -90,6 +91,88 @@ final class SoilUnderHeldBlocksTest {
 
     assertEquals("minecraft:grass_block", after(changed, 5, 3));
     assertEquals("minecraft:dirt", after(changed, 5, 2));
+  }
+
+  @Test
+  void aClearedCellBearsOnNothing() throws Exception {
+    var dirt = originalState("minecraft:dirt");
+
+    var changed = changed(platform(3).clear(5, 5, 4, 4, dirt));
+
+    assertEquals("minecraft:grass_block", after(changed, 5, 3));
+    assertEquals("minecraft:dirt", after(changed, 5, 2));
+  }
+
+  @Test
+  void aSpillBearsOnNothing() throws Exception {
+    var dirt = originalState("minecraft:dirt");
+
+    var changed = changed(platform(3).hold(5, 5, 4, 4, dirt).spill(5, 5, 4, 4));
+
+    assertEquals("minecraft:grass_block", after(changed, 5, 3));
+    assertEquals("minecraft:dirt", after(changed, 5, 2));
+  }
+
+  /// One structure clears the cell and another writes a block into it, which is what stands there.
+  @Test
+  void aCellThatOneStructureClearsAndAnotherWritesBears() throws Exception {
+    var dirt = originalState("minecraft:dirt");
+    var clearing = world.registerFormation("cutting", platform(3).clear(5, 5, 4, 4, dirt));
+    var writing = world.registerFormation("pier", Formation.builder().hold(5, 5, 4, 4, dirt));
+    world.fitFormations(clearing, writing);
+
+    var changed = world.apply(solved(world.solve()));
+
+    assertEquals("minecraft:stone", after(changed, 5, 3));
+    assertEquals("minecraft:stone", after(changed, 5, 2));
+  }
+
+  /// The structure's block stands where a short plant did, and the plant's soil bears it.
+  @Test
+  void theSoilUnderABlockOnTheCellOfAShortPlantIsKept() throws Exception {
+    world.captureBlock(5, 6, 5, "minecraft:short_grass");
+    var plant = originalState("minecraft:short_grass");
+
+    var changed = changed(platform(8).hold(5, 5, 6, 6, plant));
+
+    assertEquals("minecraft:grass_block", after(changed, 5, 5));
+    assertEquals("minecraft:grass_block", after(changed, 4, 8));
+  }
+
+  /// A structure's floor goes a cell down and up again. The cell it leaves still holds the old
+  /// floor, under the floor that is held again, and was surveyed as stone.
+  @ParameterizedTest
+  @EnumSource(Gone.class)
+  void aCellThatAStructureLetsGoUnderAHeldOneGetsItsOriginalBack(Gone gone) throws Exception {
+    var stone = originalState("minecraft:stone");
+    var lowered = platform(3).hold(5, 5, 3, 3, AIR).hold(5, 5, 2, 2, stone);
+    build(platform(3).hold(5, 5, 3, 3, stone));
+    build(lowered);
+    world.captureBlock(5, 3, 5, BRICKS);
+    world.captureBlock(5, 2, 5, BRICKS);
+    var raised = platform(3).hold(5, 5, 3, 3, stone);
+    if (gone == Gone.GIVEN_BACK) {
+      raised.giveBack(5, 5, 2, 2, stone);
+    } else {
+      raised.owe(5, 5, 2, 2, stone);
+    }
+
+    var changed = build(raised);
+    var next = build(platform(3).hold(5, 5, 3, 3, stone));
+
+    assertEquals("minecraft:stone", changed.get(new Position(5, 2, 5)));
+    assertFalse(next.containsKey(new Position(5, 2, 5)), next::toString);
+    assertEquals("minecraft:stone", world.block(5, 2, 5));
+  }
+
+  /// Fits one formation, solves, applies the plan to the world and accepts the solve.
+  private Map<Position, String> build(Formation.Builder formation) throws Exception {
+    fit(formation);
+    var solution = solved(world.solve());
+    var changed = world.apply(solution);
+    changed.forEach(world::captureBlock);
+    world.acceptProposal(solution);
+    return changed;
   }
 
   @Test

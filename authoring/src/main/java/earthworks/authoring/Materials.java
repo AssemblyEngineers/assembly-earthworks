@@ -190,9 +190,16 @@ final class Materials {
       }
       boolean changes = elevation > before || !ground.block(column, elevation).equals(id);
       boolean isOpenedBelow = grade.isOpened(column, elevation - 1);
-      if (changes
-          && !ground.holdsNoGround(column, elevation)
-          && !ground.keepsUnderStructure(column, elevation, y, isOpenedBelow)) {
+      var kept = ground.keptUnderStructure(column, elevation, y, isOpenedBelow);
+      if (ground.holdsNoGround(column, elevation)) {
+        continue;
+      }
+      if (kept.isPresent()) {
+        // A structure that gives the cell back may still have its own block here.
+        if (!ground.captured(column, elevation).equals(kept.get().block())) {
+          appendRun(runs, elevation, kept.get());
+        }
+      } else if (changes) {
         BlockState state = states.computeIfAbsent(id, block -> new BlockState(block, Map.of()));
         appendRun(runs, elevation, state);
       }

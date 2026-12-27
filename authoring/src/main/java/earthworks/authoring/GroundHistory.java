@@ -359,6 +359,9 @@ public final class GroundHistory {
   /// air as its own original if it starts to track the cell. Half of a two-block plant is the
   /// exception, which the earthwork surveys and saves as the plant.
   ///
+  /// A written cell whose block is air is claimed as cleared ([Formation.Builder#clear]), so the
+  /// earthwork keeps no ground as surveyed on its account.
+  ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
   /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs
   /// [Formation.Builder#keepOpen], an opening or clearance in the formation, since a claim alone
@@ -373,7 +376,10 @@ public final class GroundHistory {
     }
     for (var cell : history.trackedCells()) {
       var original = history.originalState(rules, cell);
-      if (writes.containsKey(cell)) {
+      var write = writes.get(cell);
+      if (write != null && Ground.air(write.block())) {
+        formation.clear(cell.x(), cell.z(), cell.y(), cell.y(), original);
+      } else if (write != null) {
         formation.hold(cell.x(), cell.z(), cell.y(), cell.y(), original);
       } else if (history.isFilled(cell)) {
         continue;

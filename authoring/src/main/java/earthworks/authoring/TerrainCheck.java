@@ -1015,8 +1015,10 @@ final class TerrainCheck {
       // Under a structure's block the ground stays as it was surveyed, whatever the profile. It
       // is held to the same rule about falling.
       boolean isKept =
-          surveyedGround.keepsUnderStructure(column, y, target, isOpen(column, y - 1))
-              && actual.equals(surveyedGround.block(column, y));
+          surveyedGround
+              .keptUnderStructure(column, y, target, isOpen(column, y - 1))
+              .filter(kept -> actual.equals(kept.block()))
+              .isPresent();
       if (!isKept
           && !expected.equals(actual)
           && !isDirtLeft(reconstructedCells[column], column, y, expected)) {

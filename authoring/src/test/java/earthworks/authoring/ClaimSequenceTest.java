@@ -19,8 +19,9 @@ import org.junit.jupiter.api.Test;
 
 /// Replays seeded sequences of solving, accepting, applying, rolling back and moving a structure in
 /// the column (5, 5). Every plan must give the earthwork's own ground with the structure's blocks
-/// in it, except that surveyed ground under a held block stays, as does dirt under one where the
-/// earthwork had asked for grass, and the earthwork must never stop.
+/// in it, except that surveyed ground under a held block stays, or comes back into a cell that the
+/// structure gives back there, as does dirt under one where the earthwork had asked for grass, and
+/// the earthwork must never stop.
 final class ClaimSequenceTest {
   private static final int RUNS = 300;
   private static final int STEPS = 6;
@@ -84,7 +85,7 @@ final class ClaimSequenceTest {
               .filter(y -> !next.containsKey(y) && cells.contains(y + 1))
               .filter(y -> world.block(5, y, 5).equals("minecraft:dirt"))
               .collect(Collectors.toSet());
-      verify(world, planned, top, cells, turned, block, context);
+      verify(world, planned, top, history, cells, turned, block, context);
       if (action >= 5) {
         planned.forEach((y, state) -> world.captureBlock(5, y, 5, state));
       }
@@ -159,6 +160,7 @@ final class ClaimSequenceTest {
       CapturedWorld world,
       Map<Integer, String> planned,
       int top,
+      Map<Integer, Saved> history,
       List<Integer> cells,
       Set<Integer> turned,
       String block,
@@ -167,7 +169,9 @@ final class ClaimSequenceTest {
     var ground = column(alone(top));
     for (int y = 0; y <= 12; y++) {
       String earth = ground.getOrDefault(y, CapturedWorld.intactBlock(y));
-      if (standsUnderABlock(world, y, top, cells)) {
+      boolean comesBack =
+          history.containsKey(y) || world.block(5, y, 5).equals(CapturedWorld.intactBlock(y));
+      if (comesBack && standsUnderABlock(y, top, cells)) {
         earth = CapturedWorld.intactBlock(y);
       }
       if (turned.contains(y) && earth.equals("minecraft:grass_block")) {
@@ -194,14 +198,12 @@ final class ClaimSequenceTest {
         .collect(Collectors.toSet());
   }
 
-  /// Whether the surveyed ground still stands at Y `y` under a held block: at most three cells
-  /// under it, with only ground between.
-  private static boolean standsUnderABlock(
-      CapturedWorld world, int y, int top, List<Integer> cells) {
+  /// Whether the surveyed ground belongs at Y `y` under a held block: at most three cells under it,
+  /// with only ground between.
+  private static boolean standsUnderABlock(int y, int top, List<Integer> cells) {
     int surface = top == ClaimedCellsTest.NO_PLATFORM ? INTACT_TOP : top;
     return y <= Math.min(INTACT_TOP, surface)
         && !cells.contains(y)
-        && world.block(5, y, 5).equals(CapturedWorld.intactBlock(y))
         && cells.stream()
             .anyMatch(held -> held > y && held <= y + 3 && (held == y + 1 || held - 1 <= surface));
   }

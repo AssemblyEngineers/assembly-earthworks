@@ -607,6 +607,11 @@ final class Ground implements HistoryRules, Forest.Blocks {
     }
   }
 
+  /// The block that stands at a cell now, which the intact survey can differ from.
+  String captured(int column, int y) {
+    return capturedWorld.block(worldX[column], y, worldZ[column]);
+  }
+
   /// The state that stands at a cell now, which the intact survey can differ from.
   BlockState standing(int x, int y, int z) {
     try {
@@ -688,25 +693,39 @@ final class Ground implements HistoryRules, Forest.Blocks {
     return block;
   }
 
-  /// Whether the surveyed ground of this cell stays, under a surface at `target`, because a
-  /// structure's block bears on it. A structure holds a block at most [#BEARING_DEPTH] cells above
-  /// it with only ground between, so an earthwork lays no soil here: the structure was solved on
-  /// what the cell holds, and it has to find the same there when it is solved again. Where the
-  /// earthwork's own soil stands there instead, the cell is laid as the profile says, which is that
-  /// soil again for as long as the profile does not change. A held cell itself is written as any
-  /// other, unless it is kept open. A cell kept open is held, so the ground below a passage stays
-  /// too. Sand, red sand and gravel that would fall are not kept either.
+  /// The block that the surveyed ground of this cell keeps under a surface at `target`, because a
+  /// structure's block bears on it, or nothing where the profile lays the cell. A structure holds a
+  /// block at most [#BEARING_DEPTH] cells above it with only ground between, so an earthwork lays
+  /// no soil here: the structure was solved on what the cell holds, and it has to find the same
+  /// there when it is solved again. A cell that a structure clears, keeps open or spills through
+  /// bears nothing. Where the earthwork's own soil stands there instead, the cell is laid as the
+  /// profile says, which is that soil again for as long as the profile does not change. A held cell
+  /// itself is written as any other. Sand, red sand and gravel that would fall are not kept either.
+  ///
+  /// A cell that a structure gives back or owes keeps its ground whatever stands there, so the
+  /// earthwork writes the block where the capture shows something else.
   ///
   /// @param isOpenedBelow whether an opening clears the cell below
-  boolean keepsUnderStructure(int column, int y, int target, boolean isOpenedBelow) {
+  Optional<BlockState> keptUnderStructure(int column, int y, int target, boolean isOpenedBelow) {
     int x = worldX[column];
     int z = worldZ[column];
-    return y <= intactTopY[column]
-        && natural.contains(block(column, y))
-        && !claims.holds(x, y, z)
-        && isHeldOver(x, y, z, target)
-        && !wouldFall(column, y, isOpenedBelow)
-        && capturedWorld.block(x, y, z).equals(block(column, y));
+    String surveyed = block(column, y);
+    var claim = claims.at(x, y, z);
+    boolean isKept =
+        y <= intactTopY[column]
+            && natural.contains(surveyed)
+            && !claims.holds(x, y, z)
+            && isHeldOver(x, y, z, target)
+            && !wouldFall(column, y, isOpenedBelow)
+            && (claim.isPresent() || capturedWorld.block(x, y, z).equals(surveyed));
+    if (!isKept) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        claim
+            .map(ClaimColumn.Span::original)
+            .filter(original -> original.block().equals(surveyed))
+            .orElseGet(() -> new BlockState(surveyed, Map.of())));
   }
 
   /// Whether the surveyed block of a cell is one that falls, with nothing solid to be left below.
@@ -723,7 +742,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
 
   private boolean isHeldOver(int x, int y, int z, int target) {
     for (int above = y + 1; above <= y + BEARING_DEPTH; above++) {
-      if (claims.holds(x, above, z)) {
+      if (claims.bears(x, above, z)) {
         return true;
       }
       if (above > target) {

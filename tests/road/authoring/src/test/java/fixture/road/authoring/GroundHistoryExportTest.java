@@ -1079,6 +1079,45 @@ final class GroundHistoryExportTest {
     }
 
     @Test
+    void cellWrittenAsAirIsClaimedAsCleared() {
+      world.put(WEST, GRASS);
+      var history = open();
+      history.write(WEST, AIR);
+      history.write(MIDDLE, BRICKS);
+      history.finish();
+
+      assertEquals(
+          List.of(cleared(WEST, GRASS), claim(MIDDLE, DIRT, Formation.Holding.HELD)),
+          claims(history));
+    }
+
+    @Test
+    void blockOnTheCellOfAShortPlantIsNotCleared() {
+      var at = new Position(5, -60, 6);
+      var plant = state("minecraft:short_grass");
+      world.put(at, plant);
+
+      var claimed = claims(finished(at));
+
+      assertEquals(List.of(claim(at, plant, Formation.Holding.HELD)), claimed);
+    }
+
+    private static Formation.Claim cleared(Position cell, BlockState original) {
+      int y = (int) cell.y();
+      return new Formation.Claim(
+          (int) cell.x(),
+          (int) cell.z(),
+          y,
+          y,
+          original,
+          Formation.Holding.HELD,
+          false,
+          false,
+          false,
+          true);
+    }
+
+    @Test
     void cellThatAlreadyShowsItsOriginalIsNotClaimed() {
       accept(BRICKS, WEST);
 
