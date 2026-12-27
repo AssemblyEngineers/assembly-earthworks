@@ -666,7 +666,8 @@ final class ClaimedCellsTest {
       var filled = solved(world.solve());
 
       assertEquals(AIR, savedOriginal(filled, FILLED));
-      assertEquals("minecraft:dirt", savedOriginal(filled, below).block());
+      // The held block bears on this ground, so the earthwork lays nothing here.
+      assertFalse(tracked(filled, below));
       world.apply(filled).forEach(world::captureBlock);
       world.acceptProposal(filled);
       world.captureBlock(FILLED, Ground.AIR);

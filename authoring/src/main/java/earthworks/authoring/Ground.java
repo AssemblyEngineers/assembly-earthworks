@@ -24,6 +24,10 @@ import org.assemblyengine.extension.api.space.Position;
 /// The intact survey grid shared by grading, material selection and verification.
 final class Ground implements HistoryRules, Forest.Blocks {
   static final String AIR = "minecraft:air";
+
+  /// A footing on rock bears only where the rock is three blocks deep.
+  private static final int BEARING_DEPTH = 3;
+
   static final int[] DX = {-1, 1, 0, 0};
   static final int[] DZ = {0, 0, -1, 1};
   static final Set<String> ROCK =
@@ -681,6 +685,34 @@ final class Ground implements HistoryRules, Forest.Blocks {
       observeCapturedState(x, y, z);
     }
     return block;
+  }
+
+  /// Whether the surveyed ground of this cell stays, under a surface at `target`, because a
+  /// structure's block bears on it. A structure holds a block at most [#BEARING_DEPTH] cells above
+  /// it with only ground between, so an earthwork lays no soil here: the structure was solved on
+  /// what the cell holds, and it has to find the same there when it is solved again. Where the
+  /// earthwork's own soil already stands, that is what the structure found, so it is laid as
+  /// before. A held cell itself is written as any other.
+  boolean keepsUnderStructure(int column, int y, int target) {
+    int x = worldX[column];
+    int z = worldZ[column];
+    return y <= intactTopY[column]
+        && natural.contains(block(column, y))
+        && !claims.holds(x, y, z)
+        && isHeldOver(x, y, z, target)
+        && standing(x, y, z).block().equals(block(column, y));
+  }
+
+  private boolean isHeldOver(int x, int y, int z, int target) {
+    for (int above = y + 1; above <= y + BEARING_DEPTH; above++) {
+      if (claims.holds(x, above, z)) {
+        return true;
+      }
+      if (above > target) {
+        return false;
+      }
+    }
+    return false;
   }
 
   boolean in(Box box, int column) {

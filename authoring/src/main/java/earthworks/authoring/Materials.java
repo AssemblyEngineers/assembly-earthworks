@@ -170,7 +170,8 @@ final class Materials {
                 donorBase)
             .at(ground.areaSubject(donor));
       }
-      if (elevation > before || !ground.block(column, elevation).equals(id)) {
+      boolean changes = elevation > before || !ground.block(column, elevation).equals(id);
+      if (changes && !ground.keepsUnderStructure(column, elevation, y)) {
         BlockState state = states.computeIfAbsent(id, block -> new BlockState(block, Map.of()));
         appendRun(runs, elevation, state);
       }

@@ -18,10 +18,11 @@ import org.junit.jupiter.api.Test;
 
 /// Replays seeded sequences of solving, accepting, applying, rolling back and moving a structure in
 /// the column (5, 5). Every plan must give the earthwork's own ground with the structure's blocks
-/// in it, and the earthwork must never stop.
+/// in it, except that surveyed ground under a held block stays, and the earthwork must never stop.
 final class ClaimSequenceTest {
   private static final int RUNS = 300;
   private static final int STEPS = 6;
+  private static final int INTACT_TOP = 5;
   private static final List<Integer> TOPS = List.of(3, 4, 6, 7, 8, ClaimedCellsTest.NO_PLATFORM);
   private static final List<String> BLOCKS =
       List.of("minecraft:stone_bricks", "minecraft:stone", "minecraft:dirt", Ground.AIR);
@@ -151,12 +152,27 @@ final class ClaimSequenceTest {
     var ground = column(alone(top));
     for (int y = 0; y <= 12; y++) {
       String earth = ground.getOrDefault(y, CapturedWorld.intactBlock(y));
+      if (standsUnderABlock(world, y, top, cells)) {
+        earth = CapturedWorld.intactBlock(y);
+      }
       // A claim alone does not keep the earthwork's fill out of a cell that is held as air.
       boolean filled = ground.containsKey(y) && !Ground.air(earth) && Ground.air(block);
       String expected = cells.contains(y) && !filled ? block : earth;
       String actual = planned.getOrDefault(y, world.block(5, y, 5));
       assertEquals(expected, actual, context + ", Y " + y);
     }
+  }
+
+  /// Whether the surveyed ground still stands at Y `y` under a held block: at most three cells
+  /// under it, with only ground between.
+  private static boolean standsUnderABlock(
+      CapturedWorld world, int y, int top, List<Integer> cells) {
+    int surface = top == ClaimedCellsTest.NO_PLATFORM ? INTACT_TOP : top;
+    return y <= Math.min(INTACT_TOP, surface)
+        && !cells.contains(y)
+        && world.block(5, y, 5).equals(CapturedWorld.intactBlock(y))
+        && cells.stream()
+            .anyMatch(held -> held > y && held <= y + 3 && (held == y + 1 || held - 1 <= surface));
   }
 
   /// What the earthwork alone writes for this platform over the untouched plain.

@@ -1469,7 +1469,11 @@ def verify_built_and_moved_abutment(runtime, target, road_jar):
         fixture.design(standing, opening)
         fixture.solve_both(relocated)
         changes, returned = fixture.plan(relocated)
-        assert returned == built, changes
+        # The earthwork laid its own soil where the abutment had stood while it was away. The
+        # abutment comes back onto that soil and bears on it, so it stays.
+        stone = {"block": "minecraft:stone", "properties": {}}
+        under = {(x, -63, 6): stone for x in (5, 7)}
+        assert returned == changed_capture(fixture.site, built, under), changes
         solve_again_without_changes(fixture, returned, findings=STANDING)
         print("claimed cells: a moved abutment solves again and moves back")
 

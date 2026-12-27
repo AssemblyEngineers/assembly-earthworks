@@ -888,6 +888,7 @@ final class TerrainCheck {
   /// Requires every expected layer through backing and checks support under falling soil.
   private void verifyLayers(
       int column, int y, List<String> reference, String[][] reconstructedCells) {
+    int target = y;
     for (String expected : reference) {
       if (isOpen(column, y)) {
         // A roof thinner than the soil profile ends at the opening instead of at backing.
@@ -897,6 +898,12 @@ final class TerrainCheck {
         throw surveyedGround.stop("The soil is missing its solid base.", column, y);
       }
       String actual = reconstructedCells[column][y - surveyedGround.minY];
+      // Under a structure's block the ground stays as it was surveyed, whatever the profile.
+      if (surveyedGround.keepsUnderStructure(column, y, target)
+          && actual.equals(surveyedGround.block(column, y))) {
+        y--;
+        continue;
+      }
       if (!expected.equals(actual)) {
         throw surveyedGround.stop(
             "The soil should use " + expected + " here, but uses " + actual + ".", column, y);
