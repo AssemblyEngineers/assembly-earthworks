@@ -360,8 +360,9 @@ public final class GroundHistory {
   /// exception, which the earthwork surveys and saves as the plant.
   ///
   /// The structure's blocks win held cells only as `STRUCTURE` or `ENVELOPE` parts that are not air
-  /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs an opening or
-  /// clearance in the formation, since a claim alone does not keep earth out of it.
+  /// ([Formation.Holding#HELD]). A cell that the structure keeps clear needs
+  /// [Formation.Builder#keepOpen], an opening or clearance in the formation, since a claim alone
+  /// does not keep earth out of it. This method keeps no cell open, so call `keepOpen` for those.
   ///
   /// @param formation the formation that the structure publishes
   /// @throws IllegalArgumentException if the formation already claims a cell with another original

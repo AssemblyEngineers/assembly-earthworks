@@ -574,8 +574,8 @@ standing there is read like any other, so a built one stops the solve.
 A structure's blocks win only as `STRUCTURE` or `ENVELOPE` parts that are not air. A
 `STRUCTURE` part is one of a role of class `BODY`, `SURFACE`, `OVERLAY`, `EDGE` or `FIXTURE`.
 Firm earth outranks air in the plan, so the earthwork fills a cell that the structure holds
-as air. A cell that the structure keeps clear needs an `opening` or clearance in its
-formation, since a claim alone does not keep earth out of it.
+as air. A cell that the structure keeps clear needs [`keepOpen`](#keep-cells-open-for-a-passage-or-a-channel),
+an `opening` or clearance in its formation, since a claim alone does not keep earth out of it.
 
 A claim needs no column in the formation. In a column that no area covers, a claim has no
 effect on a cell unless the earthwork's saved ground writes that cell. Properties that a
@@ -758,6 +758,55 @@ To take a weir or a lock away, take the water out first.
 2. Remove the structure, then solve and apply the earthwork again.
 
 Removing both at once stops the solve at the water that is still in the claimed cells.
+
+### Keep cells open for a passage or a channel
+
+A tunnel's passage and an aqueduct's trough must hold no ground, whatever the earthwork over or
+beside them builds. The structure's formation marks those cells as kept open.
+
+```java
+formation.hold(x, z, fromY, toY, original).keepOpen(x, z, fromY, toY);
+```
+
+A kept cell has to be held, as a sealed cell does. It needs no column, so the structure states no
+height to use this, and one column takes any number of runs. A cell cannot be both sealed and kept
+open, in one formation or across two. A cell that is both kept open and a spill is a spill.
+
+The earthwork that fits the formation treats a kept cell as follows.
+
+- It puts nothing into it, neither fill nor the soil it lays under its surface, and it does not
+  clear it, not even for a cut or an opening. The structure writes its own air or water there.
+- Its surface must not be in a kept cell, or lie directly on one. A block that the structure holds
+  between the two is enough, such as a tunnel's lining. The solve stops otherwise, names the
+  structure and the cell, and asks you to change the height or move the structure. This applies to
+  every column inside the `areas`, the ones the earthwork leaves as they are included, so a passage
+  cannot come out through natural ground there. A surface below all the kept cells needs nothing.
+- Sand or gravel may not end up directly over a kept cell, and no block that the support check
+  finds standing on one. Where the structure holds the cell above, its own block goes there.
+- It counts the cell as neither bank nor bed, and never puts water in it. Water that would touch it
+  stops the solve, as at any gap in a bank. A [spill](#let-water-leave-through-a-spill) lets water
+  leave, and a kept cell does not.
+
+A kept cell is held, so [its fitted height gives way](#two-structures-at-one-column) to a higher
+one as for any other block, and the ground below it
+[stays as surveyed](#claim-the-cells-a-structure-holds).
+
+Soil that the earthwork laid in a cell before it was kept open is left to the structure's plan to
+clear. The earthwork keeps the original ground on record and puts nothing back while the claim
+stands. When the structure goes, it gives its cells back as for any
+[move or removal](#move-or-remove-a-built-structure), and the earthwork lays its own ground there
+or restores the original.
+
+The structure's author owes that every kept cell gets the air or the water that the design says it
+holds, and that the structure's blocks around the cells hold back what they have to.
+`GroundHistory.addClaimsTo` keeps no cell open, so call `keepOpen` for those. A claim has no effect
+outside the `areas`, except at a cell that the earthwork's saved ground writes.
+
+A formation that keeps a cell open has file version 4, so an older Earthworks refuses it. Where a
+kept cell lies in an earthwork's cut or fill, the earthwork's solution has
+[payload version 9](#saved-formats-and-recovery). The road fixture's
+[tunnel](tests/road/authoring/src/main/java/fixture/road/authoring/Road.java) marks its passage
+this way, and `planTest` builds, moves and removes it in the real runtime.
 
 ### Move or remove a built structure
 
@@ -1223,7 +1272,8 @@ a column counts as not given when all of the following hold.
 - The other one could not give way in turn: it holds a block at or above the first one's height,
   holds none there, or asks for clear blocks.
 - It asks for no clear blocks above its own height there.
-- Neither one has an opening, a sealing cell or a spill in the column.
+- Neither one has an opening, a sealing cell or a spill in the column. A
+  [cell kept open](#keep-cells-open-for-a-passage-or-a-channel) does not count here.
 
 The faces it asked for in that column are dropped with the height. The order of `fits`, the
 names of the structures and whether they are built make no difference.

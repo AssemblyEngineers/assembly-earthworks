@@ -68,8 +68,9 @@ public final class Formation {
   public enum Holding {
     /// The structure writes these cells. Its blocks win only as `STRUCTURE` or `ENVELOPE` parts
     /// that are not air, where a `STRUCTURE` part is one of a role of class `BODY`, `SURFACE`,
-    /// `OVERLAY`, `EDGE` or `FIXTURE`. A cell that the structure keeps clear needs an opening or
-    /// clearance in its formation, since a claim alone does not keep earth out of it.
+    /// `OVERLAY`, `EDGE` or `FIXTURE`. A cell that the structure keeps clear needs
+    /// [Builder#keepOpen], an opening or clearance in its formation, since a claim alone does not
+    /// keep earth out of it.
     HELD,
     /// The structure no longer writes these cells, but its blocks still stand there until the plan
     /// replaces them.

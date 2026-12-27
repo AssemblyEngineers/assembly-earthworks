@@ -694,7 +694,8 @@ final class Ground implements HistoryRules, Forest.Blocks {
   /// what the cell holds, and it has to find the same there when it is solved again. Where the
   /// earthwork's own soil stands there instead, the cell is laid as the profile says, which is that
   /// soil again for as long as the profile does not change. A held cell itself is written as any
-  /// other. Sand, red sand and gravel that would fall are not kept either.
+  /// other, unless it is kept open. A cell kept open is held, so the ground below a passage stays
+  /// too. Sand, red sand and gravel that would fall are not kept either.
   ///
   /// @param isOpenedBelow whether an opening clears the cell below
   boolean keepsUnderStructure(int column, int y, int target, boolean isOpenedBelow) {

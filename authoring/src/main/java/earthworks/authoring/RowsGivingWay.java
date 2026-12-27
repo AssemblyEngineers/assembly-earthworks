@@ -23,6 +23,11 @@ import org.assemblyengine.extension.api.Name;
 /// A row that asks for clear blocks above it never gives way, and nothing does where either
 /// structure has an opening, a sealing cell or a spill in the column. A column where that does not
 /// leave one height stops the solve, naming two structures that disagree there.
+///
+/// A cell that a structure keeps open does not count among those marks. It is held, so a row gives
+/// way only to a height above it, and the check of the finished surface stops at a surface that
+/// would be in it or rest on it. Counting it would stop the solve for a tunnel that lies well below
+/// a road beside it.
 final class RowsGivingWay {
   /// One row's place: the `fits` row of its structure, counted from zero, and its column.
   private record Place(int fit, long column) {}
