@@ -911,8 +911,10 @@ final class SolveHistory {
   /// Whether the cell holds dirt where this earthwork laid grass or mycelium, which the game turns
   /// to dirt under a block. The accepted write says so, or its witness does where that is another
   /// block than the first ground: a later solve has asked for something else there, and no plan has
-  /// run it yet. First ground that nothing was laid on, as in a dug cell, is not meant. Nor is a
-  /// cell that a structure claims, where dirt may be the structure's own block.
+  /// run it yet. A record looks the same once that plan has run and a person has put dirt into the
+  /// emptied cell, so the witness counts only while the cell is covered. First ground that nothing
+  /// was laid on, as in a dug cell, is not meant. Nor is a cell that a structure claims, where dirt
+  /// may be the structure's own block.
   private boolean isTurnedToDirt(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     if (!isEarthwork
@@ -923,7 +925,17 @@ final class SolveHistory {
     }
     var seen = previous.witnessed().block();
     return GroundCover.turnsToDirt(previous.target().block())
-        || GroundCover.turnsToDirt(seen) && !seen.equals(original.block());
+        || GroundCover.turnsToDirt(seen)
+            && !seen.equals(original.block())
+            && isCovered(rules, cell);
+  }
+
+  /// Whether something other than air, a plant or snow lies on a cell in the capture, or a
+  /// structure holds the cell above.
+  private boolean isCovered(HistoryRules rules, Cell cell) {
+    int above = cell.y() + 1;
+    return held(rules, cell.x(), above, cell.z())
+        || !GroundCover.leavesOpen(capturedOrAir(new Cell(cell.x(), cell.z(), above)).block());
   }
 
   /// A plan replaces only the blocks that a write names. So where water runs into a cell that this

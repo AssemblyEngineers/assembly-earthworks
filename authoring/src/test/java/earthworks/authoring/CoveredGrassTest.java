@@ -26,6 +26,7 @@ import org.assemblyengine.authoring.api.Stopped;
 import org.assemblyengine.authoring.api.StoreName;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -509,9 +510,12 @@ final class CoveredGrassTest {
   }
 
   /// The earthwork laid the grass, a design that no plan has run digs there, and only then the game
-  /// turns the grass.
-  @Test
-  void grassThatALaterUnappliedSolveWouldDigIsStillTheEarthworks() throws Exception {
+  /// turns the grass. The record of that looks like the one of a dug cell, so the dirt is taken
+  /// only while something lies on the cell or the structure holds the cell above.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void grassThatALaterUnappliedSolveWouldDigIsStillTheEarthworks(boolean isDeckStanding)
+      throws Exception {
     var deck = Structure.ROAD.cells(7);
     fit(holding(platform(7, 0), deck));
     plan();
@@ -520,10 +524,50 @@ final class CoveredGrassTest {
     world.acceptProposal(solved(world.solve()));
     var aged = age();
     assertTrue(aged.contains(new Position(5, 7, 5)), aged::toString);
+    if (!isDeckStanding) {
+      demolish(deck);
+    }
 
     var solution = world.solve();
 
     solved(solution);
+  }
+
+  /// The same with a block that no structure claims.
+  @Test
+  void grassThatALaterUnappliedSolveWouldDigStaysTheEarthworksUnderABlock() throws Exception {
+    fit(platform(7, 0));
+    plan();
+    fit(platform(6, 0));
+    world.acceptProposal(solved(world.solve()));
+    world.captureBlock(5, 8, 5, "minecraft:oak_leaves");
+    age();
+
+    var solution = world.solve();
+
+    solved(solution);
+  }
+
+  /// The earthwork emptied the cell of the grass that it had laid there. Dirt that a person puts
+  /// into it is theirs, since nothing covers it.
+  @ParameterizedTest
+  @CsvSource({"true, minecraft:air", "false, minecraft:air", "false, minecraft:snow"})
+  void dirtThatAPersonPutIntoAnEmptiedCellStops(boolean isDesignRemoved, String onTop)
+      throws Exception {
+    var cell = new Position(5, 7, 5);
+    fit(platform(7, 0));
+    plan();
+    if (isDesignRemoved) {
+      world.fitNothing();
+    } else {
+      fit(platform(6, 0));
+    }
+    plan();
+    assertEquals(Ground.AIR, at(cell));
+    world.captureBlock(cell, DIRT);
+    world.captureBlock(5, 8, 5, onTop);
+
+    assertTrue(stop().startsWith(CHANGED));
   }
 
   @ParameterizedTest
@@ -600,6 +644,21 @@ final class CoveredGrassTest {
 
     assertEquals(isAccepted, refusal.isEmpty(), refusal::toString);
     refusal.ifPresent(reason -> assertTrue(reason.startsWith("The soil should use"), reason));
+  }
+
+  /// Nothing above the Site bounds is known, so dirt under a block there is not kept.
+  @Test
+  void grassAtTheTopOfTheSiteBoundsIsLaidAgain() throws Exception {
+    var cell = new Position(5, 7, 5);
+    world.setSiteBounds(new Box(new Position(0, 0, 0), new Position(10, 7, 10)));
+    fit(platform(7, 0));
+    plan();
+    world.captureBlock(over(cell), BRICKS);
+    age();
+
+    plan();
+
+    assertEquals(GRASS, at(cell));
   }
 
   private static Optional<String> refusalOf(TerrainCheck check, TerrainEdits edits) {

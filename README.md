@@ -1523,7 +1523,9 @@ someone built on finished ground.
 
 The game turns covered grass and mycelium into dirt, and where the earthwork laid it that dirt
 stops no solve. It stays while something other than air, a plant or snow is on it or a structure
-holds the cell above, and the grass is laid again once the cell is open.
+holds the cell above, and the grass is laid again once the cell is open. Where a later solve that
+was accepted and not applied asks for something else in that cell, the dirt is taken only while the
+cell is still covered.
 
 To remove former planting while keeping a valley, keep the cut in the design and
 set `replant = none` before re-solving. Grass, flowers and trees that the earthwork
