@@ -1201,6 +1201,33 @@ An unaccepted or unreadable formation stops the earthwork solve at the correspon
 earlier patch of either API. The road fixture also holds the structure that
 [checks radii, stops and reads site settings](#check-radii-stop-and-read-site-settings).
 
+### Two structures at one column
+
+A structure in `fits` states the height that the ground has to have in each of its columns, and
+two of them can disagree. The usual case is a footing that passes under the edge of a road: the
+road asks for the ground under its deck, and the wall, which only passes below, for the ground
+that it found there.
+
+One height then counts, the one that keeps the buried structure covered. A structure's height for
+a column counts as not given when all of the following hold.
+
+- It holds blocks in that column, and all of them are below the height that the other one states.
+- The other one holds a block in that column at or above its height, or none at all.
+- It asks for no clear blocks above its own height there.
+- Neither one has an opening, a sealing cell or a spill in the column.
+
+The faces it asked for in that column are dropped with the height. The order of `fits`, the
+names of the structures and whether they are built make no difference.
+
+In every other case the solve stops, names both structures and marks the column, for example
+`The fitted height Y 0 of side conflicts with the fitted height Y -1 of street. See fitted surface
+row 40 of side and row 7 of street under Landforms to fit.` Move one of the structures, or change
+its height, so that one of them lies below the ground that the other asks for.
+
+A structure is solved against the ground that stands when you solve it. Where an earthwork laid
+soil before the structure came, that soil stays, so the order in which you add two structures can
+change the soil that is buried under them.
+
 ### Fit a structure longer than its earthworks
 
 A bridge or a tunnel may work the ground only near its ends. Give each end its own earthwork,

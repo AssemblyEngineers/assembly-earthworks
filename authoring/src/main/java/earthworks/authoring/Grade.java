@@ -64,6 +64,10 @@ final class Grade {
   /// move it.
   record PinSource(String name, long level, StopSubject subject) {}
 
+  /// Where a fit's rows come from: its `fits` row counted from zero, and what the rows of all fits
+  /// say of each other.
+  record Source(int fit, RowsGivingWay givingWay) {}
+
   final PinSource[] pinSource;
   final boolean changeShore;
   final int[] shoreDistanceColumns;
@@ -234,7 +238,17 @@ final class Grade {
   /// @return the rows that are outside, or empty when every row is inside
   Optional<OutsideRows> formation(
       List<Formation.Row> rows, List<Formation.Opening> openings, StopSubject subject) {
-    var outside = pinFittedRows(rows, subject);
+    return formation(Optional.empty(), rows, openings, subject);
+  }
+
+  /// Installs one fit's formation as above. With a source, its rows that give way pin nothing, and
+  /// a stop where it disagrees with an earlier fit names two structures.
+  Optional<OutsideRows> formation(
+      Optional<Source> source,
+      List<Formation.Row> rows,
+      List<Formation.Opening> openings,
+      StopSubject subject) {
+    var outside = pinFittedRows(source, rows, subject);
     for (var opening : openings) {
       int column = surveyedGround.at(opening.x(), opening.z());
       if (column >= 0) {
@@ -265,7 +279,8 @@ final class Grade {
 
   /// Pins each fitted column at its top and records its clearance and faces. Returns the rows that
   /// no Area covers, which pin nothing. A stop numbers a row by its place among all of them.
-  private List<Formation.Row> pinFittedRows(List<Formation.Row> rows, StopSubject subject) {
+  private List<Formation.Row> pinFittedRows(
+      Optional<Source> source, List<Formation.Row> rows, StopSubject subject) {
     var outside = new ArrayList<Formation.Row>();
     int rowNumber = 0;
     for (var row : rows) {
@@ -274,6 +289,12 @@ final class Grade {
       if (column < 0) {
         outside.add(row);
         continue;
+      }
+      if (source.isPresent() && givesWay(source.get(), row)) {
+        continue;
+      }
+      if (source.isPresent()) {
+        requireAgreement(source.get(), column, row);
       }
       isFittedFormation[column] = true;
       try {
@@ -289,6 +310,21 @@ final class Grade {
       }
     }
     return outside;
+  }
+
+  private static boolean givesWay(Source source, Formation.Row row) {
+    return source.givingWay().contains(source.fit(), row.x(), row.z());
+  }
+
+  /// Stops where an earlier fit's row fixed this column at another height.
+  private void requireAgreement(Source source, int column, Formation.Row row) {
+    if (!isFittedFormation[column] || !hasPin[column] || pinnedTopY[column] == row.topY()) {
+      return;
+    }
+    var clash = source.givingWay().clashAt(row.x(), row.z());
+    throw surveyedGround
+        .stop(clash.reason(), column, clash.height())
+        .at(surveyedGround.subject("fits", clash.fit()));
   }
 
   /// Each fitted column can hold one inclusive opening band. Identical requests share that band.

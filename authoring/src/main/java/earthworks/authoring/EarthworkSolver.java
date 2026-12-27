@@ -10,6 +10,7 @@ import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.assemblyengine.authoring.api.Job;
 import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Problem;
@@ -148,6 +149,7 @@ final class EarthworkSolver implements Solver {
       List<FitReader.Saved> fits, Ground ground, Grade rules) {
     var geometry = new ArrayList<FitReader>();
     var outsideReports = new ArrayList<String>();
+    var givingWay = RowsGivingWay.among(fits);
     for (var saved : fits) {
       var fit = saved.fit();
       var formation = saved.require();
@@ -157,7 +159,8 @@ final class EarthworkSolver implements Solver {
       }
       var decoded = formation.get();
       var subject = fit.subject(ground);
-      var outside = rules.formation(decoded.rows(), decoded.openings(), subject);
+      var source = Optional.of(new Grade.Source(fit.row(), givingWay));
+      var outside = rules.formation(source, decoded.rows(), decoded.openings(), subject);
       rules.markUnheldRows(decoded);
       if (outside.isEmpty()) {
         continue;
