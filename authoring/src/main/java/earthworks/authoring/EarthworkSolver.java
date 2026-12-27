@@ -93,7 +93,10 @@ final class EarthworkSolver implements Solver {
       }
       // Keep the Engine's stranded-cell diagnosis ahead of the terrain replay's wet-face stop.
       history.checkSupport(problem, claims, historyEdits.restorations());
-      var footprint = verify(check, landscape, edits, surfaceClimate);
+      // The history holds the grass of the design, while the rows that are checked and written
+      // keep the dirt that the game made of covered grass.
+      var laid = edits.withRows(history.keepingDirt(ground, rows));
+      var footprint = verify(check, landscape, laid, surfaceClimate);
       check.verifyRestorations(footprint, historyEdits.restorations(), historyEdits.heldBack());
       var written = new RefilledSpills.Written(rows, historyEdits.clears(), placements);
       new KeptWater(ground, history, rules.water, written, historyEdits).require();
@@ -108,7 +111,7 @@ final class EarthworkSolver implements Solver {
       SolvedWriter.layered(
           bytes,
           element,
-          landscape.keepingSnowMarks(rows),
+          landscape.keepingSnowMarks(laid.rows()),
           historyEdits.clears(),
           placements,
           historyEdits.restorations(),

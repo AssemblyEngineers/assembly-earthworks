@@ -75,6 +75,10 @@ final class SolveHistory {
   // Set when an earthwork has a solved payload that cannot be read. The evidence in it then counts
   // as absent: no legacy record is released as finished and no tree is taken for earlier planting.
   private final boolean lostEvidence;
+  // Only an earthwork takes dirt where it laid grass. A dependent's blocks are judged as they are.
+  private final boolean isEarthwork;
+  // What an earthwork's solve writes, which says what a plan leaves on a cell.
+  private RefilledSpills.Written written;
   private final PlantingPredecessors acceptedPlantings;
   private final DefaultBlockStates defaults;
   // Job-local membership keeps the first captured-state check separate from persisted history.
@@ -115,11 +119,13 @@ final class SolveHistory {
       StoreJob job,
       AcceptedSolution acceptedSolution,
       boolean lostEvidence,
+      SavedSolution kind,
       Problem problem) {
     this.acceptedOriginals = acceptedOriginals;
     this.job = job;
     this.acceptedSolution = acceptedSolution;
     this.lostEvidence = lostEvidence;
+    isEarthwork = kind == SavedSolution.EARTHWORK;
     acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
     defaults = new DefaultBlockStates(problem);
     for (var cell : trackedCells()) {
@@ -168,7 +174,8 @@ final class SolveHistory {
     int minY = designInt("Min Y in Site bounds", bounds.min().y(), bounds);
     int maxY = designInt("Max Y in Site bounds", bounds.max().y(), bounds);
     if (accepted.isEmpty()) {
-      return new SolveHistory(emptyGround(minY, maxY, bounds), job, null, false, problem);
+      var ground = emptyGround(minY, maxY, bounds);
+      return new SolveHistory(ground, job, null, false, kind, problem);
     }
 
     var payload = element.dataFile(solved);
@@ -189,7 +196,7 @@ final class SolveHistory {
         throw unloadable(NOT_LOADED, invalidSolution, bounds);
       }
     }
-    return new SolveHistory(intact, job, acceptedSolution, lostEvidence, problem);
+    return new SolveHistory(intact, job, acceptedSolution, lostEvidence, kind, problem);
   }
 
   /// The solved member and the store file are accepted together, so one without the other stops.
@@ -849,6 +856,7 @@ final class SolveHistory {
     clears.replaceAll(removal -> removalOfStandingBlock(survey, removal));
     recordClears(survey, clears);
     recordPlacements(survey, placements);
+    written = new RefilledSpills.Written(rows, clears, placements);
     var restorations = finishFootprint(survey);
     guardRunningWater(survey);
     return new HistoryEdits(
@@ -856,6 +864,66 @@ final class SolveHistory {
         List.copyOf(clears),
         List.copyOf(sourceGuards),
         Set.copyOf(heldBack));
+  }
+
+  /// The rows as the solve writes them. Where grass or mycelium stays dirt ([#staysDirt]), the dirt
+  /// is written in its place, or every plan would lay grass that the game turns again. The history
+  /// goes on naming the grass, so it is laid once the cell is open.
+  List<Layered> keepingDirt(HistoryRules rules, List<Layered> rows) {
+    return rows.stream().map(row -> keepingDirt(rules, row)).toList();
+  }
+
+  private Layered keepingDirt(HistoryRules rules, Layered row) {
+    var column = acceptedOriginals.columns.get(key(row.x(), row.z()));
+    var kept = row;
+    for (var run : row.runs()) {
+      if (!GroundCover.turnsToDirt(run.material().block())) {
+        continue;
+      }
+      for (int y = run.low(); y <= run.high(); y++) {
+        if (staysDirt(rules, new Cell(row.x(), row.z(), y), column.original(y))) {
+          kept = GroundCover.withMaterial(kept, y, GroundCover.DIRT);
+        }
+      }
+    }
+    return kept;
+  }
+
+  /// Whether a cell that is to hold grass stays dirt: the game turned the grass that this earthwork
+  /// knew there, and once the plan is applied something other than air, a plant or snow still
+  /// stands on it, or a structure holds the cell above.
+  private boolean staysDirt(HistoryRules rules, Cell cell, BlockState original) {
+    if (cell.y() >= rules.maxY()
+        || !isTurnedToDirt(rules, cell, original, capturedState(cell), acceptedWrites.get(cell))) {
+      return false;
+    }
+    int above = cell.y() + 1;
+    return held(rules, cell.x(), above, cell.z())
+        || !GroundCover.leavesOpen(
+            leftBySolve(rules, written, new Cell(cell.x(), cell.z(), above)).block());
+  }
+
+  /// Whether a restoration of grass or mycelium waits, since the game would turn it again.
+  private boolean waitsAsDirt(HistoryRules rules, Cell cell, BlockState original) {
+    return GroundCover.turnsToDirt(original.block()) && staysDirt(rules, cell, original);
+  }
+
+  /// Whether the cell holds dirt where this earthwork laid grass or mycelium, which the game turns
+  /// to dirt under a block. The accepted write says so, or its witness does where that is another
+  /// block than the first ground: a later solve has asked for something else there, and no plan has
+  /// run it yet. First ground that nothing was laid on, as in a dug cell, is not meant. Nor is a
+  /// cell that a structure claims, where dirt may be the structure's own block.
+  private boolean isTurnedToDirt(
+      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+    if (!isEarthwork
+        || previous == null
+        || !captured.equals(GroundCover.DIRT)
+        || rules.claim(cell.x(), cell.y(), cell.z()).isPresent()) {
+      return false;
+    }
+    var seen = previous.witnessed().block();
+    return GroundCover.turnsToDirt(previous.target().block())
+        || GroundCover.turnsToDirt(seen) && !seen.equals(original.block());
   }
 
   /// A plan replaces only the blocks that a write names. So where water runs into a cell that this
@@ -1333,7 +1401,8 @@ final class SolveHistory {
   /// restoration, retain the exact predecessor that this solve witnessed there.
   ///
   /// A part of a plant that could not stand beside a held cell is not put back. Its cell is emptied
-  /// and stays tracked, so the plant returns whole once the structure goes ([HeldPlants]).
+  /// and stays tracked, so the plant returns whole once the structure goes ([HeldPlants]). Grass
+  /// that would turn to dirt again stays dirt and tracked in the same way, until its cell is open.
   private List<Restoration> planRestorations(HistoryRules rules) {
     var restorations = new ArrayList<Restoration>();
     var plants = new HeldPlants(rules, cell -> originalState(rules, cell));
@@ -1373,6 +1442,9 @@ final class SolveHistory {
             waiting.put(cell, new Waiting(column, new Write(original, original)));
           }
           writes.remove();
+          continue;
+        }
+        if (waitsAsDirt(rules, cell, original)) {
           continue;
         }
         var target = original;
@@ -1639,12 +1711,13 @@ final class SolveHistory {
   }
 
   /// Whether the captured state is the original, or what an accepted write of this element or the
-  /// game after it left there.
+  /// game after it left there, such as the dirt that covered grass turns to.
   private boolean isRecorded(
       HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
     return isOriginal(rules, original, captured)
         || matchesAcceptedWrite(cell, captured, original, previous)
-        || matchesSettledWrite(rules, captured, previous);
+        || matchesSettledWrite(rules, captured, previous)
+        || isTurnedToDirt(rules, cell, original, captured, previous);
   }
 
   /// Whether a plant or snow has come to stand in an empty cell. An untracked cell that history saw

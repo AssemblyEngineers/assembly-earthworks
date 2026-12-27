@@ -903,7 +903,9 @@ final class TerrainCheck {
       boolean isKept =
           surveyedGround.keepsUnderStructure(column, y, target, isOpen(column, y - 1))
               && actual.equals(surveyedGround.block(column, y));
-      if (!isKept && !expected.equals(actual)) {
+      if (!isKept
+          && !expected.equals(actual)
+          && !isDirtLeft(reconstructedCells[column], column, y, expected)) {
         throw surveyedGround.stop(
             "The soil should use " + expected + " here, but uses " + actual + ".", column, y);
       }
@@ -917,5 +919,22 @@ final class TerrainCheck {
       }
       y--;
     }
+  }
+
+  /// Dirt stands for the grass or mycelium of a profile only where the game made it and would make
+  /// it again: the capture shows dirt at a cell that no structure claims, and in the new terrain
+  /// something other than air, a plant or snow stays on it, or a structure holds the cell above.
+  private boolean isDirtLeft(String[] replayed, int column, int y, String expected) {
+    if (!GroundCover.turnsToDirt(expected) || y >= surveyedGround.maxY) {
+      return false;
+    }
+    int x = surveyedGround.worldX[column];
+    int z = surveyedGround.worldZ[column];
+    String dirt = GroundCover.DIRT.block();
+    return replayed[y - surveyedGround.minY].equals(dirt)
+        && surveyedGround.standing(x, y, z).block().equals(dirt)
+        && surveyedGround.claims.at(x, y, z).isEmpty()
+        && (surveyedGround.claims.holds(x, y + 1, z)
+            || !GroundCover.leavesOpen(replayed[y + 1 - surveyedGround.minY]));
   }
 }

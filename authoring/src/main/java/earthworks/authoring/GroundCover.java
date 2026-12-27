@@ -2,13 +2,22 @@ package earthworks.authoring;
 
 import static earthworks.authoring.Ground.shortId;
 
+import earthworks.authoring.SolvedWriter.Layered;
+import earthworks.authoring.SolvedWriter.Run;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import org.assemblyengine.extension.api.space.BlockState;
 
-/// The blocks that the game puts on finished ground by itself, and the mark that it leaves on the
-/// block under them.
+/// The blocks that the game puts on finished ground by itself, and what it does to the block under
+/// them or under anything else.
 final class GroundCover {
+  /// What the game makes of covered grass.
+  static final BlockState DIRT = new BlockState("minecraft:dirt", Map.of());
+
+  private static final Set<String> TURNS_TO_DIRT =
+      Set.of("minecraft:grass_block", "minecraft:mycelium");
   private static final String SNOW = "minecraft:snow";
   private static final String SNOWY = "snowy";
 
@@ -63,6 +72,44 @@ final class GroundCover {
   /// Whether the block is a layer of snow, which marks the grass under it.
   static boolean snow(String block) {
     return SNOW.equals(block);
+  }
+
+  /// Whether the game turns the block to dirt by itself once something covers it.
+  static boolean turnsToDirt(String block) {
+    return TURNS_TO_DIRT.contains(block);
+  }
+
+  /// Whether a cell under this block is open, so that grass laid there is not covered: air, a plant
+  /// or snow.
+  static boolean leavesOpen(String block) {
+    return Ground.air(block) || block.startsWith("minecraft:") && Forest.foliage(block);
+  }
+
+  /// The row with one cell of its runs written as another state.
+  static Layered withMaterial(Layered row, int y, BlockState material) {
+    var runs = new ArrayList<Run>();
+    for (var run : row.runs()) {
+      if (y < run.low() || y > run.high()) {
+        runs.add(run);
+        continue;
+      }
+      if (run.low() < y) {
+        runs.add(new Run(run.low(), y - 1, run.material()));
+      }
+      runs.add(new Run(y, y, material));
+      if (y < run.high()) {
+        runs.add(new Run(y + 1, run.high(), run.material()));
+      }
+    }
+    return new Layered(
+        row.x(),
+        row.z(),
+        row.intactY(),
+        row.targetY(),
+        row.faceMask(),
+        row.openingFromY(),
+        row.openingToY(),
+        runs);
   }
 
   /// The state without the mark of snow lying on it, or the state itself where it has none.

@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -18,7 +19,8 @@ import org.junit.jupiter.api.Test;
 
 /// Replays seeded sequences of solving, accepting, applying, rolling back and moving a structure in
 /// the column (5, 5). Every plan must give the earthwork's own ground with the structure's blocks
-/// in it, except that surveyed ground under a held block stays, and the earthwork must never stop.
+/// in it, except that surveyed ground under a held block stays, as does dirt under one where the
+/// earthwork had asked for grass, and the earthwork must never stop.
 final class ClaimSequenceTest {
   private static final int RUNS = 300;
   private static final int STEPS = 6;
@@ -49,6 +51,7 @@ final class ClaimSequenceTest {
     var world = new CapturedWorld();
     world.allowSlopes(1);
     var history = new TreeMap<Integer, Saved>();
+    Set<Integer> askedForGrass = Set.of();
     for (int step = 0; step < STEPS; step++) {
       int top = TOPS.get(random.nextInt(TOPS.size()));
       var cells = random.ints(random.nextInt(4), 2, 9).distinct().sorted().boxed().toList();
@@ -66,11 +69,22 @@ final class ClaimSequenceTest {
       int action = random.nextInt(10);
       var earth = action < 3 ? Map.<Position, String>of() : world.apply(solution);
       world.acceptProposal(solution);
+      var askedBefore = askedForGrass;
+      askedForGrass = grassTargets(solution);
       if (action < 3) {
         continue;
       }
       var planned = merge(structure, cells, earth);
-      verify(world, planned, top, cells, block, context);
+      // Grass under a held block would turn again, so the dirt that stands there stays. Where the
+      // first ground at that height was dirt, the record, the capture and the claims are those of a
+      // level road that is left as the game turned it, so no rule can ask for grass in one and not
+      // in the other.
+      var turned =
+          askedBefore.stream()
+              .filter(y -> !next.containsKey(y) && cells.contains(y + 1))
+              .filter(y -> world.block(5, y, 5).equals("minecraft:dirt"))
+              .collect(Collectors.toSet());
+      verify(world, planned, top, cells, turned, block, context);
       if (action >= 5) {
         planned.forEach((y, state) -> world.captureBlock(5, y, 5, state));
       }
@@ -146,6 +160,7 @@ final class ClaimSequenceTest {
       Map<Integer, String> planned,
       int top,
       List<Integer> cells,
+      Set<Integer> turned,
       String block,
       String context)
       throws Exception {
@@ -155,12 +170,28 @@ final class ClaimSequenceTest {
       if (standsUnderABlock(world, y, top, cells)) {
         earth = CapturedWorld.intactBlock(y);
       }
+      if (turned.contains(y) && earth.equals("minecraft:grass_block")) {
+        earth = "minecraft:dirt";
+      }
       // A claim alone does not keep the earthwork's fill out of a cell that is held as air.
       boolean filled = ground.containsKey(y) && !Ground.air(earth) && Ground.air(block);
       String expected = cells.contains(y) && !filled ? block : earth;
       String actual = planned.getOrDefault(y, world.block(5, y, 5));
       assertEquals(expected, actual, context + ", Y " + y);
     }
+  }
+
+  /// The heights at which the earthwork's saved ground asks for grass in the column.
+  private static Set<Integer> grassTargets(Solution solution) {
+    var store = solution.storeFiles().getFirst().data().duplicate();
+    var column = IntactGround.decodeWithoutDigest(store, 0, 12).columns.get(Ground.key(5, 5));
+    if (column == null) {
+      return Set.of();
+    }
+    return column.writes().entrySet().stream()
+        .filter(write -> write.getValue().target().block().equals("minecraft:grass_block"))
+        .map(Map.Entry::getKey)
+        .collect(Collectors.toSet());
   }
 
   /// Whether the surveyed ground still stands at Y `y` under a held block: at most three cells

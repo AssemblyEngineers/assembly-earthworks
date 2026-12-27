@@ -470,6 +470,11 @@ final class CapturedWorld {
     return new Ground(problem, job);
   }
 
+  /// Surveys the capture with what the fitted structures claim in it.
+  Ground survey(SurveyClaims claims) {
+    return new Ground(problem, job, claims.over(problem.world()), claims);
+  }
+
   Grade grading(Ground ground) {
     return new Grade(ground, element);
   }

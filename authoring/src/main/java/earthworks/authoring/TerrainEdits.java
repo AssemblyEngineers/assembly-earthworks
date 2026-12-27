@@ -70,6 +70,11 @@ record TerrainEdits(
     return new TerrainEdits(rows, vegetation, openingClears, sources);
   }
 
+  /// The same edits with other rows.
+  TerrainEdits withRows(List<Layered> other) {
+    return new TerrainEdits(other, vegetation, openingClears, sources);
+  }
+
   /// Combines the authored placement sections in their replay order.
   List<Placement> placementsForFreeze() {
     var placements = new ArrayList<>(vegetation.plantings());

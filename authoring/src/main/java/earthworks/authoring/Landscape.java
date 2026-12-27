@@ -14,7 +14,6 @@ import earthworks.authoring.SolveHistory.Under;
 import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Placement;
-import earthworks.authoring.SolvedWriter.Run;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -254,30 +253,7 @@ final class Landscape {
         || planted.containsKey(new ForestCell(row.x(), marked.cell().y() + 1, row.z()))) {
       return row;
     }
-    int y = marked.cell().y();
-    var runs = new ArrayList<Run>();
-    for (var run : row.runs()) {
-      if (y < run.low() || y > run.high()) {
-        runs.add(run);
-        continue;
-      }
-      if (run.low() < y) {
-        runs.add(new Run(run.low(), y - 1, run.material()));
-      }
-      runs.add(new Run(y, y, marked.material()));
-      if (y < run.high()) {
-        runs.add(new Run(y + 1, run.high(), run.material()));
-      }
-    }
-    return new Layered(
-        row.x(),
-        row.z(),
-        row.intactY(),
-        row.targetY(),
-        row.faceMask(),
-        row.openingFromY(),
-        row.openingToY(),
-        runs);
+    return GroundCover.withMaterial(row, marked.cell().y(), marked.material());
   }
 
   /// Whether the new surface is the block that stands there now.
