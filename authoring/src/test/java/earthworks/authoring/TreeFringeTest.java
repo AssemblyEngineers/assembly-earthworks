@@ -10,8 +10,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -62,14 +64,51 @@ final class TreeFringeTest {
   }
 
   @Test
-  void aMissingWaterCheckBesideALeafStillStopsTheSurvey() {
+  void aDryLeafAtTheCaptureEdgeDoesNotNeedASecondChunkForTheShoreSurvey() {
+    oak(1, 5);
+    world.captureBlock(0, 7, 5, "minecraft:birch_leaves");
+    var complete = assertInstanceOf(Solution.class, world.solve());
+    world.omitCapturedColumn(-1, 5);
+
+    var edge = assertInstanceOf(Solution.class, world.solve());
+
+    assertEquals(complete.data(), edge.data());
+    assertEquals(complete.storeFiles(), edge.storeFiles());
+  }
+
+  @Test
+  void aLeafWithoutAWaterloggedStateStillNeedsWaterEvidence() {
     oak(0, 5);
-    world.captureBlock(0, 7, 5, "minecraft:oak_leaves");
+    world.captureState(new Position(0, 7, 5), new BlockState("minecraft:oak_leaves", Map.of()));
     world.omitCapturedColumn(-1, 5);
 
     var stopped = assertInstanceOf(Stopped.class, world.solve());
 
     assertTrue(stopped.stops().getFirst().reason().contains("Unknown cell at -1,7,5"));
+  }
+
+  @Test
+  void anExcavationStillNeedsWaterEvidenceBesideADryLeaf() {
+    oak(1, 5);
+    world.captureBlock(0, 7, 5, "minecraft:birch_leaves");
+    world.omitCapturedColumn(-1, 5);
+    var ground = world.surveyFits();
+
+    var refused = assertThrows(Refusal.class, () -> ground.hasWetContact(ground.at(1, 5), 7));
+
+    assertTrue(refused.getMessage().contains("Unknown cell at -1,7,5"));
+  }
+
+  @Test
+  void theShoreSurveyStillSeesFluidAgainstACapturedFace() {
+    oak(1, 5);
+    world.captureBlock(0, 7, 5, "minecraft:birch_leaves");
+    world.captureBlock(0, 7, 6, "minecraft:lava");
+    world.omitCapturedColumn(-1, 5);
+
+    var ground = world.surveyFits();
+
+    assertTrue(ground.wet[ground.at(0, 5)]);
   }
 
   @Test

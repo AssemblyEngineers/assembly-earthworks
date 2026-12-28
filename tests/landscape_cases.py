@@ -24,8 +24,8 @@ def design(c,b):
     elif name=='built-since':
         body='fits = [shape] replant = none';other='landform shape { shape = bowl points = [[96,0,81],[103,0,81],[103,0,88],[96,0,88]] height = 1 }\n'
     elif name=='forest-replant':
-        # Start past the leaf at (71, 65, 88) that the standing oak at (70, 65, 84) supports.
-        body='fits = [shape] replant_from = '+box((91,58,88),(106,83,97))+' replant_slope = 2';other=ridge(72,89,79,95,2,5)
+        # The clearing between the two crowns runs north to south.
+        body='fits = [shape] replant_from = '+box((91,58,88),(106,83,97))+' replant_slope = 2';other=ridge(80,87,80,91,2,4)
     elif name=='desert-replant':
         body='fits = [shape] replant_from = '+box((-805,65,-911),(-800,77,-906));other=ridge(-808,-906,-800,-900,2,4)
     elif name=='cleared-land':body='clear = all keep = [{ box = '+box((14,62,74),(15,67,77))+' }]'

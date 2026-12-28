@@ -671,7 +671,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
         continue;
       }
       for (int y = intactTopY[i]; y <= maxY; y++) {
-        if (waterAt(worldX[i], y, worldZ[i])) {
+        if (waterAt(worldX[i], y, worldZ[i], false, boundary[i])) {
           wet[i] = true;
           break;
         }
@@ -852,6 +852,12 @@ final class Ground implements HistoryRules, Forest.Blocks {
 
   /// Conservatively infers waterlogging from the captured water level or a face neighbour.
   private boolean waterAt(int x, int y, int z, boolean observe) {
+    return waterAt(x, y, z, observe, false);
+  }
+
+  /// A shore survey may meet a dry leaf on the capture edge. Its state settles whether it holds
+  /// water there. Actual contact checks still need every face they examine.
+  private boolean waterAt(int x, int y, int z, boolean observe, boolean surveyEdge) {
     String block = readWaterEvidence(x, y, z, observe);
     if (fluid(block)) {
       return true;
@@ -864,7 +870,15 @@ final class Ground implements HistoryRules, Forest.Blocks {
     }
 
     for (int direction = 0; direction < DX.length; direction++) {
-      if (fluid(readWaterEvidence(x + DX[direction], y, z + DZ[direction], observe))) {
+      int nextX = x + DX[direction];
+      int nextZ = z + DZ[direction];
+      if (surveyEdge && Forest.leaf(block) && peek(nextX, y, nextZ) == null) {
+        BlockState state = standing(x, y, z);
+        if (block.equals(state.block()) && "false".equals(state.properties().get("waterlogged"))) {
+          continue;
+        }
+      }
+      if (fluid(readWaterEvidence(nextX, y, nextZ, observe))) {
         return true;
       }
     }

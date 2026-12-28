@@ -1506,7 +1506,8 @@ are treated in these same ways. A structure keeps its own through
 Where a tree touches the edge of the capture, the solve treats a missing block against the
 side of a log, leaf or vine as a possible continuation of the tree. It leaves the tree standing.
 If the work needs to fell it, the stop names the side where you need to capture more chunks.
-A missing block needed for another check, such as water beside a leaf, still stops the solve.
+The shoreline survey can use a leaf's recorded dry state where a neighboring chunk is missing.
+Checks for water against an excavation still need the blocks that touch it.
 
 ### Re-solve from saved ground
 
