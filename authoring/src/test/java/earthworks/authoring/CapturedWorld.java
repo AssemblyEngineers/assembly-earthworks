@@ -87,6 +87,7 @@ final class CapturedWorld {
   private final Map<Name, Element> named = new HashMap<>();
   private final Map<Position, BlockState> firstBlocks = new HashMap<>();
   private final Map<Position, Builder> builders = new HashMap<>();
+  private final Map<Position, Boolean> ownBlocks = new HashMap<>();
   private final List<List<Position>> firstBlockQueries = new ArrayList<>();
   private StoreFile acceptedGround;
   private final Element element = proxy(Element.class, this::readElement);
@@ -379,6 +380,7 @@ final class CapturedWorld {
       case "stranded" -> recordSupportQuery(arguments);
       case "firstBlocks" -> answerFirstBlocks(arguments);
       case "builders" -> answer(builders, arguments);
+      case "ownBlocks" -> answer(ownBlocks, arguments).keySet();
       case "storeFile" -> {
         if (acceptedGround == null) {
           yield Optional.empty();
@@ -422,6 +424,12 @@ final class CapturedWorld {
   /// Gives a cell this first block, whatever stands there.
   void giveFirstBlock(Position cell, String block) {
     firstBlocks.put(cell, originalState(block));
+  }
+
+  /// Makes the block in a cell one that this element's own plan wrote. The Engine names no builder
+  /// for it.
+  void markOwn(Position cell) {
+    ownBlocks.put(cell, true);
   }
 
   /// Names the element that built a cell, where the Engine can.

@@ -1379,6 +1379,7 @@ placed it has run and the Engine has the receipt for it.
 | A block the design built where there was natural ground or air | Reads that ground or air, and leaves the block |
 | A block the design built over somebody's block | Reads somebody's block, and stops as if it still stood there |
 | A block the design built where this earthwork had dug or filled | Keeps reading the ground that the earthwork saved, so it can still give that back |
+| A block of this earthwork's own from a later plan than its saved ground, after an older pair was restored | Stops, since the block changed since the solution was accepted |
 | A block of an element that has since left the design | The same as for one that is still in it, since removing an element removes no blocks |
 | A block the Engine has no answer for: placed by somebody else, adopted, placed again after a gap in the record, or applied without a receipt | Stops with "The survey found a built or unknown block", as before |
 
@@ -1386,13 +1387,16 @@ The earthwork never digs a building out or buries it. A solve stops where it wou
 ground in a cell that a building holds, or in the block right under one: "The work would change the
 ground where ... stands" or "under ...". The message names the element where the Engine can. It
 cannot for `cells` elements or for an element that has left the design, and then says "another
-element of this design". To change the ground there, take the building away first, by rolling back
-the plans that built it or by breaking its blocks in the world and capturing the site again.
+element of this design". To change the ground there, take the building away first: roll back the
+plans that built it, or break its blocks in the world, put back the ground that they replaced (the
+grass or dirt of the pad, where a floor was set into it) and capture the site again.
 Removing it from the design alone leaves its blocks standing. The same goes for the old blocks of a
 `cells` element whose box has moved.
 
 Only a block that would stop the solve is asked about. A building of stone, dirt or another natural
-material reads as ground, as before, and one of logs or leaves as a tree. A cell that the earthwork
+material reads as ground, as before, and one of logs or leaves as a tree. On a raised pad such parts
+stop the next solve, with "A non-ground block (minecraft:oak_log) sits directly above the changed
+surface" or "The terrain change would fill part of an existing cave". A cell that the earthwork
 wrote itself is asked about whenever it holds something that the saved ground does not account for.
 Cells outside the areas, in a Keep area, under a fitted surface or
 [claimed](#claim-the-cells-a-structure-holds) are not asked about. A bee nest is read as part of its

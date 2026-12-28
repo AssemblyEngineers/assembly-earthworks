@@ -87,9 +87,10 @@ final class KeptBuildings {
             + changed.y()
             + ", Z "
             + changed.z()
-            + ". Take the building away first, by rolling back the plans that built it or by"
-            + " breaking its blocks in the world and capturing the site again, and then change the"
-            + " ground. Removing it from the design alone leaves its blocks standing.";
+            + ". Take the building away before you change the ground. Roll back the plans that built"
+            + " it, or break its blocks in the world, put back the ground that they replaced and"
+            + " capture the site again. Removing it from the design alone leaves its blocks"
+            + " standing.";
     int column = surveyedGround.at(changed.x(), changed.z());
     return new Refusal(reason, Ground.cell(changed.x(), changed.y(), changed.z()))
         .at(surveyedGround.areaSubject(column))

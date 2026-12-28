@@ -238,6 +238,22 @@ final class KeptBuildingsTest {
     assertTrue(reason.contains(UNDER + "cabin, at X 5, Y 7, Z 5."), reason);
   }
 
+  /// The saved files are older than the world: this earthwork's own later plan wrote the cell. The
+  /// same block of an element without a name is a building.
+  @Test
+  void stopsAtABlockOfItsOwnLaterPlan() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    var later = new Position(5, TOP + 2, 5);
+    world.construct(later, STONE);
+    solved(world.solve());
+
+    world.markOwn(later);
+
+    var reason = stop();
+    assertTrue(reason.contains("changed since the Saved solution was accepted"), reason);
+  }
+
   /// Somebody broke a block of the pad before the floor went there. History reads that cell as the
   /// earthwork left it.
   @Test

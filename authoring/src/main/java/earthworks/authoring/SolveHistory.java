@@ -1092,9 +1092,10 @@ final class SolveHistory {
     }
     var positions = asked.stream().map(cell -> position(cell)).toList();
     var first = problem.firstBlocks(positions);
+    var own = ownWrites(problem, asked, first);
     for (var cell : asked) {
       var found = first.get(position(cell));
-      if (found == null) {
+      if (found == null || own.contains(position(cell))) {
         continue;
       }
       if (tracks(cell)) {
@@ -1108,6 +1109,20 @@ final class SolveHistory {
       }
     }
     return surveyed;
+  }
+
+  /// The written cells whose present block is this element's own, from a plan that the saved ground
+  /// does not know: the solved files are older than the world. The Engine has a first block for
+  /// them too, and they hold no building.
+  private Set<Position> ownWrites(
+      Problem problem, List<Cell> asked, Map<Position, BlockState> first) {
+    var written =
+        asked.stream()
+            .filter(this::tracks)
+            .map(cell -> position(cell))
+            .filter(first::containsKey)
+            .toList();
+    return written.isEmpty() ? Set.of() : problem.ownBlocks(written);
   }
 
   /// Whether what stands at a written cell is a structure's or one that history accounts for.
