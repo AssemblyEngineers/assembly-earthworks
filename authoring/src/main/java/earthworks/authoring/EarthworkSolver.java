@@ -21,6 +21,7 @@ import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Solver;
 import org.assemblyengine.authoring.api.StoreFile;
 import org.assemblyengine.extension.api.Element;
+import org.assemblyengine.extension.api.space.BlockState;
 
 /// Prepares terrain from an intact survey and emits a solution only after independent checks.
 final class EarthworkSolver implements Solver {
@@ -150,12 +151,21 @@ final class EarthworkSolver implements Solver {
   /// what the solve report says of each formation with rows outside the Areas, in fit order.
   private record Fitted(List<FitReader> geometry, List<String> outsideReports) {}
 
-  /// Finds the buildings among the blocks that would stop the survey: those above every fitted
-  /// surface that the Engine gives a first block for.
+  /// Only above every fitted surface can an otherwise unexplained block belong to a building.
   private static Ground.Buildings buildings(
       Problem problem, SolveHistory history, List<FitReader.Saved> fits) {
     var fittedTops = fittedTops(fits);
-    return (survey, cells) -> history.findBuilt(problem, survey, aboveFitted(cells, fittedTops));
+    return new Ground.Buildings() {
+      @Override
+      public IntactGround previous() {
+        return history.previousGround();
+      }
+
+      @Override
+      public Map<Cell, BlockState> find(HistoryRules survey, List<Cell> cells) {
+        return history.findBuilt(problem, survey, aboveFitted(cells, fittedTops));
+      }
+    };
   }
 
   /// The highest fitted surface that the formations of the fits state for each column, keyed as

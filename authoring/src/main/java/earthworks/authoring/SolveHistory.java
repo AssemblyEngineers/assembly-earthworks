@@ -1067,10 +1067,15 @@ final class SolveHistory {
     return captured;
   }
 
-  /// Asks the Engine which cells a building of the design holds, of those that would otherwise stop
-  /// the solve: the unexplained blocks of the survey, and each written cell that holds something
-  /// history cannot account for. Returns the block that the survey reads in each building cell: the
-  /// first one that stood there, or the saved original of a cell that this element wrote.
+  /// The survey uses the earlier ground to distinguish new blocks from terrain and trees.
+  IntactGround previousGround() {
+    return acceptedOriginals;
+  }
+
+  /// Asks the Engine which cells a building of the design holds, among the candidates from the
+  /// survey and each written cell that holds something history cannot account for. Returns the
+  /// block that the survey reads in each building cell: the first one that stood there, or the
+  /// saved original of a cell that this element wrote.
   ///
   /// From here on history reads a building cell as if nothing had been built over it: as this
   /// element left it where it wrote there, and as the first block elsewhere.
@@ -1111,17 +1116,12 @@ final class SolveHistory {
     return surveyed;
   }
 
-  /// The written cells whose present block is this element's own, from a plan that the saved ground
-  /// does not know: the solved files are older than the world. The Engine has a first block for
-  /// them too, and they hold no building.
+  /// The cells whose present block is this element's own, from a plan that the saved ground does
+  /// not know: the solved files are older than the world. The Engine has a first block for them
+  /// too, and they hold no building.
   private Set<Position> ownWrites(
       Problem problem, List<Cell> asked, Map<Position, BlockState> first) {
-    var written =
-        asked.stream()
-            .filter(this::tracks)
-            .map(cell -> position(cell))
-            .filter(first::containsKey)
-            .toList();
+    var written = asked.stream().map(cell -> position(cell)).filter(first::containsKey).toList();
     return written.isEmpty() ? Set.of() : problem.ownBlocks(written);
   }
 

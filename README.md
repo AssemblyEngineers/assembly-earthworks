@@ -1366,10 +1366,10 @@ one, publish all the rows again, solve both, plan and apply. Otherwise keep one 
 ### Build on an earthwork's ground
 
 A building of the same design can stand in an earthwork's areas: a cabin of `cells` elements on a
-pad, or a road or bridge that the earthwork does not name in `fits`. Where a solve meets a block
-that it would otherwise stop at, it asks the Engine what stood there before the design built. With
-an answer, a building holds the cell. The survey reads the answer there, and the solve leaves the
-block alone, a block with data included.
+pad, or a road or bridge that the earthwork does not name in `fits`. The solve asks the Engine
+what stood in a possible building cell before the design built. With an answer for another
+element's block, the building holds the cell. The survey reads the answer there, and the solve
+leaves the block alone, a block with data included.
 
 The Engine answers from its record of applied plans, so a building is known once the plan that
 placed it has run and the Engine has the receipt for it.
@@ -1381,7 +1381,7 @@ placed it has run and the Engine has the receipt for it.
 | A block the design built where this earthwork had dug or filled | Keeps reading the ground that the earthwork saved, so it can still give that back |
 | A block of this earthwork's own from a later plan than its saved ground, after an older pair was restored | Stops, since the block changed since the solution was accepted |
 | A block of an element that has since left the design | The same as for one that is still in it, since removing an element removes no blocks |
-| A block the Engine has no answer for: placed by somebody else, adopted, placed again after a gap in the record, or applied without a receipt | Stops with "The survey found a built or unknown block", as before |
+| A block the Engine has no answer for: placed by somebody else, adopted, placed again after a gap in the record, or applied without a receipt | Reads natural ground and trees as usual. A built or unknown block stops the survey |
 
 The earthwork never digs a building out or buries it. A solve stops where it would change the
 ground in a cell that a building holds, or in the block right under one: "The work would change the
@@ -1398,11 +1398,14 @@ aside while a building went up on its work, the next solve takes the work under 
 done. It leaves the building's cells alone and says nothing. A plan includes every accepted
 earthwork, so the ordinary order of work does not lead there.
 
-Only a block that would stop the solve is asked about. A building of stone, dirt or another natural
-material reads as ground, as before, and one of logs or leaves as a tree. On a raised pad such parts
-stop the next solve, with "A non-ground block (minecraft:oak_log) sits directly above the changed
-surface" or "The terrain change would fill part of an existing cave". A cell that the earthwork
-wrote itself is asked about whenever it holds something that the saved ground does not account for.
+The solve asks about blocks that would stop the survey and about unexpected blocks in cells that
+the earthwork wrote. It also asks about stone, dirt, calcite and other natural blocks above the
+saved surface where the ground was open. Where the saved column shows air there, it asks about
+logs and leaves too. So a stone wall, a log post on a raised pad or a stone chimney on a plank
+floor can stay while you solve again and change the roof. A tree that grew there or stone that
+somebody placed without a receipt can still stop the solve with "A non-ground block
+(minecraft:oak_log) sits directly above the changed surface" or "The terrain change would fill
+part of an existing cave".
 Cells outside the areas, in a Keep area, under a fitted surface or
 [claimed](#claim-the-cells-a-structure-holds) are not asked about. A bee nest is read as part of its
 tree.

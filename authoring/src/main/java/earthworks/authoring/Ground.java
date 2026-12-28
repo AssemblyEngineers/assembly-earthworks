@@ -238,9 +238,14 @@ final class Ground implements HistoryRules, Forest.Blocks {
   int waterLevel = Integer.MIN_VALUE;
 
   /// Tells which cells of the survey a building of this design holds, and the block that the survey
-  /// reads in each of them. `unexplained` lists the blocks that would stop the solve.
+  /// reads in each of them. The candidates include blocks that can pass for terrain or trees.
   interface Buildings {
-    Map<Cell, BlockState> find(HistoryRules survey, List<Cell> unexplained);
+    Map<Cell, BlockState> find(HistoryRules survey, List<Cell> candidates);
+
+    /// The earlier survey and the original runs of columns with writes, if any.
+    default IntactGround previous() {
+      return null;
+    }
   }
 
   Ground(Problem problem, Job job) {
@@ -398,7 +403,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
 
       int found = unexplained.size();
       try {
-        captureColumn(column, ids, columnHeight, unexplained);
+        captureColumn(column, ids, columnHeight, unexplained, buildings.previous());
       } catch (Refusal refused) {
         throw refused.at(subject("areas", areaId[column], "box"));
       }
@@ -424,9 +429,16 @@ final class Ground implements HistoryRules, Forest.Blocks {
     builtCells = found.keySet();
   }
 
-  /// Captures a column across the full site height and adds its unexplained blocks to the list.
+  /// Captures a column across the full site height and adds possible building cells to the list.
   private void captureColumn(
-      int column, Map<String, String> ids, int columnHeight, List<Cell> unexplained) {
+      int column,
+      Map<String, String> ids,
+      int columnHeight,
+      List<Cell> unexplained,
+      IntactGround previous) {
+    long key = key(worldX[column], worldZ[column]);
+    var survey = previous == null ? null : previous.survey.get(key);
+    var saved = survey == null ? null : previous.columns.get(key);
     var blocks = new String[columnHeight];
     cells[column] = blocks;
     for (int offset = blocks.length - 1; offset >= 0; offset--) {
@@ -437,19 +449,31 @@ final class Ground implements HistoryRules, Forest.Blocks {
       }
       String id = readSnapshot(worldX[column], y, worldZ[column]);
       blocks[offset] = ids.computeIfAbsent(id, block -> block);
-      if (!claimed && isUnexplained(column, y, id)) {
+      if (!claimed
+          && !air(id)
+          && (stopsSurvey(id) || looksBuilt(id, y, survey, saved))
+          && !id.equals("minecraft:bee_nest")
+          && areaNumberAt(column, y) > 0
+          && keepNumberAt(column, y) == 0) {
         unexplained.add(new Cell(worldX[column], worldZ[column], y));
       }
     }
   }
 
-  /// Whether the block at an unclaimed cell stops the solve unless a building of the design holds
-  /// it. A bee nest may stay as part of its tree.
-  private boolean isUnexplained(int column, int y, String id) {
-    return stopsSurvey(id)
-        && !id.equals("minecraft:bee_nest")
-        && areaNumberAt(column, y) > 0
-        && keepNumberAt(column, y) == 0;
+  /// A wall can look like the highest ground, and a post like a tree. Above the old surface the
+  /// saved runs distinguish new blocks from an existing tree. Without a run, the surveyed top alone
+  /// rules out natural ground there. History checks its own writes separately.
+  private boolean looksBuilt(
+      String id, int y, IntactGround.SurveyColumn survey, IntactGround.Column saved) {
+    if (survey == null || y <= survey.intact()) {
+      return false;
+    }
+    if (saved == null) {
+      return natural.contains(id);
+    }
+    return (natural.contains(id) || Forest.log(id) || Forest.leaf(id))
+        && !saved.writes().containsKey(y)
+        && air(saved.original(y).block());
   }
 
   /// Whether a surveyed block is built, holds data or is unknown: anything but air, natural ground,

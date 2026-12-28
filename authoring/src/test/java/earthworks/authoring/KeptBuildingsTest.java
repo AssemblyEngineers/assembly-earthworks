@@ -18,6 +18,7 @@ import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// An earthwork under a building of its own design. The Engine names the block that stood in each
 /// cell before the design built there, the earthwork surveys that block, and leaves the building
@@ -185,6 +186,106 @@ final class KeptBuildingsTest {
 
     plan();
     assertSettled();
+  }
+
+  @Test
+  void asksAboutStoneOnALevelPadWithoutPriorWrites() throws Exception {
+    world.raisedPadAt(5, TOP);
+    plan();
+    var wall = new Position(5, TOP + 1, 5);
+    world.construct(wall, STONE);
+
+    assertEquals(Map.of(), plan());
+    assertEquals(List.of(List.of(wall)), world.firstBlockQueries());
+    assertSettled();
+  }
+
+  @Test
+  void asksNothingAboutLeavesAlreadyInTheSavedColumn() throws Exception {
+    world.raisedPadAt(5);
+    world.captureBlock(5, TOP + 4, 5, "minecraft:oak_leaves");
+    plan();
+
+    assertSettled();
+    assertEquals(List.of(), world.firstBlockQueries());
+  }
+
+  @Test
+  void asksNothingAboutBlocksOutsideTheSurveyOrInAKeep() throws Exception {
+    world.raisedPadAt(5);
+    world.limitAreaTo(new Box(new Position(0, 0, 0), new Position(10, 8, 10)));
+    world.keep(new Box(new Position(8, 0, 8), new Position(10, 8, 10)));
+    plan();
+    world.construct(new Position(8, TOP + 1, 8), STONE);
+    world.construct(new Position(5, TOP + 4, 5), STONE);
+
+    world.solve();
+
+    assertEquals(List.of(), world.firstBlockQueries());
+  }
+
+  @Test
+  void treatsAnUnrecordedLogAsATree() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    world.captureBlock(5, TOP + 3, 5, "minecraft:oak_log");
+
+    var reason = stop();
+
+    assertTrue(reason.contains("minecraft:oak_log) sits directly above"), reason);
+  }
+
+  @Test
+  void asksOnlyAboutNewBlocksOverThePad() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    var post = new Position(5, TOP + 3, 5);
+    var leaf = new Position(5, TOP + 4, 5);
+    var wall = new Position(5, TOP + 5, 5);
+    world.construct(post, "minecraft:oak_log");
+    world.construct(leaf, "minecraft:oak_leaves");
+    world.construct(wall, "minecraft:calcite");
+
+    assertEquals(Map.of(), plan());
+    assertEquals(List.of(List.of(wall, leaf, post)), world.firstBlockQueries());
+    assertSettled();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:oak_log", "minecraft:stone", "minecraft:calcite"})
+  void stopsRatherThanBuryABuilding(String block) throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    world.construct(new Position(5, TOP + 3, 5), block);
+    world.raisedPadAt(5, TOP + 3);
+
+    var reason = stop();
+
+    assertTrue(reason.contains(WHERE + UNNAMED), reason);
+  }
+
+  @Test
+  void doesNotMistakeItsOwnLaterFillForABuilding() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    var later = new Position(5, TOP + 3, 5);
+    world.construct(later, STONE);
+    world.markOwn(later);
+
+    var reason = stop();
+
+    assertTrue(reason.contains("existing cave"), reason);
+  }
+
+  @Test
+  void aStoneWithNoReceiptStillReadsAsGround() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    world.captureBlock(5, TOP + 3, 5, STONE);
+
+    var reason = stop();
+
+    assertTrue(reason.contains("existing cave"), reason);
   }
 
   @Test

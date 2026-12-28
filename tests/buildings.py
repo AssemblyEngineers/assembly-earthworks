@@ -37,6 +37,12 @@ GRASS_FAMILY = {
     },
 }
 
+LOG_FAMILY = {
+    "mod": "minecraft",
+    "states": {"default": {"axis": "y"}, "properties": {"axis": ["x", "y", "z"]}},
+    "traits": GRASS_FAMILY["traits"],
+}
+
 
 def solid(block):
     return {"block": block, "properties": {}}
@@ -45,7 +51,7 @@ def solid(block):
 class Site:
     """Flat grass at Y 64 over `chunks` chunks each way, with an earthwork named grade."""
 
-    def __init__(self, ae, target, directory, road_jar, chunks):
+    def __init__(self, ae, target, directory, road_jar, chunks, *, mixed=False):
         self.ae = ae
         self.site = road_site(ae, target, directory, road_jar)
         edge = chunks * 16 - 1
@@ -53,12 +59,17 @@ class Site:
         design.write_text(
             design.read_text().replace("max = [15, 8, 15]", f"max = [{edge}, 95, {edge}]")
         )
+        solids = (BRICKS["block"], CLAY["block"], PLANKS, ROOFING)
+        extra = {GRASS["block"]: GRASS_FAMILY}
+        if mixed:
+            solids += ("minecraft:calcite",)
+            extra["minecraft:oak_log"] = LOG_FAMILY
         self.registry, plain = world(
             self.site,
             "stone",
             ground_y=SURFACE,
-            solids=(BRICKS["block"], CLAY["block"], PLANKS, ROOFING),
-            extra={GRASS["block"]: GRASS_FAMILY},
+            solids=solids,
+            extra=extra,
         )
         turf = {(x, SURFACE, z): GRASS for x in range(16) for z in range(16)}
         captures = self.site / ".ae/snapshots"
@@ -195,6 +206,69 @@ def check_cabin(ae, target, road_jar):
             print(f"cabin: pad at {level} stops:", json.dumps(stop, sort_keys=True))
 
 
+def check_mixed_cabin(ae, target, road_jar, level, wall):
+    """The posts and wall stand on the pad, the chimney on the floor. All are plain cells."""
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1, mixed=True)
+        grade = fixture.site / "grade.ae"
+        grade.write_text(
+            "earthwork grade {\n"
+            "  areas = [{ box = { min = [1,48,1] max = [14,84,14] } }]\n"
+            f"  pads = [{{ box = {{ min = [4,48,4] max = [11,84,11] }} level = {level} }}]\n"
+            "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}\n"
+        )
+        fixture.solve_grade(fixture.pristine)
+        _, pad = fixture.build(fixture.pristine)
+
+        base = level + 1
+        boxes = {
+            "floor": ((5, base, 5), (10, base, 9), PLANKS),
+            "post": ((5, base, 10), (5, base + 2, 10), "minecraft:oak_log"),
+            "wall": ((6, base, 10), (10, base + 2, 10), wall),
+            "chimney": ((7, base + 1, 7), (7, base + 3, 7), "minecraft:stone"),
+            "roof": ((5, base + 3, 10), (10, base + 3, 10), PLANKS),
+        }
+        for name, (low, high, block) in boxes.items():
+            (fixture.site / f"{name}.ae").write_text(
+                f"cells {name} {{ box = {{ min = {list(low)} max = {list(high)} }}"
+                f' block = "{block}" }}\n'
+            )
+        fixture.solve_grade(pad)
+        changes, built = fixture.build(pad)
+        assert len(changes) == 57, changes
+        for _ in range(2):
+            fixture.solve_grade(built)
+            fixture.writes_nothing(built)
+
+        roof = fixture.site / "roof.ae"
+        roof.write_text(roof.read_text().replace(PLANKS, ROOFING).replace(str(base + 3), str(base + 4)))
+        fixture.solve_grade(built)
+        roof_changes, roofed = fixture.build(built)
+        assert roof_changes == {(x, base + 4, 10): solid(ROOFING) for x in range(5, 11)}, roof_changes
+        fixture.solve_grade(roofed)
+        fixture.writes_nothing(roofed)
+
+        built_cells = changes.keys() | roof_changes.keys()
+        design = grade.read_text()
+        for edited, moves_ground in (
+            (design.replace(f"level = {level}", f"level = {level + 1}"), True),
+            (design.replace(f"level = {level}", f"level = {level - 1}"), True),
+            (design.replace("max = [11,84,11]", "max = [11,84,8]"), level != SURFACE),
+            (design[:design.index("  pads =")] + design[design.index("  cut_slope ="):], level != SURFACE),
+        ):
+            grade.write_text(edited)
+            if not moves_ground:
+                fixture.solve_grade(roofed)
+                changes, _ = fixture.plan(roofed)
+                assert not changes.keys() & built_cells, changes
+            else:
+                stop = fixture.stop(roofed)
+                assert "another element of this design" in stop["reason"], stop
+            grade.write_text(design)
+            fixture.solve_grade(roofed)
+        print(f"cabin: {wall} at {level}, two more solves, new roof and four pad changes")
+
+
 def check_cabin_in_a_cut(ae, target, road_jar):
     """A cabin put where the earthwork dug. What the Engine says of those cells does not replace the
     ground that the earthwork saved there, so that ground still comes back once the cabin has gone.
@@ -301,6 +375,9 @@ def main(runtime, target, road_jar):
         ae = light / "ae"
         check_cabin(ae, seed, road_jar)
         check_cabin_in_a_cut(ae, seed, road_jar)
+        for level in (66, 64, 62):
+            for wall in ("minecraft:stone", "minecraft:calcite"):
+                check_mixed_cabin(ae, seed, road_jar, level, wall)
         for deck, fits in ((SURFACE + 1, False), (SURFACE + 1, True), (SURFACE, False)):
             check_road(ae, seed, road_jar, deck, fits)
 
