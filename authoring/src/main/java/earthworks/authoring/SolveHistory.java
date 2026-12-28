@@ -108,6 +108,8 @@ final class SolveHistory {
   // A floor can look exactly like the rock that a cut removed. Its survey is the same either
   // way. The new grade tells us which of these cells need an ownership check.
   private final List<Cell> possibleFloors = new ArrayList<>();
+  private final Set<Long> clearedColumns = new HashSet<>();
+  private final List<Cell> exposedBlocks = new ArrayList<>();
 
   /// A record that waits, and the column that holds its original.
   private record Waiting(IntactGround.Column column, Write write) {}
@@ -1137,18 +1139,51 @@ final class SolveHistory {
     var previous = column.writes().get(cell.y());
     var original = column.original(cell.y());
     var captured = asRecorded(rules, cell, original, capturedState(cell), previous);
-    if (Ground.air(previous.target().block())
-        && rules.isNatural(original.block())
-        && captured.equals(original)) {
-      possibleFloors.add(cell);
+    if (Ground.air(previous.target().block()) && rules.isNatural(original.block())) {
+      if (captured.equals(original)) {
+        possibleFloors.add(cell);
+      } else if (Ground.air(captured.block())) {
+        clearedColumns.add(key(cell.x(), cell.z()));
+      }
     }
     return isAccounted(rules, cell, original, captured, previous);
+  }
+
+  /// A matching floor can mask a clearing form until its declaration is removed. Where the column
+  /// shows the cut ran, ask before emitting the form and keep its cell out of the cut.
+  void protectCutFloors(Problem problem, Grade grade, int[] target) {
+    var ground = grade.surveyedGround;
+    for (var cell : possibleFloors) {
+      int column = ground.at(cell.x(), cell.z());
+      if (column < 0
+          || grade.isFittedFormation[column]
+          || cell.y() <= target[column]
+          || !showsAppliedCut(cell)) {
+        continue;
+      }
+      var at = position(cell);
+      var positions = List.of(at);
+      if (problem.firstBlocks(positions).containsKey(at)
+          && !problem.ownBlocks(positions).contains(at)) {
+        ground.keepFloor(cell);
+      }
+    }
+  }
+
+  boolean showsAppliedCut(Cell cell) {
+    return clearedColumns.contains(key(cell.x(), cell.z()));
   }
 
   /// Checks only the old cuts that a new grade would change. A pending cut on untouched ground can
   /// otherwise make every block in the cut a new input on each solve.
   List<Cell> possibleFloors() {
     return Collections.unmodifiableList(possibleFloors);
+  }
+
+  /// A changed pad can reach a post outside its new footprint. Only a new write above the earlier
+  /// surface can take a block that the survey had no reason to ask about.
+  List<Cell> exposedBlocks() {
+    return Collections.unmodifiableList(exposedBlocks);
   }
 
   /// An unapplied cut can still show the old footing. Compare with the accepted target to tell
@@ -1221,7 +1256,14 @@ final class SolveHistory {
     var column = acceptedOriginals.columns.get(key(row.x(), row.z()));
     for (long y = (long) row.targetY() + 1; y <= row.intactY(); y++) {
       // The cut writes nothing in a cell that is kept open, so it claims no history there.
-      if (row.keepsOpen(y)) continue;
+      if (row.keepsOpen(y)) {
+        if (survey.keepsFloor(survey.at(row.x(), row.z()), (int) y)) {
+          currentWriteYByColumn
+              .computeIfAbsent(key(row.x(), row.z()), _ -> new HashSet<>())
+              .add((int) y);
+        }
+        continue;
+      }
       var previous = column == null ? null : column.writes().get((int) y);
       var captured = touch(survey, row.x(), (int) y, row.z(), CLEAR);
       var cell = new Cell(row.x(), row.z(), (int) y);
@@ -1697,6 +1739,9 @@ final class SolveHistory {
     rules.verifyPermission(x, y, z);
     var found = state(x, y, z);
     var cell = Cell.fromWorldCoordinates(x, y, z);
+    if (previous == null) {
+      rememberExposedBlock(rules, cell, found);
+    }
     var original = originalState(rules, cell, () -> found);
     if (previous == null) {
       original = originalToSave(rules, cell, original, found);
@@ -1715,6 +1760,21 @@ final class SolveHistory {
     }
     column.writes().put(y, new Write(target, witnessed));
     return witnessed;
+  }
+
+  /// A slope can take a block beyond a pad's new edge. At a new write, retain the candidate until
+  /// the last target is known, since a placement can replace an earlier cut.
+  private void rememberExposedBlock(HistoryRules rules, Cell cell, BlockState found) {
+    var surveyed = acceptedOriginals.survey.get(key(cell.x(), cell.z()));
+    String id = found.block();
+    if (isEarthwork
+        && surveyed != null
+        && cell.y() > surveyed.intact()
+        && !built.containsKey(cell)
+        && rules.claim(cell.x(), cell.y(), cell.z()).isEmpty()
+        && (Forest.log(id) || Forest.leaf(id) || rules.isNatural(id))) {
+      exposedBlocks.add(cell);
+    }
   }
 
   /// What stood in a held cell before the structure's block. The claim's original is what the

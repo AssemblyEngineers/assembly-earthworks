@@ -245,6 +245,15 @@ def check_isolated_building(ae, target, road_jar, part, remove):
         fixture.writes_nothing(built)
         if remove:
             element.unlink()
+        if part == "floor" and remove:
+            fixture.solve_grade(built)
+            fixture.writes_nothing(built)
+        if part == "post" and remove:
+            single_pad(fixture.site, level + 2)
+            grade = fixture.site / "grade.ae"
+            grade.write_text(grade.read_text().replace("min = [4,48,4]", "min = [7,48,4]"))
+            stop = fixture.stop(built)
+            assert "would change the ground where" in stop["reason"], stop
         single_pad(fixture.site, level + 1)
         stop = fixture.stop(built)
         assert stop["box"] == {"min": list(foot), "max": list(foot)}, stop
@@ -253,6 +262,37 @@ def check_isolated_building(ae, target, road_jar, part, remove):
             store = fixture.site / "data/stores/earthworks/grade/ground.aeground"
             assert block.encode() not in store.read_bytes()
         print(f"isolated {part}: raise stops at {foot}, declaration removed={remove}")
+
+
+def check_ambiguous_cut(ae, target, road_jar):
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1)
+        foot = (6, 63, 6)
+        stone = {foot: solid("minecraft:stone")}
+        capture = changed_capture(fixture.site, fixture.pristine, stone)
+        single_pad(fixture.site, 62)
+        fixture.solve_grade(capture)
+        changes, cut = fixture.build(capture)
+        assert changes[foot] == AIR
+        changed = changed_capture(fixture.site, cut, stone)
+        grade = fixture.site / "grade.ae"
+        grade.write_text(grade.read_text().replace("min = [4,48,4]", "min = [7,48,4]"))
+        stop = fixture.stop(changed)
+        assert "minecraft:stone" in stop["reason"], stop
+        assert stop["box"] == {"min": list(foot), "max": list(foot)}, stop
+
+
+def check_unchanged_logs(ae, target, road_jar):
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1, mixed=True)
+        single_pad(fixture.site, 64)
+        log = {"block": "minecraft:oak_log", "properties": {"axis": "y"}}
+        capture = changed_capture(fixture.site, fixture.pristine, {(6, y, 6): log for y in range(65, 68)})
+        first = fixture.solve_grade(capture)
+        fixture.writes_nothing(capture)
+        for _ in range(2):
+            assert fixture.solve_grade(capture) == first
+            fixture.writes_nothing(capture)
 
 
 def check_stone_off_pad(ae, target, road_jar):
@@ -441,6 +481,8 @@ def main(runtime, target, road_jar):
         check_cabin(ae, seed, road_jar)
         check_cabin_in_a_cut(ae, seed, road_jar)
         check_stone_off_pad(ae, seed, road_jar)
+        check_ambiguous_cut(ae, seed, road_jar)
+        check_unchanged_logs(ae, seed, road_jar)
         for part in ("post", "floor", "stone_floor"):
             for remove in (False, True):
                 check_isolated_building(ae, seed, road_jar, part, remove)

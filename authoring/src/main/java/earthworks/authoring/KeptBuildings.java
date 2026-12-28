@@ -15,13 +15,15 @@ import org.assemblyengine.extension.api.space.BlockState;
 final class KeptBuildings {
   private final Problem problem;
   private final Ground surveyedGround;
+  private final Grade grade;
   private final SolveHistory history;
   private final Map<Cell, BlockState> restored = new HashMap<>();
 
   KeptBuildings(
-      Problem problem, Ground ground, SolveHistory history, List<Restoration> restorations) {
+      Problem problem, Grade grade, SolveHistory history, List<Restoration> restorations) {
     this.problem = problem;
-    this.surveyedGround = ground;
+    this.grade = grade;
+    this.surveyedGround = grade.surveyedGround;
     this.history = history;
     for (var restoration : restorations) {
       restored.put(restoration.cell(), restoration.original());
@@ -39,6 +41,27 @@ final class KeptBuildings {
       requireFooting(cell);
     }
     requireCutFloors();
+    requireExposedBlocks();
+  }
+
+  /// A new slope can reach outside a pad and a tree removal can reach beyond the slope.
+  private void requireExposedBlocks() {
+    for (var cell : history.exposedBlocks()) {
+      if (!changes(cell, history.capturedOrAir(cell)) || underFittedSurface(cell)) {
+        continue;
+      }
+      var at = SolveHistory.position(cell);
+      var positions = List.of(at);
+      if (problem.firstBlocks(positions).containsKey(at)
+          && !problem.ownBlocks(positions).contains(at)) {
+        throw refusal(true, cell, cell);
+      }
+    }
+  }
+
+  private boolean underFittedSurface(Cell cell) {
+    int column = surveyedGround.at(cell.x(), cell.z());
+    return column >= 0 && grade.isFittedFormation[column];
   }
 
   /// An unchanged cut leaves a floor alone. Before filling the cut or moving its footing,
@@ -64,7 +87,9 @@ final class KeptBuildings {
         throw refusal(fills, fills ? cell : under, cell);
       }
       if (fills
-          && surveyedGround.onPad(surveyedGround.at(cell.x(), cell.z()))
+          && !underFittedSurface(cell)
+          && (surveyedGround.onPad(surveyedGround.at(cell.x(), cell.z()))
+              || history.showsAppliedCut(cell))
           && changes(cell, history.capturedOrAir(cell))) {
         throw ambiguousFloor(cell);
       }

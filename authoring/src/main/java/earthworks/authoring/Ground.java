@@ -234,6 +234,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
   private final List<Box> pads;
   // The cells that a building of the design holds, which the survey reads as before the building.
   private Set<Cell> builtCells = Set.of();
+  private final Set<Cell> cutFloors = new HashSet<>();
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
   // Without such a sample the level is Integer.MIN_VALUE; it is not a per-body water surface.
   int waterLevel = Integer.MIN_VALUE;
@@ -445,7 +446,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
     cells[column] = blocks;
     int firstCandidate = unexplained.size();
     boolean needsEvidence = saved == null && survey != null;
-    boolean onPad = needsEvidence && onPad(column);
+    boolean onPad = saved == null && onPad(column);
     for (int offset = blocks.length - 1; offset >= 0; offset--) {
       int y = minY + offset;
       boolean claimed = claims.at(worldX[column], y, worldZ[column]).isPresent();
@@ -507,7 +508,10 @@ final class Ground implements HistoryRules, Forest.Blocks {
       IntactGround.SurveyColumn survey,
       IntactGround.Column saved,
       boolean buildingColumn) {
-    if (survey == null || y <= survey.intact()) {
+    if (survey == null) {
+      return buildingColumn && Forest.log(id);
+    }
+    if (y <= survey.intact()) {
       return false;
     }
     if (!natural.contains(id) && !Forest.log(id) && !Forest.leaf(id)) {
@@ -990,13 +994,27 @@ final class Ground implements HistoryRules, Forest.Blocks {
   /// Whether the earthwork writes and clears nothing at this cell, since a structure keeps it open
   /// and it is no spill.
   boolean holdsNoGround(int column, int y) {
-    return claims.hasKeptOpen() && claims.keptOpen(worldX[column], y, worldZ[column]);
+    return keepsFloor(column, y)
+        || claims.hasKeptOpen() && claims.keptOpen(worldX[column], y, worldZ[column]);
+  }
+
+  /// A floor in an applied cut keeps the clearing form off its cell.
+  void keepFloor(Cell cell) {
+    cutFloors.add(cell);
+  }
+
+  boolean keepsFloor(int column, int y) {
+    return !cutFloors.isEmpty() && cutFloors.contains(new Cell(worldX[column], worldZ[column], y));
+  }
+
+  boolean hasOpenGaps() {
+    return !cutFloors.isEmpty() || claims.hasKeptOpen();
   }
 
   /// The runs of the cells `low` through `high` of a column that take nothing, from the bottom up.
   List<Gap> keptOpenGaps(int column, int low, int high) {
     var gaps = new ArrayList<Gap>();
-    if (!claims.hasKeptOpen()) {
+    if (!hasOpenGaps()) {
       return gaps;
     }
     for (long y = low; y <= high; y++) {

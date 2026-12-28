@@ -74,6 +74,7 @@ final class EarthworkSolver implements Solver {
       job.progress(RULES_COMPLETE, TOTAL_PHASES);
 
       int[] target = rules.clamp(candidate);
+      history.protectCutFloors(problem, rules, target);
       job.progress(GRADING_COMPLETE, TOTAL_PHASES);
 
       var rows = Materials.choose(ground, target, rules);
@@ -100,7 +101,7 @@ final class EarthworkSolver implements Solver {
         throw refused;
       }
       // Keep the Engine's stranded-cell diagnosis ahead of the terrain replay's wet-face stop.
-      new KeptBuildings(problem, ground, history, historyEdits.restorations()).require();
+      new KeptBuildings(problem, rules, history, historyEdits.restorations()).require();
       history.checkSupport(problem, claims, historyEdits.restorations());
       // The history holds the grass of the design, while the rows that are checked and written
       // keep the dirt that the game made of covered grass.

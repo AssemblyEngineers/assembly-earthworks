@@ -1402,11 +1402,16 @@ The solve asks about blocks that would stop the survey and about unexpected bloc
 the earthwork wrote. It also asks about stone, dirt, calcite, logs and leaves above the saved
 surface where the ground was open. On a level pad or in a column with a roof or floor, the
 survey can ask even if the earthwork wrote nothing there. A floor laid in a cut can match the
-original stone. Before filling that cut or changing its footing, the solve checks who built it.
+original stone. Where another cleared cell shows the cut ran, the solve leaves a gap in the
+clearing form for a floor that the Engine knows about. The floor stays even if its declaration
+has gone. Before filling that cut or changing its footing, the solve checks who built it.
 If a changed pad would replace that block and the Engine has no record of it, the solve stops.
+That includes a slope that reaches the block after the pad shrinks. The solver also checks for
+posts and walls that such a slope would take outside the new footprint.
 Move the block or put it into the design. A cut that was accepted but never applied can look the
 same. Under a fitted surface, the solve still takes such a block for original ground, as in the
 sequence of fitted structures and unapplied cuts in `ClaimSequenceTest`.
+If a floor puts the original block back in the only cleared cell of its column, removing the floor’s declaration can let the cut clear it again because nothing else in that column shows the cut ran.
 So a stone wall, a log post on a raised pad or a stone chimney on a plank
 floor can stay while you solve again and change the roof. A tree that grew there or stone that
 somebody placed without a receipt can still stop the solve with "A non-ground block

@@ -524,7 +524,6 @@ final class TerrainCheck {
 
   /// A row passes over exactly the cells of its cut or fill that are kept open.
   private void verifyGaps(Layered row, int column, int intact, int target) {
-    var claims = surveyedGround.claims;
     int low = Math.min(intact, target);
     int high = Math.max(intact, target);
     for (var gap : row.keptOpen()) {
@@ -533,11 +532,11 @@ final class TerrainCheck {
             "The proposed terrain keeps cells open outside its cut and fill.", column, gap.low());
       }
     }
-    if (row.keptOpen().isEmpty() && !claims.hasKeptOpen()) {
+    if (row.keptOpen().isEmpty() && !surveyedGround.hasOpenGaps()) {
       return;
     }
     for (int y = low + 1; y <= high; y++) {
-      if (row.keepsOpen(y) != claims.keptOpen(row.x(), y, row.z())) {
+      if (row.keepsOpen(y) != surveyedGround.holdsNoGround(column, y)) {
         throw surveyedGround.stop(
             "The proposed terrain does not keep open the cells that the structures keep open.",
             column,
@@ -579,6 +578,11 @@ final class TerrainCheck {
   /// Allows a cut only through dry natural ground or an already empty cell.
   private void applyCut(String[] blocks, int column, int target, int intact) {
     for (int y = target + 1; y <= intact; y++) {
+      // The floor stays in the world, but the terrain beneath it is the air left by the cut.
+      if (surveyedGround.keepsFloor(column, y)) {
+        blocks[y - surveyedGround.minY] = AIR;
+        continue;
+      }
       // The cut passes over a cell that is kept open.
       if (surveyedGround.holdsNoGround(column, y)) {
         continue;

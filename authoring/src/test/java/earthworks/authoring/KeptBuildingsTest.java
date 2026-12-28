@@ -189,6 +189,31 @@ final class KeptBuildingsTest {
   }
 
   @Test
+  void asksAboutALogOnTheFirstSurveyOfALevelPad() throws Exception {
+    world.raisedPadAt(5, TOP);
+    var post = new Position(5, TOP + 1, 5);
+    world.captureBlock(post, "minecraft:oak_log");
+
+    assertEquals(Map.of(), plan());
+    assertSettled();
+    assertEquals(List.of(List.of(post), List.of(post), List.of(post)), world.firstBlockQueries());
+  }
+
+  @Test
+  void protectsAPostReachedByTheSlopeOutsideTheNewPad() throws Exception {
+    world.raisedPadAt(5, TOP);
+    plan();
+    var post = new Position(5, TOP + 1, 5);
+    world.construct(post, "minecraft:oak_log");
+    world.raisedPadAt(6, TOP + 2);
+
+    var reason = stop();
+
+    assertTrue(reason.contains(WHERE + UNNAMED), reason);
+    assertTrue(world.firstBlockQueries().getFirst().contains(post));
+  }
+
+  @Test
   void protectsALogOnALevelPadWithoutPriorWrites() throws Exception {
     world.raisedPadAt(5, TOP);
     plan();
@@ -209,13 +234,13 @@ final class KeptBuildingsTest {
     assertEquals(Ground.AIR, plan().get(floor));
     world.construct(floor, STONE);
 
-    // The fake applies the lowerer's forms without the Engine's ownership check. Accept the
-    // solve alone here and exercise the complete plan in buildingsTest.
-    world.acceptProposal(solved(world.solve()));
-    assertEquals(List.of(), world.firstBlockQueries());
+    // The clearing form must skip the floor even without the Engine's ownership check.
+    assertEquals(Map.of(), plan());
+    assertEquals(List.of(List.of(floor)), world.firstBlockQueries());
+    assertSettled();
     world.raisedPadAt(5, TOP - 1);
     assertTrue(stop().contains(WHERE + UNNAMED));
-    assertTrue(world.firstBlockQueries().getFirst().contains(floor));
+    assertTrue(world.firstBlockQueries().getLast().contains(floor));
   }
 
   @Test
@@ -231,6 +256,20 @@ final class KeptBuildingsTest {
 
     assertTrue(reason.contains(STONE), reason);
     assertTrue(reason.contains("Move the block or put it into the design"), reason);
+  }
+
+  @Test
+  void namesAnAmbiguousStoneAfterThePadMovesAway() throws Exception {
+    world.raisedPadAt(5, TOP - 2);
+    var floor = new Position(5, TOP - 1, 5);
+    world.captureBlock(floor, STONE);
+    assertEquals(Ground.AIR, plan().get(floor));
+    world.captureBlock(floor, STONE);
+    world.raisedPadAt(6, TOP - 2);
+
+    var reason = stop();
+
+    assertTrue(reason.contains(STONE), reason);
   }
 
   @Test
