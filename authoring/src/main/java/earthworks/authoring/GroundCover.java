@@ -86,11 +86,11 @@ final class GroundCover {
     return Ground.air(block) || block.startsWith("minecraft:") && Forest.foliage(block);
   }
 
-  /// Only the soil below a bearing block belongs to the earthwork. A claim on the soil itself has
-  /// its own rules for holding or giving that cell back.
+  /// A structure wins a held soil cell. Where it gives that cell back or owes it, the earthwork can
+  /// still fill it under the block that remains above.
   static boolean underStructure(Ground ground, Cell cell) {
     return cell.y() < ground.maxY
-        && ground.claims.at(cell.x(), cell.y(), cell.z()).isEmpty()
+        && !ground.claims.holds(cell.x(), cell.y(), cell.z())
         && ground.claims.bears(cell.x(), cell.y() + 1, cell.z());
   }
 

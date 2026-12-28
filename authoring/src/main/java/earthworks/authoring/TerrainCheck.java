@@ -1018,14 +1018,11 @@ final class TerrainCheck {
       String actual = reconstructedCells[column][y - surveyedGround.minY];
       // Under a structure's block the ground stays as it was surveyed, whatever the profile. It
       // is held to the same rule about falling.
+      var kept = surveyedGround.keptUnderStructure(column, y, target, isOpen(column, y - 1));
       boolean isKept =
-          surveyedGround
-              .keptUnderStructure(column, y, target, isOpen(column, y - 1))
-              .filter(kept -> actual.equals(kept.block()))
-              .isPresent();
-      if (!isKept
-          && !expected.equals(actual)
-          && !isDirtLeft(reconstructedCells[column], column, y, expected)) {
+          kept.isPresent()
+              && matchesLayer(reconstructedCells[column], column, y, kept.get().block());
+      if (!isKept && !matchesLayer(reconstructedCells[column], column, y, expected)) {
         throw surveyedGround.stop(
             "The soil should use " + expected + " here, but uses " + actual + ".", column, y);
       }
@@ -1040,6 +1037,13 @@ final class TerrainCheck {
       }
       y--;
     }
+  }
+
+  /// A surveyed layer kept under a structure and a layer of the profile both admit the same
+  /// substitution when the earthwork lays grass or mycelium under cover.
+  private boolean matchesLayer(String[] replayed, int column, int y, String expected) {
+    return expected.equals(replayed[y - surveyedGround.minY])
+        || isDirtLeft(replayed, column, y, expected);
   }
 
   /// A bearing block calls for dirt from the first plan. Elsewhere dirt stands for grass or

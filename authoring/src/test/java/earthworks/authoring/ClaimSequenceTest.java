@@ -61,9 +61,11 @@ final class ClaimSequenceTest {
       if (structure == null) {
         return; // The structure's own history stopped, which the README lists as a limit.
       }
-      String context = "seed " + seed + ", step " + step + ", top " + top + ", " + cells;
+      String context =
+          "seed " + seed + ", step " + step + ", top " + top + ", " + cells + ", " + next;
       fit(world, top, next, cells);
-      var solution = assertInstanceOf(Solution.class, world.solve(), context);
+      var outcome = world.solve();
+      var solution = assertInstanceOf(Solution.class, outcome, () -> context + ": " + outcome);
       history = next;
 
       // Accepted but never planned, planned and rolled back, or applied.
@@ -174,10 +176,7 @@ final class ClaimSequenceTest {
       if (comesBack && standsUnderABlock(y, top, cells)) {
         earth = CapturedWorld.intactBlock(y);
       }
-      boolean coveredFill =
-          !history.containsKey(y)
-              && cells.contains(y + 1)
-              && (y != INTACT_TOP || !world.block(5, y, 5).equals(CapturedWorld.intactBlock(y)));
+      boolean coveredFill = fillsUnderBlock(world, top, history, cells, y, earth);
       if ((coveredFill || turned.contains(y)) && earth.equals("minecraft:grass_block")) {
         earth = "minecraft:dirt";
       }
@@ -187,6 +186,25 @@ final class ClaimSequenceTest {
       String actual = planned.getOrDefault(y, world.block(5, y, 5));
       assertEquals(expected, actual, context + ", Y " + y);
     }
+  }
+
+  /// The earthwork can fill a cell that the structure gives back, except where only the structure
+  /// restores its own original. Untouched first ground does not enter the plan.
+  private static boolean fillsUnderBlock(
+      CapturedWorld world,
+      int top,
+      Map<Integer, Saved> history,
+      List<Integer> cells,
+      int y,
+      String earth) {
+    boolean structureRestores =
+        top == ClaimedCellsTest.NO_PLATFORM
+            && history.containsKey(y)
+            && history.get(y).original().equals(earth);
+    return !structureRestores
+        && !cells.contains(y)
+        && cells.contains(y + 1)
+        && (y != INTACT_TOP || !world.block(5, y, 5).equals(CapturedWorld.intactBlock(y)));
   }
 
   /// The heights at which the earthwork's saved ground asks for grass in the column.

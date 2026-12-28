@@ -1662,15 +1662,16 @@ someone else built on finished ground. One that the design built there is
 The game turns covered grass and mycelium into dirt. From the first plan, an earthwork lays dirt
 where it would lay or restore either directly beneath a structure's block. A cell that the structure
 clears, keeps open or marks as a spill does not count. Natural grass that the earthwork would leave
-alone stays out of the plan. The saved ground still names the grass or mycelium, so it comes back
-in the same solve that opens the cell.
+alone stays out of the plan. The same rule applies to soil the earthwork lays in a cell the
+structure gives back or owes. The saved ground still names the grass or mycelium, so it comes
+back in the same solve that opens the cell, even if the structure keeps its claim there.
 
 On a site built with 0.1.6, solve again before planning. The next plan replaces any grass or
 mycelium the earthwork laid that still stands beneath a structure's block with dirt. Where the
 game already turned it, the plan leaves the dirt in place.
 
 Elsewhere, dirt that the game made of grass the earthwork laid stops no solve. It stays while
-something other than air, a plant or snow is on it or a structure holds the cell above, and the
+something other than air, a plant or snow is on it or a structure's block bears on it, and the
 grass is laid again once the cell is open. Where a later solve that was accepted and not applied
 asks for something else in that cell, the dirt is taken only while the cell is still covered.
 

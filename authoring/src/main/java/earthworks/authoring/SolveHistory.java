@@ -911,9 +911,13 @@ final class SolveHistory {
     if (!isTurnedToDirt(rules, cell, original, capturedState(cell), acceptedWrites.get(cell))) {
       return false;
     }
-    return held(rules, cell.x(), above, cell.z())
-        || !GroundCover.leavesOpen(
-            leftBySolve(rules, written, new Cell(cell.x(), cell.z(), above)).block());
+    // A clearance can still show the old block. The plan empties it, just as it opens a dry
+    // passage or spill. A water source that stays in the latter two still covers the soil.
+    var cover = new Cell(cell.x(), cell.z(), above);
+    if (rules.claim(cell.x(), above, cell.z()).filter(ClaimColumn.Span::cleared).isPresent()) {
+      return false;
+    }
+    return !GroundCover.leavesOpen(leftBySolve(rules, written, cover).block());
   }
 
   /// Whether a restoration of grass or mycelium waits, since the game would turn it again.

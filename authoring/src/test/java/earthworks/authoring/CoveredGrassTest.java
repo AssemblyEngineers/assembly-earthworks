@@ -360,6 +360,40 @@ final class CoveredGrassTest {
     assertSettled();
   }
 
+  /// Lower the structure by one block. Its former deck is returned and its new deck stands on the
+  /// fill, with no claim on the soil beneath it.
+  @Test
+  void loweringAFillOneBlockLaysDirtUnderTheNewDeck() throws Exception {
+    var oldDeck = Structure.ROAD.cells(7);
+    var newDeck = Structure.ROAD.cells(6);
+    fit(holding(platform(7, 0), oldDeck));
+    plan();
+    build(oldDeck);
+    var before = snapshot();
+    var lower = givingBack(platform(6, 0), oldDeck);
+    for (var cell : newDeck) {
+      lower.hold((int) cell.x(), (int) cell.z(), 7, 7, world.state(cell));
+    }
+    fit(lower);
+
+    var changes = plan();
+    demolish(oldDeck);
+    build(newDeck);
+
+    for (var cell : newDeck) {
+      var soil = under(cell);
+      assertEquals(DIRT, at(soil), soil::toString);
+      if (before.get(soil).block().equals(DIRT)) {
+        assertFalse(changes.containsKey(soil), soil::toString);
+      } else {
+        assertEquals(DIRT, changes.get(soil), soil::toString);
+      }
+      assertSavedTarget(soil, GRASS);
+    }
+    assertTrue(age().stream().noneMatch(changes::containsKey));
+    assertSettled();
+  }
+
   /// The road's claim keeps the block that it found, the earthwork's old fill, while the
   /// earthwork's own first ground there is air. The give-back solve puts that air back, so the cell
   /// under the deck is open in it.
@@ -624,21 +658,90 @@ final class CoveredGrassTest {
   }
 
   @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void soilUnderTheRemainingBlockIsDirtWhenTheLowerCellIsReleased(boolean owed) throws Exception {
+    var soil = new Position(5, 7, 5);
+    var above = over(soil);
+    fit(platform(7, 0).hold(5, 5, 7, 8, AIR));
+    plan();
+    build(List.of(soil, above));
+    var next = platform(7, 0).hold(5, 5, 8, 8, AIR);
+    if (owed) {
+      next.owe(5, 5, 7, 7, AIR);
+      world.captureBlock(soil, Ground.AIR);
+    } else {
+      next.giveBack(5, 5, 7, 7, AIR);
+    }
+    fit(next);
+
+    var changes = plan();
+
+    assertEquals(DIRT, changes.get(soil));
+    assertSavedTarget(soil, GRASS);
+    assertTrue(age().stream().noneMatch(changes::containsKey));
+    fit(platform(7, 0).hold(5, 5, 8, 8, AIR));
+    assertSettled();
+    fit(platform(7, 0).giveBack(5, 5, 8, 8, AIR));
+    demolish(List.of(above));
+    assertEquals(GRASS, plan().get(soil));
+    assertSettled();
+  }
+
+  /// A shortened pier gives back the original surface, which the profile alone would bury.
+  @Test
+  void returnedGrassKeptUnderThePierIsLaidAsDirt() throws Exception {
+    var soil = new Position(5, CapturedWorld.GRASS_TOP, 5);
+    var above = over(soil);
+    fit(platform(7, 0).hold(5, 5, 5, 5, originalState(GRASS)).hold(5, 5, 6, 6, AIR));
+    plan();
+    build(List.of(soil, above));
+    fit(platform(7, 0).giveBack(5, 5, 5, 5, originalState(GRASS)).hold(5, 5, 6, 6, AIR));
+
+    var changes = plan();
+
+    assertEquals(DIRT, changes.get(soil));
+    assertSavedTarget(soil, GRASS);
+    assertTrue(age().stream().noneMatch(changes::containsKey));
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"clear", "open", "spill"})
   void aClaimThatBearsNothingLeavesTheGrass(String kind) throws Exception {
-    var formation = platform(7, 0);
-    switch (kind) {
-      case "clear" -> formation.clear(5, 5, 8, 8, AIR);
-      case "open" -> formation.hold(5, 5, 8, 8, AIR).keepOpen(5, 5, 8, 8);
-      case "spill" -> formation.hold(5, 5, 8, 8, AIR).spill(5, 5, 8, 8);
-      default -> throw new AssertionError(kind);
-    }
-    fit(formation);
+    fit(opening(kind));
 
     var changes = plan();
 
     assertEquals(GRASS, changes.get(new Position(5, 7, 5)));
     assertSettled();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"clear", "open", "spill"})
+  void grassReturnsInThePlanThatOpensTheCellAbove(String kind) throws Exception {
+    var soil = new Position(5, 7, 5);
+    var deck = over(soil);
+    fit(platform(7, 0).hold(5, 5, 8, 8, AIR));
+    plan();
+    build(List.of(deck));
+    assertEquals(DIRT, at(soil));
+    fit(opening(kind));
+
+    var changes = plan();
+    demolish(List.of(deck));
+
+    assertEquals(GRASS, changes.get(soil));
+    assertSettled();
+  }
+
+  /// The structure keeps its claim but no longer puts a solid block over the soil.
+  private static Formation.Builder opening(String kind) {
+    var formation = platform(7, 0);
+    return switch (kind) {
+      case "clear" -> formation.clear(5, 5, 8, 8, AIR);
+      case "open" -> formation.hold(5, 5, 8, 8, AIR).keepOpen(5, 5, 8, 8);
+      case "spill" -> formation.hold(5, 5, 8, 8, AIR).spill(5, 5, 8, 8);
+      default -> throw new AssertionError(kind);
+    };
   }
 
   /// A road whose deck is level with the ground, so the cell under it was dirt at first. A solve
