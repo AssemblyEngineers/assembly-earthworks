@@ -710,7 +710,8 @@ final class SolverTest {
       var refusal =
           assertThrows(Refusal.class, () -> grade.water.add(shape, 5, grade, ground.intactTopY));
       assertTrue(
-          refusal.getMessage().contains("span from Urban Infrastructure"), refusal.getMessage());
+          refusal.getMessage().contains("crosses a structure. The structure must hold an opening"),
+          refusal.getMessage());
     }
 
     @Test

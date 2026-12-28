@@ -207,8 +207,8 @@ final class OpeningTest {
 
       String reason = stopReason(world.solve(solver));
 
-      assertTrue(reason.contains("crosses a road"), reason);
-      assertTrue(reason.contains("span from Urban Infrastructure"), reason);
+      assertTrue(reason.contains("crosses the structure road"), reason);
+      assertTrue(reason.contains("must hold an opening where the channel crosses it"), reason);
       assertTrue(reason.contains("canal"), reason);
     }
 
@@ -220,7 +220,8 @@ final class OpeningTest {
 
       String reason = stopReason(world.solve(solver));
 
-      assertTrue(reason.contains("opening is too narrow"), reason);
+      assertTrue(
+          reason.contains("crosses the structure road where the opening is too narrow"), reason);
       assertTrue(reason.contains("canal"), reason);
     }
 
@@ -232,7 +233,9 @@ final class OpeningTest {
 
       String reason = stopReason(world.solve(solver));
 
-      assertTrue(reason.contains("crosses a road. Provide a span"), reason);
+      assertTrue(
+          reason.contains("crosses the structure road. The structure must hold an opening"),
+          reason);
       assertFalse(reason.contains("too narrow"), reason);
     }
 
@@ -243,6 +246,7 @@ final class OpeningTest {
 
       String reason = stopReason(world.solve(solver));
 
+      assertTrue(reason.contains("crosses the structure road where the opening"), reason);
       assertTrue(reason.contains("is too low"), reason);
       assertTrue(reason.contains("Water level Y " + LEVEL), reason);
     }
@@ -254,6 +258,7 @@ final class OpeningTest {
 
       String reason = stopReason(world.solve(solver));
 
+      assertTrue(reason.contains("crosses the structure road where the opening"), reason);
       assertTrue(reason.contains("is misplaced"), reason);
       assertTrue(reason.contains("begin at Y " + (BED_Y + 1)), reason);
     }
@@ -311,7 +316,7 @@ final class OpeningTest {
       var refusal =
           assertThrows(Refusal.class, () -> grade.water.add(lake, 5, grade, ground.intactTopY));
 
-      assertTrue(refusal.getMessage().contains("overlaps a fitted road"), refusal::getMessage);
+      assertTrue(refusal.getMessage().contains("overlaps a structure"), refusal::getMessage);
     }
   }
 

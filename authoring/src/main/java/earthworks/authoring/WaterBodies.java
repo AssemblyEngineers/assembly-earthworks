@@ -281,7 +281,9 @@ final class WaterBodies {
             .stop(
                 "The lake defined by Water body points for "
                     + body.name.text()
-                    + " overlaps a fitted road or other structure. "
+                    + " overlaps "
+                    + rules.fittedStructure(i)
+                    + ". "
                     + obstacle.get(),
                 i,
                 body.sourceTopY)
@@ -437,18 +439,20 @@ final class WaterBodies {
   /// The opening must begin at the lowest water cell, just above the bed, and reach the water
   /// level. A lake has no crossing, only [structures that stand in it](#standStructures).
   private void requireHoldingOpening(Body body, int column, Grade rules, BitSet footprint) {
-    String channel = "The channel defined by Water body points for " + body.name.text();
+    String crossing =
+        "The channel defined by Water body points for "
+            + body.name.text()
+            + " crosses "
+            + rules.fittedStructure(column);
     int level = body.sourceTopY;
     if (!rules.hasOpening[column]) {
       boolean spansPartOfTheWidth = hasOpeningBeside(column, rules, footprint);
       String reason =
           spansPartOfTheWidth
-              ? channel
-                  + " crosses a road where the opening is too narrow: this column of the channel"
+              ? crossing
+                  + " where the opening is too narrow: this column of the channel"
                   + " has no opening. The opening must span the channel's full width."
-              : channel
-                  + " crosses a road. Provide a span from Urban Infrastructure that holds"
-                  + " an opening here.";
+              : crossing + ". The structure must hold an opening where the channel crosses it.";
       throw surveyedGround.stop(reason, column, level).at(body.subject("points"));
     }
 
@@ -459,8 +463,8 @@ final class WaterBodies {
     if (opensTo < level) {
       throw surveyedGround
           .stop(
-              channel
-                  + " crosses a road where "
+              crossing
+                  + " where "
                   + opening
                   + " is too low: it must reach Water level Y "
                   + level
@@ -472,8 +476,8 @@ final class WaterBodies {
     if (opensFrom != firstWaterY) {
       throw surveyedGround
           .stop(
-              channel
-                  + " crosses a road where "
+              crossing
+                  + " where "
                   + opening
                   + " is misplaced: it must begin at Y "
                   + firstWaterY

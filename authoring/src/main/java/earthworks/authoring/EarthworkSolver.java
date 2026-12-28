@@ -220,9 +220,9 @@ final class EarthworkSolver implements Solver {
       }
       var decoded = formation.get();
       var subject = fit.subject(ground);
-      var source = Optional.of(new Grade.Source(fit.row(), givingWay));
+      var source = Optional.of(new Grade.Source(fit.row(), fit.element().name(), givingWay));
       var outside = rules.formation(source, decoded.rows(), decoded.openings(), subject);
-      rules.markUnheldRows(decoded);
+      rules.markUnheldRows(decoded, fit.element().name());
       if (outside.isEmpty()) {
         continue;
       }

@@ -49,6 +49,8 @@ final class Grade {
   final boolean[] holdIntactHeight;
   final long maxChange;
   final boolean[] isFittedFormation;
+  // For water stops, an opening takes precedence over an unheld row, then a fitted row.
+  private final Name[] fittedNames;
   final boolean[] hasUnheldRow;
   // An opening keeps the inclusive band openingFromY through openingToY of a fitted column clear.
   final boolean[] hasOpening;
@@ -64,9 +66,8 @@ final class Grade {
   /// move it.
   record PinSource(String name, long level, StopSubject subject) {}
 
-  /// Where a fit's rows come from: its `fits` row counted from zero, and what the rows of all fits
-  /// say of each other.
-  record Source(int fit, RowsGivingWay givingWay) {}
+  /// The element's zero-based fit index, its name and the agreements between fitted rows.
+  record Source(int fit, Name name, RowsGivingWay givingWay) {}
 
   final PinSource[] pinSource;
   final boolean changeShore;
@@ -98,6 +99,7 @@ final class Grade {
     pinSource = new PinSource[surveyedGround.columnCount];
     holdIntactHeight = surveyedGround.kept.clone();
     isFittedFormation = new boolean[surveyedGround.columnCount];
+    fittedNames = new Name[surveyedGround.columnCount];
     hasUnheldRow = new boolean[surveyedGround.columnCount];
     hasOpening = new boolean[surveyedGround.columnCount];
     openingFromY = new int[surveyedGround.columnCount];
@@ -257,6 +259,9 @@ final class Grade {
     for (var opening : openings) {
       int column = surveyedGround.at(opening.x(), opening.z());
       if (column >= 0) {
+        if (!hasOpening[column] && source.isPresent()) {
+          fittedNames[column] = source.get().name();
+        }
         mergeOpening(opening, column, subject);
       }
     }
@@ -265,7 +270,7 @@ final class Grade {
 
   /// Marks each column where a formation has a row and holds no cell. A lake lets a structure stand
   /// only where the formation that has the row writes a cell.
-  void markUnheldRows(Formation.Decoded formation) {
+  void markUnheldRows(Formation.Decoded formation, Name name) {
     var held = new HashSet<Long>();
     for (var claim : formation.claims()) {
       if (claim.holding() == Formation.Holding.HELD
@@ -277,6 +282,9 @@ final class Grade {
     for (var row : formation.rows()) {
       int column = surveyedGround.at(row.x(), row.z());
       if (column >= 0 && !held.contains(Ground.key(row.x(), row.z()))) {
+        if (!hasOpening[column] && !hasUnheldRow[column]) {
+          fittedNames[column] = name;
+        }
         hasUnheldRow[column] = true;
       }
     }
@@ -300,6 +308,9 @@ final class Grade {
       }
       if (source.isPresent()) {
         requireAgreement(source.get(), column, row);
+        if (fittedNames[column] == null) {
+          fittedNames[column] = source.get().name();
+        }
       }
       isFittedFormation[column] = true;
       try {
@@ -315,6 +326,12 @@ final class Grade {
       }
     }
     return outside;
+  }
+
+  /// A formation installed without a source has no design name to report.
+  String fittedStructure(int column) {
+    Name name = fittedNames[column];
+    return name == null ? "a structure" : "the structure " + name.text();
   }
 
   private static boolean givesWay(Source source, Formation.Row row) {

@@ -129,8 +129,8 @@ public final class Engine implements Component {
             in(
                     WHERE,
                     "Landforms to fit",
-                    "Name landforms and water bodies to shape into the ground, or roads to grade up"
-                        + " to.")
+                    "Name landforms and water bodies to shape into the ground, or structures to"
+                        + " grade up to.")
                 .singular("Landform")),
         pads(),
         boxed(

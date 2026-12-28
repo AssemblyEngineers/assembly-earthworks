@@ -835,12 +835,15 @@ final class LakeStructureTest {
 
   @Nested
   class Refused {
-    private static final String OVERLAPS = "overlaps a fitted road or other structure.";
     private static final String NOTHING_HELD = "It holds no cell of this column";
 
     private void assertOverlaps(String because) {
+      assertOverlaps("bridge", because);
+    }
+
+    private void assertOverlaps(String name, String because) {
       var stop = stop();
-      assertTrue(stop.reason().contains(OVERLAPS + " "), stop::reason);
+      assertTrue(stop.reason().contains("overlaps the structure " + name + ". "), stop::reason);
       assertTrue(stop.reason().contains(because), stop::reason);
     }
 
@@ -879,7 +882,7 @@ final class LakeStructureTest {
       var deck = world.registerFormation("deck", over);
       world.fitFormations(road, deck, BasinShape.LAKE.name);
 
-      assertOverlaps(NOTHING_HELD);
+      assertOverlaps("road", NOTHING_HELD);
     }
 
     /// Each formation that has a row in a column has to hold a cell there.
@@ -891,7 +894,7 @@ final class LakeStructureTest {
       var bridge = world.registerFormation("bridge", pier);
       world.fitFormations(bridge, road, BasinShape.LAKE.name);
 
-      assertOverlaps(NOTHING_HELD);
+      assertOverlaps("road", NOTHING_HELD);
     }
 
     @Test
