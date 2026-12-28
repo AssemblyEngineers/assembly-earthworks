@@ -687,6 +687,29 @@ final class CoveredGrassTest {
     assertSettled();
   }
 
+  /// Firm fill wins a clearance, while a solid block in the same cell wins over the fill.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void fillUnderABlockRespectsTheLowerClaim(boolean cleared) throws Exception {
+    var soil = new Position(5, 7, 5);
+    var formation = platform(7, 0).hold(5, 5, 8, 8, AIR);
+    if (cleared) {
+      formation.clear(5, 5, 7, 7, AIR);
+    } else {
+      formation.hold(5, 5, 7, 7, AIR);
+    }
+    fit(formation);
+
+    var changes = plan();
+    build(cleared ? List.of(over(soil)) : List.of(soil, over(soil)));
+
+    assertEquals(cleared ? DIRT : GRASS, changes.get(soil));
+    assertEquals(cleared ? DIRT : BRICKS, at(soil));
+    assertSavedTarget(soil, GRASS);
+    assertTrue(age().stream().noneMatch(changes::containsKey));
+    assertSettled();
+  }
+
   /// A shortened pier gives back the original surface, which the profile alone would bury.
   @Test
   void returnedGrassKeptUnderThePierIsLaidAsDirt() throws Exception {

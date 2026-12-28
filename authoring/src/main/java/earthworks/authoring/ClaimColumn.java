@@ -48,7 +48,7 @@ final class ClaimColumn {
     }
 
     /// Whether the structure holds the cell and writes a block there, as far as this claim says.
-    private boolean fills() {
+    boolean fills() {
       return holding == Formation.Holding.HELD && !cleared;
     }
   }

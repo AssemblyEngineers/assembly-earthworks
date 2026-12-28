@@ -86,11 +86,11 @@ final class GroundCover {
     return Ground.air(block) || block.startsWith("minecraft:") && Forest.foliage(block);
   }
 
-  /// A structure wins a held soil cell. Where it gives that cell back or owes it, the earthwork can
-  /// still fill it under the block that remains above.
+  /// A structure wins a soil cell where it writes a block. Where it clears the cell, gives it back
+  /// or owes it, the earthwork can still fill it under the block that remains above.
   static boolean underStructure(Ground ground, Cell cell) {
     return cell.y() < ground.maxY
-        && !ground.claims.holds(cell.x(), cell.y(), cell.z())
+        && ground.claims.at(cell.x(), cell.y(), cell.z()).filter(ClaimColumn.Span::fills).isEmpty()
         && ground.claims.bears(cell.x(), cell.y() + 1, cell.z());
   }
 
