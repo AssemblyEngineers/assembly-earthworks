@@ -231,6 +231,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
   private final WorldView intactWorld;
   private final SnapshotWorld capturedWorld;
   final SurveyClaims claims;
+  private final List<Box> pads;
   // The cells that a building of the design holds, which the survey reads as before the building.
   private Set<Cell> builtCells = Set.of();
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
@@ -269,6 +270,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
     // this intersection query, including an empty result, and repeats it when checking the solve.
     refuseSharedWork(problem.intersectingAreaPaths(areas));
     keep = optionalBoxes(element, "keep");
+    pads = optionalBoxes(element, "pads");
     protectedBoxes = problem.protections();
 
     natural.addAll(naturalGround(SiteDefaults.extraNatural(element)));
@@ -441,6 +443,9 @@ final class Ground implements HistoryRules, Forest.Blocks {
     var saved = survey == null ? null : previous.columns.get(key);
     var blocks = new String[columnHeight];
     cells[column] = blocks;
+    int firstCandidate = unexplained.size();
+    boolean needsEvidence = saved == null && survey != null;
+    boolean onPad = needsEvidence && onPad(column);
     for (int offset = blocks.length - 1; offset >= 0; offset--) {
       int y = minY + offset;
       boolean claimed = claims.at(worldX[column], y, worldZ[column]).isPresent();
@@ -450,30 +455,68 @@ final class Ground implements HistoryRules, Forest.Blocks {
       String id = readSnapshot(worldX[column], y, worldZ[column]);
       blocks[offset] = ids.computeIfAbsent(id, block -> block);
       if (!claimed
-          && !air(id)
-          && (stopsSurvey(id) || looksBuilt(id, y, survey, saved))
-          && !id.equals("minecraft:bee_nest")
-          && areaNumberAt(column, y) > 0
-          && keepNumberAt(column, y) == 0) {
+          && insideSurvey(column, y, id)
+          && (stopsSurvey(id)
+              || looksBuilt(id, y, survey, saved, onPad || unexplained.size() > firstCandidate))) {
         unexplained.add(new Cell(worldX[column], worldZ[column], y));
+      }
+    }
+    if (needsEvidence && !onPad && unexplained.size() > firstCandidate) {
+      addAbove(column, survey, unexplained.get(firstCandidate).y(), unexplained);
+    }
+  }
+
+  /// Only occupied cells in the work area are candidates. A bee nest belongs to its tree.
+  private boolean insideSurvey(int column, int y, String id) {
+    return !air(id)
+        && !id.equals("minecraft:bee_nest")
+        && areaNumberAt(column, y) > 0
+        && keepNumberAt(column, y) == 0;
+  }
+
+  /// A chimney can be above the first unexplained block, just as a wall can be below a roof.
+  private void addAbove(
+      int column, IntactGround.SurveyColumn survey, int firstY, List<Cell> candidates) {
+    for (int y = maxY; y > firstY && y > survey.intact(); y--) {
+      String id = block(column, y);
+      if (looksBuilt(id, y, survey, null, true)
+          && insideSurvey(column, y, id)
+          && claims.at(worldX[column], y, worldZ[column]).isEmpty()) {
+        candidates.add(new Cell(worldX[column], worldZ[column], y));
       }
     }
   }
 
-  /// A wall can look like the highest ground, and a post like a tree. Above the old surface the
-  /// saved runs distinguish new blocks from an existing tree. Without a run, the surveyed top alone
-  /// rules out natural ground there. History checks its own writes separately.
+  /// A pad pins the entire column, even when its level already matches the ground.
+  boolean onPad(int column) {
+    for (var pad : pads) {
+      if (in(pad, column)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Above the old surface, the runs distinguish a new block from an existing tree. A level pad can
+  /// have no writes at all, but a new grade there can still bury a post or fell it as a tree. A
+  /// roof can still mark a building column after the pad is removed. Without a run, limit the
+  /// questions to a pad or to a column with such evidence.
   private boolean looksBuilt(
-      String id, int y, IntactGround.SurveyColumn survey, IntactGround.Column saved) {
+      String id,
+      int y,
+      IntactGround.SurveyColumn survey,
+      IntactGround.Column saved,
+      boolean buildingColumn) {
     if (survey == null || y <= survey.intact()) {
       return false;
     }
-    if (saved == null) {
-      return natural.contains(id);
+    if (!natural.contains(id) && !Forest.log(id) && !Forest.leaf(id)) {
+      return false;
     }
-    return (natural.contains(id) || Forest.log(id) || Forest.leaf(id))
-        && !saved.writes().containsKey(y)
-        && air(saved.original(y).block());
+    if (saved == null) {
+      return buildingColumn;
+    }
+    return !saved.writes().containsKey(y) && air(saved.original(y).block());
   }
 
   /// Whether a surveyed block is built, holds data or is unknown: anything but air, natural ground,

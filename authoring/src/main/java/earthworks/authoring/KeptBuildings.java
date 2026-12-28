@@ -38,6 +38,51 @@ final class KeptBuildings {
       }
       requireFooting(cell);
     }
+    requireCutFloors();
+  }
+
+  /// An unchanged cut leaves a floor alone. Before filling the cut or moving its footing,
+  /// distinguish a floor of the design from an unapplied cut or this earthwork's own later write.
+  private void requireCutFloors() {
+    for (var cell : history.possibleFloors()) {
+      var under = new Cell(cell.x(), cell.z(), cell.y() - 1);
+      boolean fills = changes(cell, new BlockState(Ground.AIR, Map.of()));
+      boolean movesFooting =
+          under.y() >= surveyedGround.minY
+              && !surveyedGround.claims.holds(under.x(), under.y(), under.z())
+              && changes(under, history.previousFooting(under));
+      if (!fills && !movesFooting) {
+        continue;
+      }
+      var at = SolveHistory.position(cell);
+      var positions = List.of(at);
+      boolean hasFirstBlock = problem.firstBlocks(positions).containsKey(at);
+      if (problem.ownBlocks(positions).contains(at)) {
+        continue;
+      }
+      if (hasFirstBlock) {
+        throw refusal(fills, fills ? cell : under, cell);
+      }
+      if (fills
+          && surveyedGround.onPad(surveyedGround.at(cell.x(), cell.z()))
+          && changes(cell, history.capturedOrAir(cell))) {
+        throw ambiguousFloor(cell);
+      }
+    }
+  }
+
+  /// A cut that never ran and a floor of the original material can look identical. Without a
+  /// receipt, refuse a new write over that block rather than treating it as a rollback.
+  private Refusal ambiguousFloor(Cell cell) {
+    String block = history.capturedOrAir(cell).block();
+    String reason =
+        "The work would replace "
+            + block
+            + " in a cut, but the Engine cannot tell whether a building stands there. Move the"
+            + " block or put it into the design, then capture the site again.";
+    return new Refusal(reason, Ground.cell(cell.x(), cell.y(), cell.z()))
+        .at(surveyedGround.areaSubject(surveyedGround.at(cell.x(), cell.z())))
+        .at(surveyedGround.solvedSubject());
   }
 
   private void requireFooting(Cell cell) {

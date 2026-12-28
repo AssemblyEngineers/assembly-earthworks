@@ -189,6 +189,75 @@ final class KeptBuildingsTest {
   }
 
   @Test
+  void protectsALogOnALevelPadWithoutPriorWrites() throws Exception {
+    world.raisedPadAt(5, TOP);
+    plan();
+    var post = new Position(5, TOP + 1, 5);
+    world.construct(post, "minecraft:oak_log");
+
+    assertEquals(Map.of(), plan());
+    assertEquals(List.of(List.of(post)), world.firstBlockQueries());
+    world.raisedPadAt(5, TOP + 1);
+    assertTrue(stop().contains(WHERE + UNNAMED));
+  }
+
+  @Test
+  void protectsAStoneFloorMatchingTheOriginalRockInACut() throws Exception {
+    world.raisedPadAt(5, TOP - 2);
+    var floor = new Position(5, TOP - 1, 5);
+    world.captureBlock(floor, STONE);
+    assertEquals(Ground.AIR, plan().get(floor));
+    world.construct(floor, STONE);
+
+    // The fake applies the lowerer's forms without the Engine's ownership check. Accept the
+    // solve alone here and exercise the complete plan in buildingsTest.
+    world.acceptProposal(solved(world.solve()));
+    assertEquals(List.of(), world.firstBlockQueries());
+    world.raisedPadAt(5, TOP - 1);
+    assertTrue(stop().contains(WHERE + UNNAMED));
+    assertTrue(world.firstBlockQueries().getFirst().contains(floor));
+  }
+
+  @Test
+  void stopsBeforeOverwritingAnAmbiguousStoneInAnUnappliedCut() throws Exception {
+    world.raisedPadAt(5, TOP - 2);
+    world.captureBlock(5, TOP - 1, 5, STONE);
+    world.acceptProposal(solved(world.solve()));
+
+    world.acceptProposal(solved(world.solve()));
+    assertEquals(List.of(), world.firstBlockQueries());
+    world.raisedPadAt(5, TOP - 1);
+    var reason = stop();
+
+    assertTrue(reason.contains(STONE), reason);
+    assertTrue(reason.contains("Move the block or put it into the design"), reason);
+  }
+
+  @Test
+  void treatsItsOwnRestoredRockAsGroundInACut() throws Exception {
+    world.raisedPadAt(5, TOP - 2);
+    var floor = new Position(5, TOP - 1, 5);
+    world.captureBlock(floor, STONE);
+    plan();
+    world.construct(floor, STONE);
+    world.markOwn(floor);
+    world.raisedPadAt(5, TOP - 1);
+
+    solved(world.solve());
+    assertTrue(world.firstBlockQueries().getFirst().contains(floor));
+  }
+
+  @Test
+  void leavesAnUnrecordedStoneOutsideThePadAsGround() throws Exception {
+    world.raisedPadAt(5, TOP);
+    plan();
+    world.captureBlock(2, TOP + 1, 2, STONE);
+
+    assertEquals(Map.of(), plan());
+    assertSettled();
+  }
+
+  @Test
   void asksAboutStoneOnALevelPadWithoutPriorWrites() throws Exception {
     world.raisedPadAt(5, TOP);
     plan();

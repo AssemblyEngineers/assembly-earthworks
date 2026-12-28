@@ -1399,9 +1399,15 @@ done. It leaves the building's cells alone and says nothing. A plan includes eve
 earthwork, so the ordinary order of work does not lead there.
 
 The solve asks about blocks that would stop the survey and about unexpected blocks in cells that
-the earthwork wrote. It also asks about stone, dirt, calcite and other natural blocks above the
-saved surface where the ground was open. Where the saved column shows air there, it asks about
-logs and leaves too. So a stone wall, a log post on a raised pad or a stone chimney on a plank
+the earthwork wrote. It also asks about stone, dirt, calcite, logs and leaves above the saved
+surface where the ground was open. On a level pad or in a column with a roof or floor, the
+survey can ask even if the earthwork wrote nothing there. A floor laid in a cut can match the
+original stone. Before filling that cut or changing its footing, the solve checks who built it.
+If a changed pad would replace that block and the Engine has no record of it, the solve stops.
+Move the block or put it into the design. A cut that was accepted but never applied can look the
+same. Under a fitted surface, the solve still takes such a block for original ground, as in the
+sequence of fitted structures and unapplied cuts in `ClaimSequenceTest`.
+So a stone wall, a log post on a raised pad or a stone chimney on a plank
 floor can stay while you solve again and change the roof. A tree that grew there or stone that
 somebody placed without a receipt can still stop the solve with "A non-ground block
 (minecraft:oak_log) sits directly above the changed surface" or "The terrain change would fill
@@ -1410,7 +1416,8 @@ Cells outside the areas, in a Keep area, under a fitted surface or
 [claimed](#claim-the-cells-a-structure-holds) are not asked about. A bee nest is read as part of its
 tree.
 
-Each cell asked about becomes part of what the solved file depends on. The file grew by about 5 KB
+Each cell asked about becomes part of what the solved file depends on, even without an answer.
+The file grew by about 5 KB
 for a cabin of 112 blocks, and by about 90 to 125 KB for a road 200 blocks long and 7 wide; the
 saved ground did not grow. The solve is out of date when one of those blocks changes.
 

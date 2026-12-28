@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from fixture import road_site, run
+from fixture import road_site, run, solved_payload
 from fixture_acceptance import accept_fixture
 from fixture_apply import apply
 from fixture_capture import changed_capture, planned_changes, save_capture, world
@@ -206,17 +206,82 @@ def check_cabin(ae, target, road_jar):
             print(f"cabin: pad at {level} stops:", json.dumps(stop, sort_keys=True))
 
 
+def single_pad(site, level):
+    (site / "grade.ae").write_text(
+        "earthwork grade {\n"
+        "  areas = [{ box = { min = [1,48,1] max = [14,84,14] } }]\n"
+        f"  pads = [{{ box = {{ min = [4,48,4] max = [11,84,11] }} level = {level} }}]\n"
+        "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}\n"
+    )
+
+
+def check_isolated_building(ae, target, road_jar, part, remove):
+    """The post or floor alone must stop a raise, even after its declaration is removed."""
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1, mixed=True)
+        level = 62 if part == "floor" else 64
+        single_pad(fixture.site, level)
+        capture = fixture.pristine
+        foot = (6, level + 1, 6)
+        block = "minecraft:oak_log" if part == "post" else "minecraft:stone"
+        height = 3 if part == "post" else 1
+        if part == "floor":
+            capture = changed_capture(fixture.site, capture, {foot: solid(block)})
+        fixture.solve_grade(capture)
+        changes, pad = fixture.build(capture)
+        if part == "floor":
+            assert changes[foot] == AIR, changes
+        element = fixture.site / f"{part}.ae"
+        element.write_text(
+            f"cells {part} {{ box = {{ min = {list(foot)} max = [6,{level + height},6] }}"
+            f' block = "{block}" }}\n'
+        )
+        fixture.solve_grade(pad)
+        changes, built = fixture.build(pad)
+        assert changes.keys() == {(6, y, 6) for y in range(level + 1, level + height + 1)}, changes
+        first = fixture.solve_grade(built)
+        fixture.writes_nothing(built)
+        assert fixture.solve_grade(built) == first
+        fixture.writes_nothing(built)
+        if remove:
+            element.unlink()
+        single_pad(fixture.site, level + 1)
+        stop = fixture.stop(built)
+        assert stop["box"] == {"min": list(foot), "max": list(foot)}, stop
+        assert "would change the ground where" in stop["reason"], stop
+        if part == "post":
+            store = fixture.site / "data/stores/earthworks/grade/ground.aeground"
+            assert block.encode() not in store.read_bytes()
+        print(f"isolated {part}: raise stops at {foot}, declaration removed={remove}")
+
+
+def check_stone_off_pad(ae, target, road_jar):
+    """An unreceipted stone off the pad changes neither the payload nor the plan."""
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1)
+        single_pad(fixture.site, SURFACE)
+        fixture.solve_grade(fixture.pristine)
+        payload = solved_payload(fixture.site, "grade", "solved")
+        store = fixture.site / "data/stores/earthworks/grade/ground.aeground"
+        fixture.writes_nothing(fixture.pristine)
+        changed = changed_capture(fixture.site, fixture.pristine, {(2, 65, 2): solid("minecraft:stone")})
+        changed_solution = fixture.solve_grade(changed)
+        assert solved_payload(fixture.site, "grade", "solved") == payload
+        # The survey records the new natural top. A fresh solve on the same capture must
+        # record exactly the same ground as the repeat solve.
+        ground = store.read_bytes()
+        assert fixture.solve_grade(changed) == changed_solution
+        assert store.read_bytes() == ground
+        fixture.writes_nothing(changed)
+        print("stone off pad: identical payload, stable ground and no writes")
+
+
 def check_mixed_cabin(ae, target, road_jar, level, wall):
     """The posts and wall stand on the pad, the chimney on the floor. All are plain cells."""
     with tempfile.TemporaryDirectory() as folder:
         fixture = Site(ae, target, Path(folder), road_jar, 1, mixed=True)
         grade = fixture.site / "grade.ae"
-        grade.write_text(
-            "earthwork grade {\n"
-            "  areas = [{ box = { min = [1,48,1] max = [14,84,14] } }]\n"
-            f"  pads = [{{ box = {{ min = [4,48,4] max = [11,84,11] }} level = {level} }}]\n"
-            "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}\n"
-        )
+        single_pad(fixture.site, level)
         fixture.solve_grade(fixture.pristine)
         _, pad = fixture.build(fixture.pristine)
 
@@ -375,6 +440,10 @@ def main(runtime, target, road_jar):
         ae = light / "ae"
         check_cabin(ae, seed, road_jar)
         check_cabin_in_a_cut(ae, seed, road_jar)
+        check_stone_off_pad(ae, seed, road_jar)
+        for part in ("post", "floor", "stone_floor"):
+            for remove in (False, True):
+                check_isolated_building(ae, seed, road_jar, part, remove)
         for level in (66, 64, 62):
             for wall in ("minecraft:stone", "minecraft:calcite"):
                 check_mixed_cabin(ae, seed, road_jar, level, wall)

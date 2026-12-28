@@ -105,6 +105,9 @@ final class SolveHistory {
   private final Map<Cell, Write> acceptedWrites = new HashMap<>();
   // What history reads in each cell that a building of the design holds, in place of its block.
   private final NavigableMap<Cell, BlockState> built = new TreeMap<>(SolvedWriter.CELL_ORDER);
+  // A floor can look exactly like the rock that a cut removed. Its survey is the same either
+  // way. The new grade tells us which of these cells need an ownership check.
+  private final List<Cell> possibleFloors = new ArrayList<>();
 
   /// A record that waits, and the column that holds its original.
   private record Waiting(IntactGround.Column column, Write write) {}
@@ -1134,7 +1137,25 @@ final class SolveHistory {
     var previous = column.writes().get(cell.y());
     var original = column.original(cell.y());
     var captured = asRecorded(rules, cell, original, capturedState(cell), previous);
+    if (Ground.air(previous.target().block())
+        && rules.isNatural(original.block())
+        && captured.equals(original)) {
+      possibleFloors.add(cell);
+    }
     return isAccounted(rules, cell, original, captured, previous);
+  }
+
+  /// Checks only the old cuts that a new grade would change. A pending cut on untouched ground can
+  /// otherwise make every block in the cut a new input on each solve.
+  List<Cell> possibleFloors() {
+    return Collections.unmodifiableList(possibleFloors);
+  }
+
+  /// An unapplied cut can still show the old footing. Compare with the accepted target to tell
+  /// whether the new grade moves that footing.
+  BlockState previousFooting(Cell cell) {
+    var previous = acceptedWrites.get(cell);
+    return previous == null ? capturedOrAir(cell) : previous.target();
   }
 
   static Position position(Cell cell) {
