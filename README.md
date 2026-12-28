@@ -1412,9 +1412,11 @@ posts and walls that such a slope would take outside the new footprint.
 Move the block or put it into the design. A cut that was accepted but never applied can look the
 same. Under a fitted surface, the solve still takes such a block for original ground, as in the
 sequence of fitted structures and unapplied cuts in `ClaimSequenceTest`.
-If a floor puts the original block back in the only cleared cell of its column, removing the floor’s declaration can let the cut clear it again because nothing else in that column shows the cut ran.
-So a stone wall, a log post on a raised pad or a stone chimney on a plank
-floor can stay while you solve again and change the roof. A tree that grew there or stone that
+If a floor puts the original block back in the only cleared cell of its column, removing the floor's
+declaration can let the cut clear it again, because nothing else in that column shows the cut ran.
+
+A stone wall, a log post on a raised pad or a stone chimney on a plank floor can stay while you
+solve again and change the roof. A tree that grew there or stone that
 somebody placed without a receipt can still stop the solve with "A non-ground block
 (minecraft:oak_log) sits directly above the changed surface" or "The terrain change would fill
 part of an existing cave".
@@ -1423,9 +1425,8 @@ Cells outside the areas, in a Keep area, under a fitted surface or
 tree.
 
 Each cell asked about becomes part of what the solved file depends on, even without an answer.
-The file grew by about 5 KB
-for a cabin of 112 blocks, and by about 90 to 125 KB for a road 200 blocks long and 7 wide; the
-saved ground did not grow. The solve is out of date when one of those blocks changes.
+The file grew by about 5 KB for a cabin of 112 blocks, and by about 90 to 125 KB for a road 200
+blocks long and 7 wide; the saved ground did not grow. The solve is out of date when one of those blocks changes.
 
 Applying a plan that changes blocks an earthwork has read can leave that earthwork out of date, as
 when a road is built across its areas. `ae solve --stale` then settles it without writing anything.
