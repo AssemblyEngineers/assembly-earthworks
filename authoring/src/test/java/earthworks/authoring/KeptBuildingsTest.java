@@ -189,6 +189,17 @@ final class KeptBuildingsTest {
   }
 
   @Test
+  void asksAboutLeavesOnTheFirstSurveyOfALevelPad() throws Exception {
+    world.raisedPadAt(5, TOP);
+    var leaf = new Position(5, TOP + 2, 5);
+    world.captureBlock(leaf, "minecraft:oak_leaves");
+
+    assertEquals(Map.of(), plan());
+    assertSettled();
+    assertEquals(List.of(List.of(leaf), List.of(leaf), List.of(leaf)), world.firstBlockQueries());
+  }
+
+  @Test
   void asksAboutALogOnTheFirstSurveyOfALevelPad() throws Exception {
     world.raisedPadAt(5, TOP);
     var post = new Position(5, TOP + 1, 5);
@@ -256,6 +267,20 @@ final class KeptBuildingsTest {
 
     assertTrue(reason.contains(STONE), reason);
     assertTrue(reason.contains("Move the block or put it into the design"), reason);
+  }
+
+  @Test
+  void leavesUnreceiptedStoneInAnUnchangedAppliedCut() throws Exception {
+    world.raisedPadAt(5, TOP - 2);
+    var floor = new Position(5, TOP - 1, 5);
+    world.captureBlock(floor, STONE);
+    assertEquals(Ground.AIR, plan().get(floor));
+    world.captureBlock(floor, STONE);
+
+    assertEquals(Map.of(), plan());
+    assertSettled();
+    world.raisedPadAt(5, TOP - 1);
+    assertTrue(stop().contains(STONE));
   }
 
   @Test

@@ -1150,7 +1150,7 @@ final class SolveHistory {
   }
 
   /// A matching floor can mask a clearing form until its declaration is removed. Where the column
-  /// shows the cut ran, ask before emitting the form and keep its cell out of the cut.
+  /// shows the cut ran, keep a building or an ambiguous block in an unchanged cut out of the form.
   void protectCutFloors(Problem problem, Grade grade, int[] target) {
     var ground = grade.surveyedGround;
     for (var cell : possibleFloors) {
@@ -1163,8 +1163,10 @@ final class SolveHistory {
       }
       var at = position(cell);
       var positions = List.of(at);
-      if (problem.firstBlocks(positions).containsKey(at)
-          && !problem.ownBlocks(positions).contains(at)) {
+      boolean known = problem.firstBlocks(positions).containsKey(at);
+      boolean unchanged =
+          acceptedSolution != null && acceptedSolution.keepsCutLevel(cell, target[column]);
+      if ((known || unchanged) && !problem.ownBlocks(positions).contains(at)) {
         ground.keepFloor(cell);
       }
     }

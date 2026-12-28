@@ -231,7 +231,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
   private final WorldView intactWorld;
   private final SnapshotWorld capturedWorld;
   final SurveyClaims claims;
-  private final List<Box> pads;
+  private final List<Pad> pads;
   // The cells that a building of the design holds, which the survey reads as before the building.
   private Set<Cell> builtCells = Set.of();
   private final Set<Cell> cutFloors = new HashSet<>();
@@ -271,7 +271,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
     // this intersection query, including an empty result, and repeats it when checking the solve.
     refuseSharedWork(problem.intersectingAreaPaths(areas));
     keep = optionalBoxes(element, "keep");
-    pads = optionalBoxes(element, "pads");
+    pads = readPads(element);
     protectedBoxes = problem.protections();
 
     natural.addAll(naturalGround(SiteDefaults.extraNatural(element)));
@@ -465,6 +465,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
     if (needsEvidence && !onPad && unexplained.size() > firstCandidate) {
       addAbove(column, survey, unexplained.get(firstCandidate).y(), unexplained);
     }
+    addInitialLeaves(column, survey, onPad, unexplained);
   }
 
   /// Only occupied cells in the work area are candidates. A bee nest belongs to its tree.
@@ -488,14 +489,63 @@ final class Ground implements HistoryRules, Forest.Blocks {
     }
   }
 
-  /// A pad pins the entire column, even when its level already matches the ground.
-  boolean onPad(int column) {
+  /// A level pad can leave no original column for the next survey. Ask about its leaves now as well
+  /// as on the next solve, leaving existing foliage on a raised or cut pad to its runs.
+  private void addInitialLeaves(
+      int column, IntactGround.SurveyColumn survey, boolean onPad, List<Cell> candidates) {
+    if (survey != null || !onPad) {
+      return;
+    }
+    int top = maxY;
+    while (top > minY && !natural.contains(block(column, top))) {
+      top--;
+    }
+    if (!isLevelPad(column, top)) {
+      return;
+    }
+    for (int y = maxY; y > top; y--) {
+      String id = block(column, y);
+      if (Forest.leaf(id)
+          && insideSurvey(column, y, id)
+          && claims.at(worldX[column], y, worldZ[column]).isEmpty()) {
+        candidates.add(new Cell(worldX[column], worldZ[column], y));
+      }
+    }
+  }
+
+  private boolean isLevelPad(int column, int top) {
     for (var pad : pads) {
-      if (in(pad, column)) {
+      if (pad.level() == top && in(pad.box(), column)) {
         return true;
       }
     }
     return false;
+  }
+
+  /// A pad pins the entire column, even when its level already matches the ground.
+  boolean onPad(int column) {
+    for (var pad : pads) {
+      if (in(pad.box(), column)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// The survey needs the requested height before grading. Grade checks its range and conflicts.
+  private record Pad(Box box, long level) {}
+
+  private static List<Pad> readPads(Element element) {
+    var key = name("pads");
+    if (!element.has(key)) {
+      return List.of();
+    }
+    var pads = new ArrayList<Pad>();
+    for (int i = 0; i < element.count(key); i++) {
+      var pad = element.record(key, i);
+      pads.add(new Pad(pad.box(name("box")), pad.integer(name("level"))));
+    }
+    return List.copyOf(pads);
   }
 
   /// Above the old surface, the runs distinguish a new block from an existing tree. A level pad can

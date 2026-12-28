@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-from fixture import road_site, run, solved_payload
+from fixture import OAK_LEAF, road_site, run, solved_payload, tree_families
 from fixture_acceptance import accept_fixture
 from fixture_apply import apply
 from fixture_capture import changed_capture, planned_changes, save_capture, world
@@ -64,6 +64,7 @@ class Site:
         if mixed:
             solids += ("minecraft:calcite",)
             extra["minecraft:oak_log"] = LOG_FAMILY
+            extra[OAK_LEAF["block"]] = tree_families()[OAK_LEAF["block"]]
         self.registry, plain = world(
             self.site,
             "stone",
@@ -275,6 +276,10 @@ def check_ambiguous_cut(ae, target, road_jar):
         changes, cut = fixture.build(capture)
         assert changes[foot] == AIR
         changed = changed_capture(fixture.site, cut, stone)
+        fixture.solve_grade(changed)
+        fixture.writes_nothing(changed)
+        fixture.solve_grade(changed)
+        fixture.writes_nothing(changed)
         grade = fixture.site / "grade.ae"
         grade.write_text(grade.read_text().replace("min = [4,48,4]", "min = [7,48,4]"))
         stop = fixture.stop(changed)
@@ -282,12 +287,14 @@ def check_ambiguous_cut(ae, target, road_jar):
         assert stop["box"] == {"min": list(foot), "max": list(foot)}, stop
 
 
-def check_unchanged_logs(ae, target, road_jar):
+def check_unchanged_logs(ae, target, road_jar, *, with_leaf=False):
     with tempfile.TemporaryDirectory() as folder:
         fixture = Site(ae, target, Path(folder), road_jar, 1, mixed=True)
         single_pad(fixture.site, 64)
         log = {"block": "minecraft:oak_log", "properties": {"axis": "y"}}
         capture = changed_capture(fixture.site, fixture.pristine, {(6, y, 6): log for y in range(65, 68)})
+        if with_leaf:
+            capture = changed_capture(fixture.site, capture, {(6, 68, 6): OAK_LEAF})
         first = fixture.solve_grade(capture)
         fixture.writes_nothing(capture)
         for _ in range(2):
@@ -483,6 +490,7 @@ def main(runtime, target, road_jar):
         check_stone_off_pad(ae, seed, road_jar)
         check_ambiguous_cut(ae, seed, road_jar)
         check_unchanged_logs(ae, seed, road_jar)
+        check_unchanged_logs(ae, seed, road_jar, with_leaf=True)
         for part in ("post", "floor", "stone_floor"):
             for remove in (False, True):
                 check_isolated_building(ae, seed, road_jar, part, remove)

@@ -86,6 +86,12 @@ final class AcceptedSolution {
     return evidence().containsCut(new ForestCell(cell.x(), cell.y(), cell.z()));
   }
 
+  /// A cut that still ends at its accepted surface can leave an ambiguous floor alone.
+  boolean keepsCutLevel(Cell cell, int target) {
+    var cut = evidence().cuts.get(Ground.key(cell.x(), cell.z()));
+    return cut != null && cut.low() == (long) target + 1 && cell.y() <= cut.high();
+  }
+
   /// Carries the exact predecessor while an accepted planting removal is still pending.
   BlockState plantingCutPredecessor(Cell cell) {
     return evidence().plantingGuards.get(new ForestCell(cell.x(), cell.y(), cell.z()));

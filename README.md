@@ -1404,7 +1404,8 @@ surface where the ground was open. On a level pad or in a column with a roof or 
 survey can ask even if the earthwork wrote nothing there. A floor laid in a cut can match the
 original stone. Where another cleared cell shows the cut ran, the solve leaves a gap in the
 clearing form for a floor that the Engine knows about. The floor stays even if its declaration
-has gone. Before filling that cut or changing its footing, the solve checks who built it.
+has gone. An unrecorded stone that matches the original stays too while the cut keeps its level.
+Before filling that cut or changing its footing, the solve checks who built it.
 If a changed pad would replace that block and the Engine has no record of it, the solve stops.
 That includes a slope that reaches the block after the pad shrinks. The solver also checks for
 posts and walls that such a slope would take outside the new footprint.
