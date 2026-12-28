@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.Optional;
@@ -23,6 +24,7 @@ final class Forest {
   static final int LEAF_SUPPORT_DISTANCE = 6;
   static final int DOWN = 4;
   static final int UP = 5;
+  private static final List<String> SIDES = List.of("west", "east", "north", "south");
   static final int MAX_TREE_CELLS = 2_500;
   static final int MAX_CLEAR_REACH = 24;
 
@@ -105,6 +107,7 @@ final class Forest {
 
     boolean incomplete;
     boolean containsData;
+    private final Set<String> missingSides = new LinkedHashSet<>();
 
     /// Logs added against this tree since it was felled, which are no part of it.
     private final Set<ForestCell> addedSince = new HashSet<>();
@@ -367,7 +370,7 @@ final class Forest {
         ForestCell neighbour = cell.step(direction);
         String block = capturedVegetation.get(neighbour);
         if (block == null) {
-          inspectFringe(tree, neighbour);
+          inspectFringe(tree, neighbour, direction);
         } else if (crown(block) && treeByCell.putIfAbsent(neighbour, tree) == null) {
           tree.crown.add(neighbour);
           frontier.add(neighbour);
@@ -376,9 +379,18 @@ final class Forest {
     }
   }
 
-  /// Detects vegetation outside the capture and data-bearing neighbours that make copying unsafe.
-  private void inspectFringe(Tree tree, ForestCell neighbour) {
-    String block = blocks.read(neighbour.x, neighbour.y, neighbour.z);
+  /// A missing horizontal neighbour may continue the tree. Only felling or copying needs the whole
+  /// tree, so record the gap here and let the caller decide whether it matters.
+  private void inspectFringe(Tree tree, ForestCell neighbour, int direction) {
+    String block =
+        direction < DOWN
+            ? blocks.peek(neighbour.x, neighbour.y, neighbour.z)
+            : blocks.read(neighbour.x, neighbour.y, neighbour.z);
+    if (block == null) {
+      tree.incomplete = true;
+      tree.missingSides.add(SIDES.get(direction));
+      return;
+    }
     if (crown(block) || log(block) && !tree.addedSince.contains(neighbour)) {
       tree.incomplete = true;
     }
@@ -398,7 +410,13 @@ final class Forest {
       Predicate<ForestCell> untouchable,
       Wording wording) {
     if (tree.incomplete) {
-      return wording.incomplete();
+      if (tree.missingSides.isEmpty()) {
+        return wording.incomplete();
+      }
+      return wording.incomplete()
+          + " Capture more chunks to the "
+          + String.join(", ", tree.missingSides)
+          + ".";
     }
     if (tree.containsData) {
       return "Clearing this tree could disturb a block that can hold data."

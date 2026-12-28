@@ -2041,6 +2041,37 @@ PLANTS_UNDER_PLATFORM = {
 }
 
 
+def verify_tree_at_capture_edge(runtime, site):
+    """Only the site's chunk is captured. The oak's trunk stands on the western edge."""
+    ae = runtime / "ae"
+    shutil.rmtree(site / "data")
+    (site / "grade.ae").write_text(
+        "earthwork grade {\n"
+        "  areas = [{ box = { min = [0,-64,0] max = [15,-49,15] } }]\n"
+        "  pads = [{ box = { min = [8,-64,7] max = [9,-49,8] } level = -59 }]\n"
+        "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}\n"
+    )
+    registry, plain = world(site, "stone", extra=tree_families())
+    oak = {(0, y, 7): OAK_LOG for y in (-60, -59, -58, -57)}
+    oak[1, -57, 7] = crown_leaf(1)
+    capture = changed_capture(site, plain, oak)
+
+    def solve_and_plan(snapshot):
+        inputs = "--registry", registry, "--snapshot", snapshot
+        result = solve_example(ae, site, inputs)
+        accept_fixture(site, result, "grade", "solved", "earthworks")
+        event = run(ae, site, "plan", *inputs)[-1]
+        assert event["event"] == "finished", event
+        plan = site / event["path"]
+        assert not json.loads((plan / "manifest.json").read_bytes())["blocking"], event
+        return planned_changes(plan)
+
+    changes = solve_and_plan(capture)
+    assert (8, -59, 7) in changes and not changes.keys() & oak.keys(), changes
+    replay = solve_and_plan(changed_capture(site, capture, changes))
+    assert not replay, replay
+
+
 def verify_platform_moved_down(runtime, target):
     """A platform fills over plants, is planned, and is moved down to cut where they stood.
 
@@ -3598,6 +3629,7 @@ def verify_channel_through_tall_plants(runtime, target):
 
 # Each works on a copy of the site of its own, so they can run side by side.
 SITE_CHECKS = (
+    verify_tree_at_capture_edge,
     verify_curved_channel,
     verify_platform_moved_down,
     verify_cover_on_raised_pad,

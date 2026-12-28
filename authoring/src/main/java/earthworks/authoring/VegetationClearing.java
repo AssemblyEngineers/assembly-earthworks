@@ -233,8 +233,13 @@ public final class VegetationClearing {
         if (!inReach(next) || seen.contains(next)) {
           continue;
         }
-        String block = block(next.x(), next.y(), next.z());
-        if (partOfTree(block)) {
+        // A missing column here is the same fringe that partition inspects outside Site bounds.
+        // The cells to clear were already read strictly before the flood.
+        String block =
+            direction < Forest.DOWN
+                ? peek(next.x(), next.y(), next.z())
+                : block(next.x(), next.y(), next.z());
+        if (block != null && partOfTree(block)) {
           seen.add(next);
           forest.capture(next.x(), next.y(), next.z(), block);
           frontier.add(next);

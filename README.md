@@ -1503,6 +1503,11 @@ is replanted on a formation. Logs, leaves and plants that someone placed there w
 are treated in these same ways. A structure keeps its own through
 [claims](#claim-the-cells-a-structure-holds).
 
+Where a tree touches the edge of the capture, the solve treats a missing block against the
+side of a log, leaf or vine as a possible continuation of the tree. It leaves the tree standing.
+If the work needs to fell it, the stop names the side where you need to capture more chunks.
+A missing block needed for another check, such as water beside a leaf, still stops the solve.
+
 ### Re-solve from saved ground
 
 Earthworks 0.1.4 and earlier read a [slanting trunk](#trunks-that-grow-on-a-slant) as
