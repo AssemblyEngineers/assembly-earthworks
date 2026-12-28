@@ -9,12 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = [ROOT / project / "src/main" for project in ("authoring", "engine", "studio")]
 
 # Match comments and character literals first so their quotes cannot start a string.
+COMMENT = r'//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/'
 JAVA = re.compile(
-    r'//[^\n]*|/\*.*?\*/|'
+    COMMENT + "|"
     r"""'(?:\\.|[^'\\])*'|"""
     r'(?P<text>"""(?:\\.|(?!""").)*"""|"(?:\\.|[^"\\])*")',
     re.DOTALL,
 )
+JOIN = re.compile(rf'(?:\s|{COMMENT})*\+(?:\s|{COMMENT})*', re.DOTALL)
 KINDS = (
     "road", "street", "bridge", "tunnel", "viaduct", "culvert", "conduit",
     "retaining wall", "lock", "rail",
@@ -32,10 +34,30 @@ def forbidden_words(requires):
 
 
 def java_texts(source):
+    """Group adjacent literals, keeping the source offset of each fragment."""
+    parts = []
+    end = 0
     for token in JAVA.finditer(source):
         literal = token["text"]
-        if literal is not None:
-            yield token.start(), literal
+        if literal is None:
+            continue
+        if parts and not JOIN.fullmatch(source[end:token.start()]):
+            yield parts
+            parts = []
+        quotes = 3 if literal.startswith('"""') else 1
+        parts.append((token.start() + quotes, literal[quotes:-quotes]))
+        end = token.end()
+    if parts:
+        yield parts
+
+
+def source_offset(parts, index):
+    """Locate the first character of a match in the original source."""
+    for offset, fragment in parts:
+        if index < len(fragment):
+            return offset + index
+        index -= len(fragment)
+    raise ValueError("Match outside the text")
 
 
 def product_texts():
@@ -48,13 +70,13 @@ def product_texts():
 
 
 def violations(path, source, forbidden):
-    texts = java_texts(source) if path.suffix == ".java" else [(0, source)]
-    for offset, literal in texts:
-        for match in forbidden.finditer(literal):
-            start = offset + match.start()
+    texts = java_texts(source) if path.suffix == ".java" else [[(0, source)]]
+    for parts in texts:
+        text = "".join(fragment for _, fragment in parts)
+        for match in forbidden.finditer(text):
+            start = source_offset(parts, match.start())
             line = source.count("\n", 0, start) + 1
-            text = source.splitlines()[line - 1].strip()
-            yield line, text, match.group()
+            yield line, source.splitlines()[line - 1].strip(), match.group()
 
 
 # These exact entries are vanilla block IDs, not kinds of fitted structure.
@@ -93,6 +115,24 @@ class ProductTextTest(unittest.TestCase):
         matches = violations(Path("Help.java"), source, forbidden_words([]))
         self.assertEqual([(line, word) for line, _, word in matches],
                          [(4, "Rail"), (6, "RETAINING WALLS")])
+
+    def test_joined_literals_report_the_line_where_each_match_starts(self):
+        source = '''String help = "Use Urban "
+            + "Infrastructure";
+        String label = "a retaining " // "road"
+            + /* "bridge" */ "wall";
+        String other = "Use " +
+            "BRI" + "DGES";
+        String separate = "Urban " + name + "Infrastructure";
+        String separateWithComments = "Urban " /* one */ + name /* two */ + "Infrastructure";
+        String broad = "b" + "road";
+        '''
+        matches = violations(Path("Help.java"), source, forbidden_words([]))
+        self.assertEqual(list(matches), [
+            (1, 'String help = "Use Urban "', "Urban Infrastructure"),
+            (3, 'String label = "a retaining " // "road"', "retaining wall"),
+            (6, '"BRI" + "DGES";', "BRIDGES"),
+        ])
 
     def test_names_and_kinds_in_resources(self):
         forbidden = forbidden_words([])
