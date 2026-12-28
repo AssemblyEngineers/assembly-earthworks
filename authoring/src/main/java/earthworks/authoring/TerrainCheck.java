@@ -1064,7 +1064,6 @@ final class TerrainCheck {
         || surveyedGround.standing(x, y, z).block().equals(dirt)
             && surveyedGround.claims.at(x, y, z).isEmpty()
             && (surveyedGround.claims.holds(x, y + 1, z)
-                || surveyedGround.builtOver(x, y + 1, z)
                 || !GroundCover.leavesOpen(replayed[y + 1 - surveyedGround.minY]));
   }
 }

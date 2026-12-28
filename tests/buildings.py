@@ -12,12 +12,13 @@ import tempfile
 from fixture import OAK_LEAF, road_site, run, solved_payload, tree_families
 from fixture_acceptance import accept_fixture
 from fixture_apply import apply
-from fixture_capture import changed_capture, planned_changes, save_capture, world
+from fixture_capture import changed_capture, planned_changes, replaced_states, save_capture, world
 from fixture_java import light_runtime
 from fixture_publication import private_site
 
 AIR = {"block": "minecraft:air", "properties": {}}
 GRASS = {"block": "minecraft:grass_block", "properties": {"snowy": "false"}}
+DIRT = {"block": "minecraft:dirt", "properties": {}}
 BRICKS = {"block": "minecraft:stone_bricks", "properties": {}}
 CLAY = {"block": "minecraft:clay", "properties": {}}
 PLANKS = "minecraft:dark_oak_planks"
@@ -216,6 +217,62 @@ def single_pad(site, level):
     )
 
 
+def check_covered_cabin(ae, target, road_jar, turned, *, fitted=False):
+    """Build the pad and cabin together, then check the two plans against the captured states."""
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1)
+        site = fixture.site
+        single_pad(site, 66)
+        cabin(site, base=67)
+        if fitted:
+            grade = site / "grade.ae"
+            grade.write_text(grade.read_text().replace("  cut_slope", "  fits = [lane]\n  cut_slope"))
+            (site / "lane.ae").write_text(
+                "fixture_abutment lane { cells = [[4,67,5]] stations = [[4,66,5]] }\n"
+            )
+            publish_lane(fixture, True, fixture.pristine)
+
+        fixture.solve_grade(fixture.pristine)
+        first, event = fixture.plan(fixture.pristine)
+        first_before = replaced_states(site / event["path"])
+        apply(ae, site, fixture.registry, fixture.pristine, event["plan_id"])
+        built = changed_capture(site, fixture.pristine, first)
+        floor = [(x, 66, z) for x in range(5, 11) for z in range(5, 11)]
+        assert all(first[cell] == GRASS for cell in floor)
+        if fitted:
+            assert first[4, 66, 5] == DIRT
+        aged = changed_capture(site, built, {cell: DIRT for cell in floor[:turned]})
+
+        if fitted:
+            publish_lane(fixture, True, aged)
+        fixture.solve_grade(aged)
+        second, event = fixture.plan(aged)
+        assert second == {cell: DIRT for cell in floor[turned:]}, second
+        second_before = replaced_states(site / event["path"])
+        assert second_before == {cell: GRASS for cell in second}
+        if second:
+            apply(ae, site, fixture.registry, aged, event["plan_id"])
+        settled = changed_capture(site, aged, second)
+        fixture.solve_grade(settled)
+        fixture.writes_nothing(settled)
+
+        if not turned:
+            # Each undo must find the exact states that its plan wrote.
+            assert changed_capture(site, settled, second) == settled
+            restored = changed_capture(site, settled, second_before)
+            assert changed_capture(site, restored, first) == restored
+            assert changed_capture(site, restored, first_before) == fixture.pristine
+
+        for name in CABIN_PARTS:
+            (site / f"{name}.ae").unlink()
+        removed = {cell: AIR for cell, state in first.items() if state == solid(PLANKS)}
+        gone = changed_capture(site, settled, removed)
+        fixture.solve_grade(gone)
+        changes, _ = fixture.plan(gone)
+        assert changes == {cell: GRASS for cell in floor}, changes
+        print(f"covered cabin: {turned} turned, fitted={fitted}, {len(second)} dirt writes")
+
+
 def check_isolated_building(ae, target, road_jar, part, remove):
     """The post or floor alone must stop a raise, even after its declaration is removed."""
     with tempfile.TemporaryDirectory() as folder:
@@ -348,6 +405,10 @@ def check_mixed_cabin(ae, target, road_jar, level, wall):
         fixture.solve_grade(pad)
         changes, built = fixture.build(pad)
         assert len(changes) == 57, changes
+        if level == 66:
+            fixture.solve_grade(built)
+            dirt, built = fixture.build(built)
+            assert dirt == {(x, level, z): DIRT for x in range(5, 11) for z in range(5, 11)}
         for _ in range(2):
             fixture.solve_grade(built)
             fixture.writes_nothing(built)
@@ -485,6 +546,9 @@ def main(runtime, target, road_jar):
     runtime, target, road_jar = Path(runtime), Path(target), Path(road_jar).resolve()
     with light_runtime(runtime) as light, private_site(target) as seed:
         ae = light / "ae"
+        for turned in (0, 18, 36):
+            check_covered_cabin(ae, seed, road_jar, turned)
+        check_covered_cabin(ae, seed, road_jar, 0, fitted=True)
         check_cabin(ae, seed, road_jar)
         check_cabin_in_a_cut(ae, seed, road_jar)
         check_stone_off_pad(ae, seed, road_jar)

@@ -1374,6 +1374,14 @@ leaves the block alone, a block with data included.
 The Engine answers from its record of applied plans, so a building is known once the plan that
 placed it has run and the Engine has the receipt for it.
 
+After building on a pad with `cells`, capture the site and solve the earthwork once more.
+The first plan that builds the pad and the building together can lay grass or mycelium
+under the building. Until the next plan replaces it with dirt, you can undo the first
+plan only while the grass or mycelium it laid still stands. The next plan writes dirt
+only where the game has yet to turn the covered surface. Undoing that plan first restores
+the surface it replaced. Any dirt the game made before that plan still prevents the first
+rollback.
+
 | What the cell holds | What the solve does |
 | --- | --- |
 | A block the design built where there was natural ground or air | Reads that ground or air, and leaves the block |
@@ -1671,6 +1679,10 @@ back in the same solve that opens the cell, even if the structure keeps its clai
 On a site built with 0.1.6, solve again before planning. The next plan replaces any grass or
 mycelium the earthwork laid that still stands beneath a structure's block with dirt. Where the
 game already turned it, the plan leaves the dirt in place.
+
+Once the Engine knows a building's blocks from a receipt, the same rule applies directly
+under each of them. Air, a plant or snow leaves the surface open. The saved grass or
+mycelium comes back in the solve after you take the block away and capture the site again.
 
 Elsewhere, dirt that the game made of grass the earthwork laid stops no solve. It stays while
 something other than air, a plant or snow is on it or a structure's block bears on it, and the

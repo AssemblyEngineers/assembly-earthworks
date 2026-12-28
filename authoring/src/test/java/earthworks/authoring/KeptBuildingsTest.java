@@ -2,12 +2,12 @@ package earthworks.authoring;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.assemblyengine.authoring.api.Outcome;
@@ -379,7 +379,7 @@ final class KeptBuildingsTest {
     world.construct(leaf, "minecraft:oak_leaves");
     world.construct(wall, "minecraft:calcite");
 
-    assertEquals(Map.of(), plan());
+    assertEquals(Map.of(new Position(5, TOP + 2, 5), DIRT), plan());
     assertEquals(List.of(List.of(wall, leaf, post)), world.firstBlockQueries());
     assertSettled();
   }
@@ -422,17 +422,80 @@ final class KeptBuildingsTest {
   }
 
   @Test
-  void keepsBuildingAndPadOnASecondSolve() throws Exception {
+  void laysDirtOnlyUnderTheCabinAndRestoresGrassWhenItGoes() throws Exception {
     world.raisedPadAt(5);
-    assertFalse(plan().isEmpty());
-    build(cabin(TOP + 3));
+    world.allowSlopes(1, 2);
+    var fill = plan();
+    var cabin = cabin(TOP + 3);
+    build(cabin);
+
+    var dirt = new HashMap<Position, String>();
+    for (var cell : cabin) {
+      var soil = new Position(cell.x(), cell.y() - 1, cell.z());
+      if (GRASS.equals(fill.get(soil))) {
+        dirt.put(soil, DIRT);
+      }
+    }
+    assertEquals(5, dirt.size());
+    assertEquals(dirt, plan());
+    assertSettled();
+
+    cabin.forEach(cell -> world.captureBlock(cell, Ground.AIR));
+    dirt.replaceAll((cell, block) -> GRASS);
+    assertEquals(dirt, plan());
+    assertSettled();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:grass_block", "minecraft:mycelium"})
+  void aBuildingKeepsTheIntendedSurfaceEvenWhenOnlySomeOfItTurned(String surface) throws Exception {
+    world.raisedPadAt(5);
+    world.allowSlopes(1, 2);
+    for (int x = 2; x <= 8; x++) {
+      for (int z = 2; z <= 8; z++) {
+        world.captureBlock(x, TOP, z, surface);
+      }
+    }
+    var first = new Position(5, TOP + 2, 5);
+    var second = new Position(6, TOP + 2, 5);
+    var floor = List.of(new Position(5, TOP + 3, 5), new Position(6, TOP + 3, 5));
+    var fill = plan();
+    assertEquals(surface, fill.get(first));
+    assertEquals(surface, fill.get(second));
+    build(floor);
+    world.captureBlock(first, DIRT);
+
+    assertEquals(Map.of(second, DIRT), plan());
+    assertSettled();
+    floor.forEach(cell -> world.captureBlock(cell, Ground.AIR));
+    assertEquals(Map.of(first, surface, second, surface), plan());
+    assertSettled();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:stone", "minecraft:oak_log", "minecraft:oak_leaves"})
+  void aSingleBlockOfTheDesignCoversOnlyTheSoilRightBelowIt(String block) throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    world.construct(new Position(5, TOP + 3, 5), block);
+    world.construct(new Position(6, TOP + 4, 5), PLANKS);
+
+    assertEquals(Map.of(new Position(5, TOP + 2, 5), DIRT), plan());
+    assertSettled();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"minecraft:grass", "minecraft:snow", "minecraft:air"})
+  void openCoverOfTheDesignLeavesGrassAlone(String block) throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    world.construct(new Position(5, TOP + 3, 5), block);
 
     assertEquals(Map.of(), plan());
     assertSettled();
   }
 
-  /// The floor takes the place of the grass that the earthwork laid on its pad, and a post stands
-  /// on the floor.
+  /// The floor replaces the grass at the center. Only the four slope cells it touches need dirt.
   @Test
   void keepsAFloorInPlaceOfThePadsTopBlock() throws Exception {
     world.raisedPadAt(5);
@@ -440,7 +503,13 @@ final class KeptBuildingsTest {
     build(cabin(TOP + 2));
     build(List.of(new Position(5, TOP + 3, 5)));
 
-    assertEquals(Map.of(), plan());
+    assertEquals(
+        Map.of(
+            new Position(4, TOP + 1, 5), DIRT,
+            new Position(6, TOP + 1, 5), DIRT,
+            new Position(5, TOP + 1, 4), DIRT,
+            new Position(5, TOP + 1, 6), DIRT),
+        plan());
     assertSettled();
   }
 
@@ -544,16 +613,33 @@ final class KeptBuildingsTest {
     assertEquals(Map.of(new Position(5, TOP - 1, 5), GRASS), plan());
   }
 
+  @Test
+  void aPlayersLeavesLeaveGrassAloneUntilTheGameTurnsIt() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    var soil = new Position(5, TOP + 2, 5);
+    world.captureBlock(5, TOP + 3, 5, "minecraft:oak_leaves");
+
+    assertEquals(Map.of(), plan());
+    world.captureBlock(soil, DIRT);
+    assertEquals(Map.of(), plan());
+    world.captureBlock(5, TOP + 3, 5, Ground.AIR);
+    assertEquals(Map.of(soil, GRASS), plan());
+  }
+
   /// The game turns the grass under a floor to dirt, which the earthwork keeps.
   @Test
   void keepsTheDirtUnderABuildingsFloor() throws Exception {
     world.raisedPadAt(5);
     plan();
-    build(cabin(TOP + 3));
-    world.captureBlock(5, TOP + 2, 5, DIRT);
+    build(List.of(new Position(5, TOP + 3, 5)));
+    var soil = new Position(5, TOP + 2, 5);
+    world.captureBlock(soil, DIRT);
 
     assertEquals(Map.of(), plan());
     assertSettled();
+    world.captureBlock(5, TOP + 3, 5, Ground.AIR);
+    assertEquals(Map.of(soil, GRASS), plan());
   }
 
   /// A pad cut into the plain, with the cabin standing in the cut. The Engine may give air as the

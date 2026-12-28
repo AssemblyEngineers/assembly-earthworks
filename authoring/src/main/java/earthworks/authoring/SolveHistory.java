@@ -898,8 +898,9 @@ final class SolveHistory {
     return kept;
   }
 
-  /// A bearing block covers the soil from the first plan. Elsewhere only dirt that the game made of
-  /// our grass stays dirt, and only while it would turn again.
+  /// A bearing claim covers the soil from the first plan. A building covers it once the Engine
+  /// knows its blocks. Elsewhere only dirt that the game made of our grass stays dirt, and only
+  /// while it would turn again.
   private boolean staysDirt(HistoryRules rules, Cell cell, BlockState original) {
     if (cell.y() >= rules.maxY()) {
       return false;
