@@ -38,8 +38,13 @@ final class TallPlantsTest {
       new EarthworkSolver((_, _, _) -> WaterBodies.Climate.STABLE);
 
   private void fitChannel(Name... structures) {
+    fitChannel(5, structures);
+  }
+
+  private void fitChannel(int water, Name... structures) {
     var points = List.of(new Position(2, 0, 5), new Position(8, 0, 5));
-    var canal = world.registerBody("canal", BasinShape.CHANNEL, points, 3, 5, 2, "minecraft:sand");
+    var canal =
+        world.registerBody("canal", BasinShape.CHANNEL, points, 3, water, 2, "minecraft:sand");
     var fits = new ArrayList<>(List.of(structures));
     fits.add(canal);
     world.fitFormations(fits.toArray(Name[]::new));
@@ -97,6 +102,49 @@ final class TallPlantsTest {
     assertEquals(half(plant, "upper"), world.state(BANK_UPPER));
     assertEquals(half(plant, "lower"), world.state(BED_LOWER));
     assertEquals(half(plant, "upper"), world.state(BED_UPPER));
+  }
+
+  /// Water one deep over the grass leaves the upper half of a plant in the air above it.
+  @Test
+  void plantThatReachesAboveTheWaterIsTakenWhole() throws Exception {
+    for (int x = 0; x <= 10; x++) {
+      for (int z = 0; z <= 10; z++) {
+        if (x < 2 || x > 8 || z < 4 || z > 6) {
+          world.captureBlock(x, 6, z, "minecraft:dirt");
+        }
+      }
+    }
+    fitChannel(6);
+    grow("lilac", BED_LOWER);
+
+    build();
+
+    assertEquals(Ground.AIR, world.block(5, 7, 5));
+    world.fitNothing();
+    build();
+    assertEquals(half("lilac", "lower"), world.state(BED_LOWER));
+    assertEquals(half("lilac", "upper"), world.state(BED_UPPER));
+  }
+
+  /// A formation of one layer away from the water records only the lower half, and the water body
+  /// changes nothing about that.
+  @Test
+  void plantAwayFromTheWaterIsLeftToTheRulesForDryGround() throws Exception {
+    var lower = new Position(5, 6, 1);
+    var upper = new Position(5, 7, 1);
+    var pier = world.registerFormation("pier", Formation.builder().column(5, 1, 5, 1));
+    fitChannel(pier);
+    grow("tall_grass", lower);
+    build();
+    world.captureState(upper, new BlockState(Ground.AIR, Map.of()));
+    fitChannel();
+    build();
+    world.captureState(lower, new BlockState("minecraft:poppy", Map.of()));
+
+    build();
+
+    assertEquals("minecraft:poppy", world.block(5, 6, 1));
+    assertEquals(Ground.AIR, world.block(5, 7, 1));
   }
 
   /// An earlier release cut the lower half alone, and the upper one still stands over nothing.

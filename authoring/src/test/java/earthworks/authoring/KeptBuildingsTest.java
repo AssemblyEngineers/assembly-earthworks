@@ -13,6 +13,7 @@ import java.util.Map;
 import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +28,7 @@ final class KeptBuildingsTest {
   private static final String PLANKS = "minecraft:dark_oak_planks";
   private static final String BRICKS = "minecraft:stone_bricks";
   private static final String GRASS = "minecraft:grass_block";
+  private static final String STONE = "minecraft:stone";
   private static final String DIRT = "minecraft:dirt";
   private static final int TOP = CapturedWorld.GRASS_TOP;
   private static final String WHERE = "would change the ground where ";
@@ -102,6 +104,28 @@ final class KeptBuildingsTest {
   }
 
   @Test
+  void looksForNoBuildingInAKeepAreaOrOutsideTheAreas() {
+    world.limitAreaTo(new Box(new Position(0, 0, 0), new Position(10, 8, 10)));
+    world.keep(new Box(new Position(8, 0, 8), new Position(10, 8, 10)));
+    world.captureBlock(8, TOP + 1, 8, BRICKS);
+    world.captureBlock(2, TOP + 5, 2, BRICKS);
+
+    solved(world.solve());
+
+    assertEquals(List.of(), world.firstBlockQueries());
+  }
+
+  /// A bee nest is part of its tree, so nobody is asked about it, whatever the solve says of it.
+  @Test
+  void looksForNoBuildingBehindABeeNest() {
+    world.captureTreeWithNest();
+
+    world.solve();
+
+    assertEquals(List.of(), world.firstBlockQueries());
+  }
+
+  @Test
   void surveysABuildingAsTheBlocksThatStoodThereAndAsksOnlyForThem() throws Exception {
     plan();
     build(cabin(TOP + 1));
@@ -144,8 +168,22 @@ final class KeptBuildingsTest {
   void leavesABuildingsDataBlockAlone() throws Exception {
     plan();
     world.construct(new Position(5, TOP + 1, 5), "minecraft:chest");
+    world.holdData(new Position(5, TOP + 1, 5));
 
     assertEquals(Map.of(), plan());
+    assertSettled();
+  }
+
+  /// The chest takes the place of the grass on the pad, which the earthwork writes again.
+  @Test
+  void leavesABuildingsDataBlockInPlaceOfThePadsTopBlock() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    var chest = new Position(5, TOP + 2, 5);
+    world.construct(chest, "minecraft:chest");
+    world.holdData(chest);
+
+    plan();
     assertSettled();
   }
 
@@ -159,12 +197,14 @@ final class KeptBuildingsTest {
     assertSettled();
   }
 
-  /// The floor takes the place of the grass that the earthwork laid on its pad.
+  /// The floor takes the place of the grass that the earthwork laid on its pad, and a post stands
+  /// on the floor.
   @Test
   void keepsAFloorInPlaceOfThePadsTopBlock() throws Exception {
     world.raisedPadAt(5);
     plan();
     build(cabin(TOP + 2));
+    build(List.of(new Position(5, TOP + 3, 5)));
 
     assertEquals(Map.of(), plan());
     assertSettled();
@@ -196,6 +236,62 @@ final class KeptBuildingsTest {
     var reason = stop();
 
     assertTrue(reason.contains(UNDER + "cabin, at X 5, Y 7, Z 5."), reason);
+  }
+
+  /// Somebody broke a block of the pad before the floor went there. History reads that cell as the
+  /// earthwork left it.
+  @Test
+  void keepsAFloorWhoseCellWasEmptyBeforeIt() throws Exception {
+    world.raisedPadAt(5);
+    plan();
+    build(List.of(new Position(5, TOP + 2, 5)));
+    world.giveFirstBlock(new Position(5, TOP + 2, 5), Ground.AIR);
+
+    assertEquals(Map.of(), plan());
+    assertSettled();
+  }
+
+  /// A fitted road comes to hold a block that the earthwork filled, and a lamp stands on it. The
+  /// brick under that column is below the fitted surface.
+  @Test
+  void takesACellThatAStructureHoldsAsFooting() throws Exception {
+    world.allowSlopes(1);
+    world.fitRoadOnly(Formation.builder().column(5, 5, TOP + 2, 3));
+    plan();
+    var stone = CapturedWorld.originalState(STONE);
+    world.fitRoadOnly(
+        Formation.builder().column(5, 5, TOP + 2, 3).hold(5, 5, TOP + 2, TOP + 2, stone));
+    world.captureBlock(5, TOP + 2, 5, STONE);
+    world.captureBlock(5, TOP - 2, 5, BRICKS);
+    var lamp = new Position(5, TOP + 3, 5);
+    world.construct(lamp, PLANKS);
+
+    plan();
+    assertEquals(List.of(List.of(lamp)), world.firstBlockQueries());
+  }
+
+  /// A cut takes a plant away, the game grows it again under a floor, and both leave the cell open.
+  @Test
+  void takesAPlantThatGrewBackAsTheOpenCellThatTheEarthworkLeft() throws Exception {
+    var grass = new Position(5, TOP + 1, 5);
+    world.captureBlock(grass, "minecraft:short_grass");
+    world.raisedPadAt(5, TOP - 1);
+    assertEquals(Ground.AIR, plan().get(grass));
+    build(List.of(new Position(5, TOP + 2, 5)));
+    world.captureBlock(grass, "minecraft:short_grass");
+
+    assertEquals(Map.of(grass, Ground.AIR), plan());
+  }
+
+  /// A plant of the design holds no dirt under it, so the earthwork lays its grass again.
+  @Test
+  void laysItsGrassAgainUnderABuildingsPlant() throws Exception {
+    world.raisedPadAt(5, TOP - 1);
+    plan();
+    world.construct(new Position(5, TOP, 5), "minecraft:poppy");
+    world.captureBlock(5, TOP - 1, 5, DIRT);
+
+    assertEquals(Map.of(new Position(5, TOP - 1, 5), GRASS), plan());
   }
 
   /// The game turns the grass under a floor to dirt, which the earthwork keeps.
