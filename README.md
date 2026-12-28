@@ -791,14 +791,16 @@ The earthwork that fits the formation treats a kept cell as follows.
   column a height, as a face does, the passage may lie directly under the surface but may not take
   it. A surface below all the kept cells needs nothing.
 - Sand or gravel may not end up directly over a kept cell, and no block that the support check
-  finds standing on one. Where the structure holds the cell above, its own block goes there.
+  finds standing on one. Where the structure has a block in the cell above, that block goes there. A
+  cell above that it only clears is no such block.
 - It counts the cell as neither bank nor bed, and never puts water in it. Water that would touch it
   stops the solve, as at any gap in a bank. A [spill](#let-water-leave-through-a-spill) lets water
   leave, and a kept cell does not.
 
 A kept cell is held, so [its fitted height gives way](#two-structures-at-one-column) to a higher
-one as for any other block. It bears on nothing, so
-[the ground below it](#claim-the-cells-a-structure-holds) takes the soil profile.
+one as for any other block. It bears on nothing itself, so
+[the ground below it](#claim-the-cells-a-structure-holds) takes the soil profile, unless the
+structure holds a block within three cells above that ground, such as the lining over a low passage.
 
 Soil that the earthwork laid in a cell before it was kept open is left to the structure's plan to
 clear. The earthwork keeps the original ground on record and puts nothing back while the claim

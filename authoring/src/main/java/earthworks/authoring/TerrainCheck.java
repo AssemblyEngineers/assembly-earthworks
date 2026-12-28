@@ -151,7 +151,7 @@ final class TerrainCheck {
       if (claims.keptOpen(x, surface, z)) {
         throw openUnderSurface(column, surface, surface, "be in");
       }
-      if (!isAsSurveyed && claims.keptOpen(x, surface - 1, z) && !claims.holds(x, surface, z)) {
+      if (!isAsSurveyed && claims.keptOpen(x, surface - 1, z) && !claims.bears(x, surface, z)) {
         throw openUnderSurface(column, surface, surface - 1, "rest on");
       }
     }
@@ -192,7 +192,7 @@ final class TerrainCheck {
   }
 
   /// A spill or a cell kept open holds nothing up, so no block that falls may end up directly over
-  /// one. Where a structure holds the cell above, its own block goes there.
+  /// one. Where a structure has a block in the cell above, that block goes there.
   private void verifyNothingFallsIntoOpenCells(String[][] reconstructedCells, int[] finalTopY) {
     var claims = surveyedGround.claims;
     if (!claims.hasSpills() && !claims.hasKeptOpen()) {
@@ -206,7 +206,7 @@ final class TerrainCheck {
         String block = reconstructedCells[column][offset];
         if (!WaterBodies.falls(block)
             || !surveyedGround.keptOpen(column, y - 1)
-            || claims.holds(x, y, z)) {
+            || claims.bears(x, y, z)) {
           continue;
         }
         String open = claims.opening(x, y - 1, z);

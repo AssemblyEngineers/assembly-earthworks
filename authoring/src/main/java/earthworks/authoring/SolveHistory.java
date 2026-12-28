@@ -1497,7 +1497,7 @@ final class SolveHistory {
       HistoryRules rules, Cell cell, BlockState original, Map.Entry<Integer, Write> previous) {
     var claim = rules.claim(cell.x(), cell.y(), cell.z());
     if (claim.filter(ClaimColumn.Span::keptOpen).isPresent()) {
-      giveUp(previous);
+      giveUp(previous, capturedOrAir(cell));
       return Optional.empty();
     }
     return clearOldSource(rules, cell, original, previous);
@@ -1506,12 +1506,16 @@ final class SolveHistory {
   /// Records that this element has left a cell to the structure that keeps it open: the plan of the
   /// structure empties it, and nothing goes back while the claim stands. The record then reads as a
   /// write of air that saw what this element had written, so that either is expected there once the
-  /// claim is gone, and the saved original goes back.
-  private static void giveUp(Map.Entry<Integer, Write> record) {
+  /// claim is gone, and the saved original goes back. An accepted write that was never built left
+  /// what it witnessed standing, and that is then the block to expect.
+  private static void giveUp(Map.Entry<Integer, Write> record, BlockState captured) {
     var write = record.getValue();
-    if (!Ground.air(write.target().block())) {
-      record.setValue(new Write(CLEAR, write.applied().orElse(write.target())));
+    if (Ground.air(write.target().block())) {
+      return;
     }
+    var standing =
+        captured.equals(write.witnessed()) ? captured : write.applied().orElse(write.target());
+    record.setValue(new Write(CLEAR, standing));
   }
 
   /// Whether this solve writes the cell, or leaves the ground that fills its owed plant.
