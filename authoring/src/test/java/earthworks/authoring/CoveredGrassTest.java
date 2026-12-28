@@ -48,6 +48,25 @@ final class CoveredGrassTest {
 
   private final CapturedWorld world = new CapturedWorld();
 
+  /// Recorded from 0.1.6 (266d6b1) on the control plain, with and without the held deck.
+  private static byte[] recorded(int top, boolean covered, String suffix) throws IOException {
+    var path = "/base-" + top + "-" + covered + "." + suffix;
+    try (var data = CoveredGrassTest.class.getResourceAsStream(path)) {
+      return data.readAllBytes();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {6, 7, 8})
+  void uncoveredFillKeepsBothFilesByteForByte(int top) throws Exception {
+    fit(platform(top, 0));
+
+    var solution = solved(world.solve());
+
+    assertArrayEquals(recorded(top, false, "solved"), bytes(solution));
+    assertArrayEquals(recorded(top, false, "ground"), store(solution));
+  }
+
   @BeforeEach
   void allowSteepSides() {
     world.allowSlopes(1);
