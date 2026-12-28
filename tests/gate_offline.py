@@ -100,7 +100,8 @@ def terrain(site, box, column, extra):
 
 
 def verify_house_in_the_way(runtime):
-    """`landscape_gate`'s built-since case: a house in the way stops the plan and survives."""
+    """`landscape_gate`'s built-since case with a house that no receipt knows: it stops the plan and
+    survives. The live case has the receipt."""
     from hills_capture import Capture
     from landscape_cases import CASES, house
 

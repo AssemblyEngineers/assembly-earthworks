@@ -1393,6 +1393,11 @@ grass or dirt of the pad, where a floor was set into it) and capture the site ag
 Removing it from the design alone leaves its blocks standing. The same goes for the old blocks of a
 `cells` element whose box has moved.
 
+One case does not stop. Where an earthwork was accepted and never built, and its files were set
+aside while a building went up on its work, the next solve takes the work under the building for
+done. It leaves the building's cells alone and says nothing. A plan includes every accepted
+earthwork, so the ordinary order of work does not lead there.
+
 Only a block that would stop the solve is asked about. A building of stone, dirt or another natural
 material reads as ground, as before, and one of logs or leaves as a tree. On a raised pad such parts
 stop the next solve, with "A non-ground block (minecraft:oak_log) sits directly above the changed

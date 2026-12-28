@@ -129,20 +129,38 @@ def earthwork_aside():
     try: yield
     finally: design_aside.rename(doc); saved.rename(solved)
 
-def house_in_the_way(sel,house_cells,capture):
-    """A house now stands where the accepted earthwork would write. Its plan waits for a new solve,
-    that solve stops at the house, and nothing is written."""
-    saved=[SITE/'data/solved/grade.solved',SITE/'data/stores/earthworks/grade/ground.aeground']
-    kept=[p.read_bytes() for p in saved];built=capture()
+def waiting_plan(sel):
+    """The findings of the plan of an accepted earthwork that waits for a new solve."""
     refused=ae('plan',*sel,expect=1)
     assert refused['event']=='refused' and refused['reason']=='needs_solve',refused
     assert [(f['code'],f['cause'],f['name']) for f in refused['findings']]==[('AE3005','stale','grade')],refused
+    return refused['findings']
+
+def built_house(sel,house_cells,capture):
+    """A house of the design stands where the accepted earthwork would write, though the earthwork
+    was never built. The Engine has the receipt of the house, so the new solve knows it, and the
+    plan writes in none of its cells and not right under one. The files of the first solve are put
+    back, since the case goes on without the house."""
+    saved=[SITE/'data/solved/grade.solved',SITE/'data/stores/earthworks/grade/ground.aeground']
+    kept=[p.read_bytes() for p in saved];built=capture();waiting=waiting_plan(sel)
+    solved=solve('grade','earthworks','earthwork',sel);accept(solved);_,path,_=plans(sel);delta=writes(path)
+    guarded=house_cells.keys()|{(x,y-1,z) for x,y,z in house_cells}
+    assert delta and not delta.keys()&guarded,sorted(delta.keys()&guarded)
+    for p,data in zip(saved,kept,strict=True):p.write_bytes(data)
+    standing=capture();assert not built.diff(standing) and all(standing.block(*p)=='minecraft:bricks' for p in house_cells)
+    return {'plan':waiting,'report':solved['report'],'planned_cells':len(delta),'house_cells_preserved':len(house_cells)}
+
+def house_in_the_way(sel,house_cells,capture):
+    """A house that the Engine has no receipt for stands where the accepted earthwork would write.
+    Its plan waits for a new solve, that solve stops at the house, and nothing is written."""
+    saved=[SITE/'data/solved/grade.solved',SITE/'data/stores/earthworks/grade/ground.aeground']
+    kept=[p.read_bytes() for p in saved];built=capture();waiting=waiting_plan(sel)
     stop,=solve('grade','earthworks','earthwork',sel,'The survey found a built or unknown block in Area 1: minecraft:bricks.')['report']['stops']
     assert stop['subject']=={'element':'grade','member':'areas','row':0,'field':'box'},stop
     assert stop['box']['min']==stop['box']['max'] and tuple(stop['box']['min']) in house_cells,stop
     standing=capture();assert not built.diff(standing) and all(standing.block(*p)=='minecraft:bricks' for p in house_cells)
     assert kept==[p.read_bytes() for p in saved]
-    return {'plan':refused['findings'],'stop':stop,'house_cells_preserved':len(house_cells)}
+    return {'plan':waiting,'stop':stop,'house_cells_preserved':len(house_cells)}
 
 def execute(c):
     dest=ROOT/'build/landscape-results'/c.name;assert not SITE.exists() and not dest.exists(),(SITE,dest);SITE.mkdir();(SITE/'data').mkdir()
@@ -175,7 +193,7 @@ def execute(c):
             accepted=decided()
             with earthwork_aside():built,hd=stamp('later_house',house_cells,sel)
             b=capture(c);assert initial.diff(b)==hd;e['house_receipt']=built
-            e['house_in_the_way']=house_in_the_way(selectors(reg,b),house_cells,lambda:capture(c))
+            e['built_house']=built_house(selectors(reg,b),house_cells,lambda:capture(c))
             # The house is taken away again, and the case goes on over the ground as it was.
             e['fixture_rollback']=ae('rollback',built['receipt_id'],*TARGET);built=None
             b=capture(c);assert not initial.diff(b);e['original_content_restored']=b.digest();sel=selectors(reg,b)
