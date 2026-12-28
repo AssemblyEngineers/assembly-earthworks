@@ -86,6 +86,17 @@ final class SoilUnderHeldBlocksTest {
   }
 
   @Test
+  void aPassageElsewhereLeavesTheSoilUnderABlockAsItWas() throws Exception {
+    var formation = platform(3).hold(5, 5, 4, 4, originalState("minecraft:dirt"));
+    formation.hold(0, 0, 1, 1, originalState("minecraft:stone")).keepOpen(0, 0, 1, 1);
+
+    var changed = changed(formation);
+
+    assertEquals("minecraft:stone", after(changed, 5, 3));
+    assertEquals("minecraft:stone", after(changed, 5, 2));
+  }
+
+  @Test
   void aBlockWithAirUnderItBearsOnNothing() throws Exception {
     var changed = changed(platform(3).hold(5, 5, 5, 5, GRASS));
 
@@ -163,6 +174,25 @@ final class SoilUnderHeldBlocksTest {
     assertEquals("minecraft:stone", changed.get(new Position(5, 2, 5)));
     assertFalse(next.containsKey(new Position(5, 2, 5)), next::toString);
     assertEquals("minecraft:stone", world.block(5, 2, 5));
+  }
+
+  /// Deepslate lies on its side here, which the name of the surveyed block does not say.
+  @Test
+  void theOriginalComesBackUnderAHeldBlockWithItsProperties() throws Exception {
+    var cell = new Position(5, 2, 5);
+    var sideways = new BlockState("minecraft:deepslate", Map.of("axis", "x"));
+    world.captureState(cell, sideways);
+    build(platform(3).hold(5, 5, 3, 3, originalState("minecraft:stone")));
+    build(platform(3).hold(5, 5, 3, 3, AIR).hold(5, 5, 2, 2, sideways));
+    world.captureBlock(5, 3, 5, BRICKS);
+    world.captureBlock(5, 2, 5, BRICKS);
+    var raised = platform(3).hold(5, 5, 3, 3, originalState("minecraft:stone"));
+
+    fit(raised.giveBack(5, 5, 2, 2, sideways));
+    world.acceptSolution(solved(world.solve()));
+    world.build();
+
+    assertEquals(sideways, world.state(cell));
   }
 
   /// Fits one formation, solves, applies the plan to the world and accepts the solve.

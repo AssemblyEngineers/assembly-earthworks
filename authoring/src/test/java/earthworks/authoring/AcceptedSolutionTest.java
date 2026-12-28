@@ -77,6 +77,24 @@ final class AcceptedSolutionTest {
   }
 
   @Test
+  void versionNineClaimsACutApartFromTheGapThatItKeepsOpen() throws IOException {
+    var bytes = new ByteArrayOutputStream();
+    // Cut from Y 1 through 3 around the kept cell at Y 2, over a dirt run at Y 0.
+    var column =
+        new Layered(-3, -2, 3, 0, 0, List.of(new SolvedWriter.Run(0, 0, DIRT)))
+            .keeping(List.of(new SolvedWriter.Gap(2, 2)));
+    SolvedWriter.layered(
+        bytes, design(), List.of(column), List.of(), List.of(), List.of(), List.of());
+    var ground = candidates(-1, 0, 1, 2, 3, 4);
+    var accepted = new AcceptedSolution(ByteBuffer.wrap(bytes.toByteArray()));
+
+    accepted.releaseCompletedRetirements(ground, List.of());
+
+    assertEquals(9, bytes.toByteArray()[4]);
+    assertEquals(Set.of(0, 1, 3), ground.columns.get(COLUMN).writes().keySet());
+  }
+
+  @Test
   void versionSixSharesPlacementEvidenceWithOwnershipWithoutClaimingRetirements()
       throws IOException {
     var ground = candidates(0, 1, 2, 3, 4);

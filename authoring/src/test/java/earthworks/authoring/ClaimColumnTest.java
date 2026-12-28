@@ -5,6 +5,8 @@ import static earthworks.authoring.Formation.Holding.GIVING_BACK;
 import static earthworks.authoring.Formation.Holding.HELD;
 import static earthworks.authoring.Formation.Holding.OWED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -180,6 +182,37 @@ final class ClaimColumnTest {
     assertEquals(List.of(cleared(DIRT)), fitted(cleared(DIRT), cleared(DIRT)));
     assertEquals(List.of(cleared(DIRT)), fitted(cleared(DIRT), claim(DIRT, OWED)));
     assertEquals(List.of(cleared(DIRT)), fitted(cleared(DIRT), claim(DIRT, GIVING_BACK)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aCellThatIsASpillAndKeptOpenIsASpillInTheColumnItself(boolean isSpillFirst) {
+    add(4, 4, false);
+
+    if (isSpillFirst) {
+      column.spill(4, 4);
+      column.keepOpen(4, 4);
+    } else {
+      column.keepOpen(4, 4);
+      column.spill(4, 4);
+    }
+
+    var span = column.at(4).orElseThrow();
+    assertTrue(span.spill());
+    assertFalse(span.keptOpen());
+  }
+
+  @Test
+  void aMarkTakesClearedOffTheColumnItself() {
+    column.add(1, 3, AIR, HELD, false, true);
+
+    column.seal(1, 1);
+    column.spill(2, 2);
+    column.keepOpen(3, 3);
+
+    for (int y = 1; y <= 3; y++) {
+      assertFalse(column.at(y).orElseThrow().cleared());
+    }
   }
 
   @Test

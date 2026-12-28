@@ -5,6 +5,7 @@ import static earthworks.authoring.Formation.Holding.HELD;
 import static earthworks.authoring.Formation.Holding.OWED;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -710,6 +711,17 @@ final class FormationClaimsTest {
       assertArrayEquals(claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 2)), written(sealed));
       assertArrayEquals(claimsOnly(ONE_AIR, new Run(2, 3, 4, 4, 0, 4)), written(spilled));
       assertArrayEquals(claimsOnly(4, ONE_AIR, new Run(2, 3, 4, 4, 0, 5)), written(open));
+    }
+
+    @Test
+    void aClaimThatSealsSpillsOrIsKeptOpenIsNotCleared() {
+      var sealing = new Formation.Claim(2, 3, 4, 4, AIR, HELD, true, false, false, true);
+      var spilling = new Formation.Claim(2, 3, 4, 4, AIR, HELD, false, true, false, true);
+      var open = new Formation.Claim(2, 3, 4, 4, AIR, HELD, false, false, true, true);
+
+      assertFalse(sealing.cleared());
+      assertFalse(spilling.cleared());
+      assertFalse(open.cleared());
     }
 
     @Test
