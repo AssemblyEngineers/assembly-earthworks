@@ -1,0 +1,309 @@
+"""Plan an earthwork again after the design has built on its ground.
+
+The plans are applied to a scripted sync mod, so that the Engine knows afterwards which blocks the
+design built and what stood there before.
+"""
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+from fixture import road_site, run
+from fixture_acceptance import accept_fixture
+from fixture_apply import apply
+from fixture_capture import changed_capture, planned_changes, save_capture, world
+from fixture_java import light_runtime
+from fixture_publication import private_site
+
+AIR = {"block": "minecraft:air", "properties": {}}
+GRASS = {"block": "minecraft:grass_block", "properties": {"snowy": "false"}}
+BRICKS = {"block": "minecraft:stone_bricks", "properties": {}}
+CLAY = {"block": "minecraft:clay", "properties": {}}
+PLANKS = "minecraft:dark_oak_planks"
+ROOFING = "minecraft:spruce_planks"
+SURFACE = 64
+STRANGER = (30, 65, 30)
+# A cell of the cabin's floor when it stands in a cut.
+SPOT = (7, 64, 7)
+CABIN_PARTS = ("floor", "north", "south", "west", "east", "roof")
+
+GRASS_FAMILY = {
+    "mod": "minecraft",
+    "states": {"default": {"snowy": "false"}, "properties": {"snowy": ["false", "true"]}},
+    "traits": {
+        "block_entity": False,
+        "sturdy": [{"faces": ["down", "up", "north", "south", "west", "east"], "when": {}}],
+    },
+}
+
+
+def solid(block):
+    return {"block": block, "properties": {}}
+
+
+class Site:
+    """Flat grass at Y 64 over `chunks` chunks each way, with an earthwork named grade."""
+
+    def __init__(self, ae, target, directory, road_jar, chunks):
+        self.ae = ae
+        self.site = road_site(ae, target, directory, road_jar)
+        edge = chunks * 16 - 1
+        design = self.site / "site.ae"
+        design.write_text(
+            design.read_text().replace("max = [15, 8, 15]", f"max = [{edge}, 95, {edge}]")
+        )
+        self.registry, plain = world(
+            self.site,
+            "stone",
+            ground_y=SURFACE,
+            solids=(BRICKS["block"], CLAY["block"], PLANKS, ROOFING),
+            extra={GRASS["block"]: GRASS_FAMILY},
+        )
+        turf = {(x, SURFACE, z): GRASS for x in range(16) for z in range(16)}
+        captures = self.site / ".ae/snapshots"
+        grassed = changed_capture(self.site, plain, turf)
+        seed = json.loads((captures / (grassed + ".json")).read_bytes())
+        (chunk,) = seed["chunks"]
+        seed["box"]["count_x"] = seed["box"]["count_z"] = chunks
+        seed["chunks"] = [dict(chunk, chunk=[x, z]) for z in range(chunks) for x in range(chunks)]
+        self.pristine = save_capture(captures, seed)
+
+    def inputs(self, capture):
+        return "--registry", self.registry, "--snapshot", capture
+
+    def solve(self, element, solver, component, capture, expect=0):
+        return run(
+            self.ae, self.site, "solve", element, "--component", component, "--solver", solver,
+            *self.inputs(capture), expect=expect,
+        )[-1]["result"]
+
+    def accept(self, element, solver, component, member, capture):
+        result = self.solve(element, solver, component, capture)
+        assert result["outcome"] == "done" and not result["report"]["stops"], result
+        accept_fixture(self.site, result, element, member, component)
+
+    def solve_grade(self, capture):
+        self.accept("grade", "earthwork", "earthworks", "solved", capture)
+        return (self.site / "data/solved/grade.solved").read_bytes()
+
+    def stop(self, capture):
+        """The one stop of a solve of the earthwork."""
+        result = self.solve("grade", "earthwork", "earthworks", capture, expect=1)
+        assert result["outcome"] == "stopped" and not result["files"], result
+        (stop,) = result["report"]["stops"]
+        return stop
+
+    def plan(self, capture):
+        event = run(self.ae, self.site, "plan", *self.inputs(capture))[-1]
+        assert event["event"] == "finished", event
+        # An earthwork that has nothing to write is reported as such.
+        assert {f["code"] for f in event["findings"]} <= {"AE5007"}, event
+        return planned_changes(self.site / event["path"]), event
+
+    def build(self, capture):
+        """Plan the design, apply the plan and return its changes and the capture that shows them."""
+        changes, event = self.plan(capture)
+        if changes:
+            apply(self.ae, self.site, self.registry, capture, event["plan_id"])
+        return changes, changed_capture(self.site, capture, changes)
+
+    def settle(self, capture):
+        """`ae solve --stale`, and the acceptance of what it offers."""
+        events = run(self.ae, self.site, "solve", "--stale", *self.inputs(capture))
+        jobs = [event for event in events if event["event"] == "job"]
+        for job, result in zip(jobs, events[-1]["review"], strict=True):
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(self.site, result, job["element"], "solved", job["component"])
+
+    def writes_nothing(self, capture):
+        changes, _ = self.plan(capture)
+        assert not changes, sorted(changes.items())[:8]
+
+
+def cabin(site, base=65, roof=None, roofing=PLANKS):
+    """A plank cabin of plain Engine elements: a floor at `base`, four walls and a roof."""
+    top = base + 3 if roof is None else roof
+    boxes = {
+        "floor": ((5, base, 5), (10, base, 10), PLANKS),
+        "north": ((5, base + 1, 5), (10, base + 2, 5), PLANKS),
+        "south": ((5, base + 1, 10), (10, base + 2, 10), PLANKS),
+        "west": ((5, base + 1, 6), (5, base + 2, 9), PLANKS),
+        "east": ((10, base + 1, 6), (10, base + 2, 9), PLANKS),
+        "roof": ((5, top, 5), (10, top, 10), roofing),
+    }
+    for name, (low, high, block) in boxes.items():
+        (site / f"{name}.ae").write_text(
+            f"cells {name} {{ box = {{ min = {list(low)} max = {list(high)} }}"
+            f' block = "{block}" }}\n'
+        )
+
+
+def yard_design(site, level=64, yard=64):
+    """A pad for the cabin and a yard beside it."""
+    (site / "grade.ae").write_text(
+        "earthwork grade {\n"
+        "  areas = [{ box = { min = [1,48,1] max = [14,84,14] } }]\n"
+        "  pads = [\n"
+        f"    {{ box = {{ min = [4,48,4] max = [11,84,11] }} level = {level} }},\n"
+        f"    {{ box = {{ min = [12,48,4] max = [13,84,11] }} level = {yard} }}\n"
+        "  ]\n"
+        "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}\n"
+    )
+
+
+def check_cabin(ae, target, road_jar):
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1)
+        cabin(fixture.site)
+        yard_design(fixture.site)
+        first = fixture.solve_grade(fixture.pristine)
+        changes, built = fixture.build(fixture.pristine)
+        assert changes[(5, 65, 5)] == solid(PLANKS) and changes[(5, 68, 5)] == solid(PLANKS)
+
+        # Applying the plan leaves nothing stale.
+        fixture.writes_nothing(built)
+        again = fixture.solve_grade(built)
+        fixture.writes_nothing(built)
+        assert fixture.solve_grade(built) == again, "a third solve differs from the second"
+        fixture.writes_nothing(built)
+        print(f"cabin: solves again with no writes, {len(first)} then {len(again)} bytes solved")
+
+        cabin(fixture.site, roof=69, roofing=ROOFING)
+        fixture.solve_grade(built)
+        changes, roofed = fixture.build(built)
+        # The Engine leaves the old roof standing, so the earthwork now has blocks under it that
+        # the design no longer has.
+        assert {y for _, y, _ in changes} == {69}, changes
+        assert changes[(5, 69, 5)] == solid(ROOFING), changes
+        fixture.solve_grade(roofed)
+        fixture.writes_nothing(roofed)
+        print("cabin: a new roof,", len(changes), "cells, and no change to the ground")
+
+        yard_design(fixture.site, yard=63)
+        fixture.solve_grade(roofed)
+        changes, lowered = fixture.build(roofed)
+        assert changes and {x for x, _, _ in changes} == {12, 13}, changes
+        fixture.solve_grade(lowered)
+        fixture.writes_nothing(lowered)
+        print("cabin: the yard beside it moved down,", len(changes), "cells")
+
+        for level in (63, 65):
+            yard_design(fixture.site, level=level, yard=63)
+            stop = fixture.stop(lowered)
+            assert "another element of this design" in stop["reason"], stop
+            print(f"cabin: pad at {level} stops:", json.dumps(stop, sort_keys=True))
+
+
+def check_cabin_in_a_cut(ae, target, road_jar):
+    """A cabin put where the earthwork dug. What the Engine says of those cells does not replace the
+    ground that the earthwork saved there, so that ground still comes back once the cabin has gone.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 1)
+        yard_design(fixture.site, level=63, yard=63)
+        natural = changed_capture(fixture.site, fixture.pristine, {SPOT: CLAY})
+        fixture.solve_grade(natural)
+        changes, cut = fixture.build(natural)
+        assert changes[SPOT] == AIR, changes
+
+        cabin(fixture.site, base=SURFACE)
+        fixture.solve_grade(cut)
+        changes, built = fixture.build(cut)
+        assert changes[SPOT] == solid(PLANKS), changes
+        fixture.solve_grade(built)
+        fixture.writes_nothing(built)
+
+        yard_design(fixture.site, yard=63)
+        stop = fixture.stop(built)
+        assert "stands" in stop["reason"], stop
+
+        for name in CABIN_PARTS:
+            (fixture.site / f"{name}.ae").unlink()
+        gone = changed_capture(
+            fixture.site, built, {cell: AIR for cell, state in changes.items()}
+        )
+        fixture.solve_grade(gone)
+        changes, _ = fixture.build(gone)
+        assert changes[SPOT] == CLAY, changes[SPOT]
+        print("cabin in a cut: solves again with no writes, and the clay under it comes back")
+
+
+def road_cells(deck):
+    return [[x, deck, z] for x in range(16, 65) for z in range(37, 44)]
+
+
+def lane(site, deck, fits):
+    """A seven wide deck of stone bricks along Z 40. To be fitted it has to publish a formation,
+    which the road fixture's abutment does; a pier is the same blocks without one.
+    """
+    cells = json.dumps(road_cells(deck))
+    # A formation pins the block under the deck, as a road's does.
+    pins = json.dumps(road_cells(deck - 1))
+    body = f"cells = {cells} stations = {pins}" if fits else f"cells = {cells}"
+    kind = "fixture_abutment" if fits else "fixture_pier"
+    (site / "lane.ae").write_text(f"{kind} lane {{ {body} }}\n")
+
+
+def beside_a_pad(site, fits):
+    (site / "grade.ae").write_text(
+        "earthwork grade {\n"
+        "  areas = [{ box = { min = [5,48,5] max = [86,84,66] } }]\n"
+        "  pads = [\n"
+        "    { box = { min = [28,48,24] max = [49,84,56] } level = 64 },\n"
+        "    { box = { min = [16,48,14] max = [20,84,18] } level = 65 }\n"
+        "  ]\n"
+        "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n"
+        + ("  fits = [lane]\n" if fits else "")
+        + "}\n"
+    )
+
+
+def publish_lane(fixture, fits, capture):
+    fixture.accept("lane", "abutment" if fits else "pier", "roadfixture", "solved", capture)
+    if fits:
+        fixture.accept("lane", "abutment_formation", "roadfixture", "formation", capture)
+
+
+def check_road(ae, target, road_jar, deck, fits):
+    label = f"road at Y {deck} {'with' if fits else 'without'} fits"
+    with tempfile.TemporaryDirectory() as folder:
+        fixture = Site(ae, target, Path(folder), road_jar, 6)
+        lane(fixture.site, deck, fits)
+        beside_a_pad(fixture.site, fits)
+        publish_lane(fixture, fits, fixture.pristine)
+        first = fixture.solve_grade(fixture.pristine)
+        changes, built = fixture.build(fixture.pristine)
+        assert changes[(16, deck, 37)] == BRICKS and changes[(30, deck, 40)] == BRICKS
+
+        if fits:
+            # The abutment has two solvers, which `ae solve --stale` cannot choose between.
+            publish_lane(fixture, fits, built)
+            fixture.solve_grade(built)
+        else:
+            fixture.settle(built)
+        again = (fixture.site / "data/solved/grade.solved").read_bytes()
+        fixture.writes_nothing(built)
+        assert fixture.solve_grade(built) == again, "a later solve differs"
+        fixture.writes_nothing(built)
+        print(f"{label}: solves again with no writes, {len(first)} then {len(again)} bytes solved")
+
+        stranger = changed_capture(fixture.site, built, {STRANGER: BRICKS})
+        stop = fixture.stop(stranger)
+        assert stop["box"] == {"min": list(STRANGER), "max": list(STRANGER)}, stop
+        assert "built or unknown block" in stop["reason"], stop
+        print(f"{label}: a stranger's block stops:", json.dumps(stop, sort_keys=True))
+
+
+def main(runtime, target, road_jar):
+    runtime, target, road_jar = Path(runtime), Path(target), Path(road_jar).resolve()
+    with light_runtime(runtime) as light, private_site(target) as seed:
+        ae = light / "ae"
+        check_cabin(ae, seed, road_jar)
+        check_cabin_in_a_cut(ae, seed, road_jar)
+        for deck, fits in ((SURFACE + 1, False), (SURFACE + 1, True), (SURFACE, False)):
+            check_road(ae, seed, road_jar, deck, fits)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

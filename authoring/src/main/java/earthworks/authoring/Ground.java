@@ -1,5 +1,6 @@
 package earthworks.authoring;
 
+import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Gap;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -230,17 +231,29 @@ final class Ground implements HistoryRules, Forest.Blocks {
   private final WorldView intactWorld;
   private final SnapshotWorld capturedWorld;
   final SurveyClaims claims;
+  // The cells that a building of the design holds, which the survey reads as before the building.
+  private Set<Cell> builtCells = Set.of();
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
   // Without such a sample the level is Integer.MIN_VALUE; it is not a per-body water surface.
   int waterLevel = Integer.MIN_VALUE;
+
+  /// Tells which cells of the survey a building of this design holds, and the block that the survey
+  /// reads in each of them. `unexplained` lists the blocks that would stop the solve.
+  interface Buildings {
+    Map<Cell, BlockState> find(HistoryRules survey, List<Cell> unexplained);
+  }
 
   Ground(Problem problem, Job job) {
     this(problem, job, problem.world(), new SurveyClaims(List.of(), Map.of()));
   }
 
+  Ground(Problem problem, Job job, WorldView intact, SurveyClaims claims) {
+    this(problem, job, intact, claims, (_, _) -> Map.of());
+  }
+
   /// Captures columns before inferring waterlogged cells from the complete survey. `intact` shows
   /// each claimed cell as it was before its structure, once the claims are placed on the columns.
-  Ground(Problem problem, Job job, WorldView intact, SurveyClaims claims) {
+  Ground(Problem problem, Job job, WorldView intact, SurveyClaims claims, Buildings buildings) {
     Element element = problem.element();
     earthwork = element.name();
     bounds = problem.bounds();
@@ -279,7 +292,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
     this.claims = claims;
     claims.place(columns.keySet(), minY, maxY, earthwork, new DefaultBlockStates(problem));
 
-    capture(columns, job);
+    capture(columns, job, buildings);
     connectNeighbours();
     markWaterloggedSurfaces();
   }
@@ -362,10 +375,14 @@ final class Ground implements HistoryRules, Forest.Blocks {
     }
   }
 
-  /// Freezes each column in index order, sharing equal IDs across the survey.
-  private void capture(NavigableMap<Long, AreaCoverage.Memberships> columns, Job job) {
+  /// Freezes each column in index order, sharing equal IDs across the survey. A column with a block
+  /// that would stop the solve finds its ground only once the buildings are known.
+  private void capture(
+      NavigableMap<Long, AreaCoverage.Memberships> columns, Job job, Buildings buildings) {
     int columnHeight = designInt("Height of Site bounds in blocks", (long) maxY - minY + 1, bounds);
     var ids = new HashMap<String, String>();
+    var unexplained = new ArrayList<Cell>();
+    var waiting = new ArrayList<Integer>();
     int column = 0;
     for (var entry : columns.entrySet()) {
       long key = entry.getKey();
@@ -379,32 +396,74 @@ final class Ground implements HistoryRules, Forest.Blocks {
       }
       areaCoverage[column] = memberships.index();
 
+      int found = unexplained.size();
       try {
-        captureColumn(column, ids, columnHeight);
+        captureColumn(column, ids, columnHeight, unexplained);
       } catch (Refusal refused) {
         throw refused.at(subject("areas", areaId[column], "box"));
       }
-      kept[column] = keepNumberAt(column, intactTopY[column]) > 0;
+      if (unexplained.size() == found) {
+        findGround(column);
+      } else {
+        waiting.add(column);
+      }
       column++;
     }
+    readBuildings(buildings.find(this, unexplained), ids);
+    waiting.forEach(this::findGround);
   }
 
-  /// Records the highest natural solid while retaining cells across the full site height.
-  private void captureColumn(int column, Map<String, String> ids, int columnHeight) {
+  /// Puts the block that the survey reads in each building cell in place of the captured one.
+  private void readBuildings(Map<Cell, BlockState> found, Map<String, String> ids) {
+    found.forEach((cell, state) -> {
+      int column = at(cell.x(), cell.z());
+      if (column >= 0 && cell.y() >= minY && cell.y() <= maxY) {
+        cells[column][cell.y() - minY] = ids.computeIfAbsent(state.block(), block -> block);
+      }
+    });
+    builtCells = found.keySet();
+  }
+
+  /// Captures a column across the full site height and adds its unexplained blocks to the list.
+  private void captureColumn(
+      int column, Map<String, String> ids, int columnHeight, List<Cell> unexplained) {
     var blocks = new String[columnHeight];
     cells[column] = blocks;
-    boolean foundGround = false;
     for (int offset = blocks.length - 1; offset >= 0; offset--) {
       int y = minY + offset;
-      if (claims.at(worldX[column], y, worldZ[column]).isPresent()) {
+      boolean claimed = claims.at(worldX[column], y, worldZ[column]).isPresent();
+      if (claimed) {
         refuseClaimedData(column, y);
       }
       String id = readSnapshot(worldX[column], y, worldZ[column]);
       blocks[offset] = ids.computeIfAbsent(id, block -> block);
-      if (foundGround) {
-        continue;
+      if (!claimed && isUnexplained(column, y, id)) {
+        unexplained.add(new Cell(worldX[column], worldZ[column], y));
       }
+    }
+  }
 
+  /// Whether the block at an unclaimed cell stops the solve unless a building of the design holds
+  /// it. A bee nest may stay as part of its tree.
+  private boolean isUnexplained(int column, int y, String id) {
+    return stopsSurvey(id)
+        && !id.equals("minecraft:bee_nest")
+        && areaNumberAt(column, y) > 0
+        && keepNumberAt(column, y) == 0;
+  }
+
+  /// Whether a surveyed block is built, holds data or is unknown: anything but air, natural ground,
+  /// fluid and what grows.
+  boolean stopsSurvey(String id) {
+    boolean isOrdinary = natural.contains(id) || fluid(id) || Forest.organism(id);
+    return !air(id) && (VanillaTraits.BLOCK_ENTITY.contains(shortId(id)) || !isOrdinary);
+  }
+
+  /// Records the highest natural solid of a column and the water over it.
+  private void findGround(int column) {
+    boolean foundGround = false;
+    for (int y = maxY; y >= minY && !foundGround; y--) {
+      String id = block(column, y);
       if (fluid(id)) {
         wet[column] = true;
         if (!id.equals("minecraft:lava")) {
@@ -418,16 +477,24 @@ final class Ground implements HistoryRules, Forest.Blocks {
     }
     if (!foundGround) {
       throw stop(
-          "No natural ground was found at this spot in Area "
-              + (areaId[column] + 1)
-              + " between Y "
-              + minY
-              + " and "
-              + maxY
-              + " in Site bounds. Details: no natural ground within site height.",
-          column,
-          minY);
+              "No natural ground was found at this spot in Area "
+                  + (areaId[column] + 1)
+                  + " between Y "
+                  + minY
+                  + " and "
+                  + maxY
+                  + " in Site bounds. Details: no natural ground within site height.",
+              column,
+              minY)
+          .at(subject("areas", areaId[column], "box"));
     }
+    kept[column] = keepNumberAt(column, intactTopY[column]) > 0;
+  }
+
+  /// Whether a building of the design holds this cell and its block stands on the ground below.
+  boolean builtOver(int x, int y, int z) {
+    return builtCells.contains(new Cell(x, z, y))
+        && !GroundCover.leavesOpen(standing(x, y, z).block());
   }
 
   /// A claim hides what stands in its cell from the survey. A block that holds data there is no

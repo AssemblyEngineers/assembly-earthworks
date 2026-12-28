@@ -125,6 +125,7 @@ The individual checks can run on their own.
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
 | `./gradlew planTest` | Runs the formation and road examples, loads the road fixture at earlier API patches, solves the road fixture's structure for its settings and stops, compares its clearance with an earthwork over the same box, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
+| `./gradlew buildingsTest` | Applies plans to a scripted sync mod, then plans an earthwork again with a cabin or a road [standing on its ground](#build-on-an-earthworks-ground) |
 | `./gradlew restorationSchemaTest retainedValleyTest` | Exact restoration across registry schemas and guarded removal of former plantings in a retained valley |
 
 `planTest` also compares a curved channel with the Engine's path band and checks stale
@@ -1362,6 +1363,48 @@ end alone and none of its blocks past that end stands where the earthwork filled
 those rows, then solve, plan and apply the old earthwork. Narrow it to that end, add the other
 one, publish all the rows again, solve both, plan and apply. Otherwise keep one earthwork.
 
+### Build on an earthwork's ground
+
+A building of the same design can stand in an earthwork's areas: a cabin of `cells` elements on a
+pad, or a road or bridge that the earthwork does not name in `fits`. Where a solve meets a block
+that it would otherwise stop at, it asks the Engine what stood there before the design built. With
+an answer, a building holds the cell. The survey reads the answer there, and the solve leaves the
+block alone, a block with data included.
+
+The Engine answers from its record of applied plans, so a building is known once the plan that
+placed it has run and the Engine has the receipt for it.
+
+| What the cell holds | What the solve does |
+| --- | --- |
+| A block the design built where there was natural ground or air | Reads that ground or air, and leaves the block |
+| A block the design built over somebody's block | Reads somebody's block, and stops as if it still stood there |
+| A block the design built where this earthwork had dug or filled | Keeps reading the ground that the earthwork saved, so it can still give that back |
+| A block of an element that has since left the design | The same as for one that is still in it, since removing an element removes no blocks |
+| A block the Engine has no answer for: placed by somebody else, adopted, placed again after a gap in the record, or applied without a receipt | Stops with "The survey found a built or unknown block", as before |
+
+The earthwork never digs a building out or buries it. A solve stops where it would change the
+ground in a cell that a building holds, or in the block right under one: "The work would change the
+ground where ... stands" or "under ...". The message names the element where the Engine can. It
+cannot for `cells` elements or for an element that has left the design, and then says "another
+element of this design". To change the ground there, take the building away first, by rolling back
+the plans that built it or by breaking its blocks in the world and capturing the site again.
+Removing it from the design alone leaves its blocks standing. The same goes for the old blocks of a
+`cells` element whose box has moved.
+
+Only a block that would stop the solve is asked about. A building of stone, dirt or another natural
+material reads as ground, as before, and one of logs or leaves as a tree. A cell that the earthwork
+wrote itself is asked about whenever it holds something that the saved ground does not account for.
+Cells outside the areas, in a Keep area, under a fitted surface or
+[claimed](#claim-the-cells-a-structure-holds) are not asked about. A bee nest is read as part of its
+tree.
+
+Each cell asked about becomes part of what the solved file depends on. The file grew by about 5 KB
+for a cabin of 112 blocks, and by about 90 to 125 KB for a road 200 blocks long and 7 wide; the
+saved ground did not grow. The solve is out of date when one of those blocks changes.
+
+Applying a plan that changes blocks an earthwork has read can leave that earthwork out of date, as
+when a road is built across its areas. `ae solve --stale` then settles it without writing anything.
+
 ## Landscape work
 
 Earthworks requires the `vanilla_1_20_1` physics pack. To install into a site, set
@@ -1581,7 +1624,8 @@ cell.
 Logs and leaves, such as those of a tree grown from a sapling, are not cover, and nor is a
 lily pad on water that the earthwork placed. A plant or snow on the surface of a cut into soil
 or rock was never in open air, and stops the solve like any other change. So does a block that
-someone built on finished ground.
+someone else built on finished ground. One that the design built there is
+[a building](#build-on-an-earthworks-ground), and stays.
 
 The game turns covered grass and mycelium into dirt, and where the earthwork laid it that dirt
 stops no solve. It stays while something other than air, a plant or snow is on it or a structure

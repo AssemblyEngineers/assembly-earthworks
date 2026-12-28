@@ -779,10 +779,10 @@ final class TerrainCheck {
   /// Identifies an unsafe structure at its first surveyed cell and owning area.
   private void verifyStructureAt(Vegetation land, int column, int y) {
     String block = surveyedGround.block(column, y);
-    boolean hasData = VanillaTraits.BLOCK_ENTITY.contains(shortId(block));
-    if (air(block) || !hasData && isOrdinaryGround(block)) {
+    if (!surveyedGround.stopsSurvey(block)) {
       return;
     }
+    boolean hasData = VanillaTraits.BLOCK_ENTITY.contains(shortId(block));
     int areaNumber = surveyedGround.areaNumberAt(column, y);
     if (areaNumber == 0
         || surveyedGround.keepNumberAt(column, y) > 0
@@ -797,11 +797,6 @@ final class TerrainCheck {
     throw surveyedGround
         .stop("The survey found " + kind + " in Area " + areaNumber + ": " + block + ".", column, y)
         .at(surveyedGround.subject("areas", areaNumber - 1, "box"));
-  }
-
-  /// Recognizes the non-data-bearing survey contents that need no structure refusal.
-  private boolean isOrdinaryGround(String block) {
-    return surveyedGround.natural.contains(block) || fluid(block) || Forest.organism(block);
   }
 
   /// Dry excavation must leave captured fluid sealed, even below the intact surface.
@@ -1042,7 +1037,8 @@ final class TerrainCheck {
 
   /// Dirt stands for the grass or mycelium of a profile only where the game made it and would make
   /// it again: the capture shows dirt at a cell that no structure claims, and in the new terrain
-  /// something other than air, a plant or snow stays on it, or a structure holds the cell above.
+  /// something other than air, a plant or snow stays on it, or a structure or a building holds the
+  /// cell above.
   private boolean isDirtLeft(String[] replayed, int column, int y, String expected) {
     if (!GroundCover.turnsToDirt(expected) || y >= surveyedGround.maxY) {
       return false;
@@ -1054,6 +1050,7 @@ final class TerrainCheck {
         && surveyedGround.standing(x, y, z).block().equals(dirt)
         && surveyedGround.claims.at(x, y, z).isEmpty()
         && (surveyedGround.claims.holds(x, y + 1, z)
+            || surveyedGround.builtOver(x, y + 1, z)
             || !GroundCover.leavesOpen(replayed[y + 1 - surveyedGround.minY]));
   }
 }

@@ -24,6 +24,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -102,6 +103,8 @@ final class SolveHistory {
   private final Set<Cell> filled = new HashSet<>();
   // The accepted record of each tracked cell, apart from what this solve writes over it.
   private final Map<Cell, Write> acceptedWrites = new HashMap<>();
+  // What history reads in each cell that a building of the design holds, in place of its block.
+  private final NavigableMap<Cell, BlockState> built = new TreeMap<>(SolvedWriter.CELL_ORDER);
 
   /// A record that waits, and the column that holds its original.
   private record Waiting(IntactGround.Column column, Write write) {}
@@ -645,6 +648,7 @@ final class SolveHistory {
         rules
             .claim(cell.x(), cell.y(), cell.z())
             .map(span -> span.original().block())
+            .or(() -> Optional.ofNullable(built.get(cell)).map(BlockState::block))
             .orElseGet(() -> capturedBlock(cell));
     return coveredGround(rules, cell, found);
   }
@@ -1063,6 +1067,81 @@ final class SolveHistory {
     return captured;
   }
 
+  /// Asks the Engine which cells a building of the design holds, of those that would otherwise stop
+  /// the solve: the unexplained blocks of the survey, and each written cell that holds something
+  /// history cannot account for. Returns the block that the survey reads in each building cell: the
+  /// first one that stood there, or the saved original of a cell that this element wrote.
+  ///
+  /// From here on history reads a building cell as if nothing had been built over it: as this
+  /// element left it where it wrote there, and as the first block elsewhere.
+  Map<Cell, BlockState> findBuilt(Problem problem, HistoryRules rules, List<Cell> unexplained) {
+    var asked = new ArrayList<Cell>();
+    for (var cell : unexplained) {
+      if (!tracks(cell)) {
+        asked.add(cell);
+      }
+    }
+    for (var cell : trackedCells()) {
+      if (!isExplained(rules, cell)) {
+        asked.add(cell);
+      }
+    }
+    var surveyed = new HashMap<Cell, BlockState>();
+    if (asked.isEmpty()) {
+      return surveyed;
+    }
+    var positions = asked.stream().map(cell -> position(cell)).toList();
+    var first = problem.firstBlocks(positions);
+    for (var cell : asked) {
+      var found = first.get(position(cell));
+      if (found == null) {
+        continue;
+      }
+      if (tracks(cell)) {
+        var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+        var write = column.writes().get(cell.y());
+        built.put(cell, write.applied().orElse(write.target()));
+        surveyed.put(cell, column.original(cell.y()));
+      } else {
+        built.put(cell, found);
+        surveyed.put(cell, found);
+      }
+    }
+    return surveyed;
+  }
+
+  /// Whether what stands at a written cell is a structure's or one that history accounts for.
+  private boolean isExplained(HistoryRules rules, Cell cell) {
+    if (rules.claim(cell.x(), cell.y(), cell.z()).isPresent()) {
+      return true;
+    }
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    var previous = column.writes().get(cell.y());
+    var original = column.original(cell.y());
+    var captured = asRecorded(rules, cell, original, capturedState(cell), previous);
+    return isAccounted(rules, cell, original, captured, previous);
+  }
+
+  static Position position(Cell cell) {
+    return new Position(cell.x(), cell.y(), cell.z());
+  }
+
+  /// The cells that a building of the design holds, ordered by X, then Z, then Y, each with what
+  /// history reads there.
+  NavigableMap<Cell, BlockState> built() {
+    return Collections.unmodifiableNavigableMap(built);
+  }
+
+  /// The block that this solve writes at a cell, or empty where it writes none.
+  Optional<BlockState> currentTarget(Cell cell) {
+    var writes = currentWriteYByColumn.get(key(cell.x(), cell.z()));
+    if (writes == null || !writes.contains(cell.y())) {
+      return Optional.empty();
+    }
+    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    return Optional.of(column.writes().get(cell.y()).target());
+  }
+
   /// Verifies the captured state of a cell against the accepted history, changing nothing.
   BlockState checkPredecessor(HistoryRules rules, Cell cell) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
@@ -1284,6 +1363,9 @@ final class SolveHistory {
       boolean isOpened = (span.spill() || span.keptOpen()) && !WaterBodies.SOURCE.equals(captured);
       return isOpened ? CLEAR : captured;
     }
+    if (built.containsKey(cell)) {
+      return capturedOrAir(cell);
+    }
     return written
         .at(cell)
         .or(() -> acceptedOriginals.saved(cell.x(), cell.y(), cell.z()))
@@ -1296,7 +1378,7 @@ final class SolveHistory {
   }
 
   /// The captured state, or air where the capture does not reach.
-  private BlockState capturedOrAir(Cell cell) {
+  BlockState capturedOrAir(Cell cell) {
     try {
       return job.state(cell.x(), cell.y(), cell.z());
     } catch (IllegalStateException unknown) {
@@ -1657,6 +1739,10 @@ final class SolveHistory {
     if (refilled.contains(cell) || running.contains(cell)) {
       return CLEAR;
     }
+    var stands = built.get(cell);
+    if (stands != null) {
+      return stands;
+    }
     BlockState captured;
     try {
       captured = job.state(x, y, z);
@@ -1817,9 +1903,11 @@ final class SolveHistory {
             || rules.isSettledForm(previous.witnessed(), captured));
   }
 
-  /// Neither the captured cell nor its original may need data a block state cannot restore.
+  /// Neither the captured cell nor its original may need data a block state cannot restore. The
+  /// data in a building cell is the building's, which keeps it.
   private void verifyRestorable(int x, int y, int z, BlockState original) {
-    if (job.hasBlockEntity(x, y, z)
+    var cell = Cell.fromWorldCoordinates(x, y, z);
+    if (!built.containsKey(cell) && job.hasBlockEntity(x, y, z)
         || VanillaTraits.BLOCK_ENTITY.contains(shortId(original.block()))) {
       throw new Refusal(
           "The work cannot safely change a block that can hold data."

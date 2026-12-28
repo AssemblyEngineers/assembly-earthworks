@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import org.assemblyengine.authoring.api.Builder;
 import org.assemblyengine.authoring.api.ElementArea;
 import org.assemblyengine.authoring.api.ElementAreaPath;
 import org.assemblyengine.authoring.api.Job;
@@ -84,6 +85,9 @@ final class CapturedWorld {
   private final List<SupportQuery> supportQueries = new ArrayList<>();
   private List<Position> stranded = List.of();
   private final Map<Name, Element> named = new HashMap<>();
+  private final Map<Position, BlockState> firstBlocks = new HashMap<>();
+  private final Map<Position, Builder> builders = new HashMap<>();
+  private final List<List<Position>> firstBlockQueries = new ArrayList<>();
   private StoreFile acceptedGround;
   private final Element element = proxy(Element.class, this::readElement);
   private final SnapshotWorld world = proxy(SnapshotWorld.class, this::readWorld);
@@ -373,6 +377,8 @@ final class CapturedWorld {
               .filter(block -> !unregistered.contains(block))
               .map(this::defaultState);
       case "stranded" -> recordSupportQuery(arguments);
+      case "firstBlocks" -> answerFirstBlocks(arguments);
+      case "builders" -> answer(builders, arguments);
       case "storeFile" -> {
         if (acceptedGround == null) {
           yield Optional.empty();
@@ -386,6 +392,46 @@ final class CapturedWorld {
       case "protections" -> protections;
       default -> throw new AssertionError(method);
     };
+  }
+
+  private Map<Position, BlockState> answerFirstBlocks(Object[] arguments) {
+    @SuppressWarnings("unchecked")
+    var asked = (List<Position>) arguments[0];
+    firstBlockQueries.add(List.copyOf(asked));
+    return answer(firstBlocks, arguments);
+  }
+
+  private static <T> Map<Position, T> answer(Map<Position, T> known, Object[] arguments) {
+    var found = new HashMap<Position, T>();
+    for (var at : (List<?>) arguments[0]) {
+      var entry = known.get((Position) at);
+      if (entry != null) {
+        found.put((Position) at, entry);
+      }
+    }
+    return found;
+  }
+
+  /// Puts a block of another element of the design in a cell, as a plan would. The Engine then
+  /// gives what stood there as the cell's first block.
+  void construct(Position cell, String block) {
+    firstBlocks.putIfAbsent(cell, state(cell));
+    captureBlock(cell, block);
+  }
+
+  /// Gives a cell this first block, whatever stands there.
+  void giveFirstBlock(Position cell, String block) {
+    firstBlocks.put(cell, originalState(block));
+  }
+
+  /// Names the element that built a cell, where the Engine can.
+  void nameBuilder(Position cell, String element) {
+    builders.put(cell, new Builder(new Name(element), false));
+  }
+
+  /// The cells of each first block query, in the order asked.
+  List<List<Position>> firstBlockQueries() {
+    return List.copyOf(firstBlockQueries);
   }
 
   /// The edit that a solve asked the Engine to check for stranded blocks.

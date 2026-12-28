@@ -3,13 +3,16 @@ package earthworks.authoring;
 import static earthworks.authoring.Ground.name;
 import static earthworks.authoring.Ground.optionalBoxes;
 
+import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.authoring.api.Job;
 import org.assemblyengine.authoring.api.Outcome;
@@ -55,7 +58,11 @@ final class EarthworkSolver implements Solver {
       var beforeStructures = claims.over(capturedWorld);
       var ground =
           new Ground(
-              problem, job, (x, y, z) -> history.originalBlock(x, y, z, beforeStructures), claims);
+              problem,
+              job,
+              (x, y, z) -> history.originalBlock(x, y, z, beforeStructures),
+              claims,
+              buildings(problem, history, fits));
       job.progress(SURVEY_COMPLETE, TOTAL_PHASES);
 
       var rules = new Grade(ground, element);
@@ -92,6 +99,7 @@ final class EarthworkSolver implements Solver {
         throw refused;
       }
       // Keep the Engine's stranded-cell diagnosis ahead of the terrain replay's wet-face stop.
+      new KeptBuildings(problem, ground, history, historyEdits.restorations()).require();
       history.checkSupport(problem, claims, historyEdits.restorations());
       // The history holds the grass of the design, while the rows that are checked and written
       // keep the dirt that the game made of covered grass.
@@ -141,6 +149,45 @@ final class EarthworkSolver implements Solver {
   /// What is left of the fits once their formations are installed: the geometry still to shape, and
   /// what the solve report says of each formation with rows outside the Areas, in fit order.
   private record Fitted(List<FitReader> geometry, List<String> outsideReports) {}
+
+  /// Finds the buildings among the blocks that would stop the survey: those above every fitted
+  /// surface that the Engine gives a first block for.
+  private static Ground.Buildings buildings(
+      Problem problem, SolveHistory history, List<FitReader.Saved> fits) {
+    var fittedTops = fittedTops(fits);
+    return (survey, cells) -> history.findBuilt(problem, survey, aboveFitted(cells, fittedTops));
+  }
+
+  /// The highest fitted surface that the formations of the fits state for each column, keyed as
+  /// [Ground#key] packs it. A block at or under it needs no explaining. A formation that cannot be
+  /// used states none here, and stops the solve where it is read.
+  private static Map<Long, Integer> fittedTops(List<FitReader.Saved> fits) {
+    var givingWay = RowsGivingWay.among(fits);
+    var tops = new HashMap<Long, Integer>();
+    for (var saved : fits) {
+      var formation = saved.formation();
+      if (formation.isEmpty()) {
+        continue;
+      }
+      for (var row : formation.get().rows()) {
+        if (!givingWay.contains(saved.fit().row(), row.x(), row.z())) {
+          tops.merge(Ground.key(row.x(), row.z()), row.topY(), Math::max);
+        }
+      }
+    }
+    return tops;
+  }
+
+  private static List<Cell> aboveFitted(List<Cell> cells, Map<Long, Integer> fittedTops) {
+    var above = new ArrayList<Cell>();
+    for (var cell : cells) {
+      var top = fittedTops.get(Ground.key(cell.x(), cell.z()));
+      if (top == null || cell.y() > top) {
+        above.add(cell);
+      }
+    }
+    return above;
+  }
 
   /// Installs formation pins in fit order before shaping the rest of the fitted geometry. A
   /// formation with nothing that takes effect here, no row inside the Areas and no claim, stops the
