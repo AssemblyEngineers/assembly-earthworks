@@ -3537,11 +3537,71 @@ def verify_new_earthworks(runtime, target, road_jar):
         print("new earthwork: one that fits an unsolved road is solved by name after the road")
 
 
+TALL_PLANTS = ("tall_grass", "large_fern", "lilac", "rose_bush", "peony", "sunflower")
+
+
+def verify_channel_through_tall_plants(runtime, target):
+    """A channel takes both halves of each two-block plant on its bank and on its bed, and gives
+    them back when it goes. The lining of a bank reaches no higher than the lower half.
+    """
+    families = {"minecraft:" + plant: TALL_PLANT_FAMILY for plant in TALL_PLANTS}
+    # The channel covers X 4 and 5, so X 6 is its bank.
+    plants = {
+        (x, y, z): {"block": "minecraft:" + plant, "properties": {"half": half}}
+        for z, plant in enumerate(TALL_PLANTS, 4)
+        for x in (5, 6)
+        for y, half in ((-60, "lower"), (-59, "upper"))
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        ae = runtime / "ae"
+        site = Path(tmp) / "site"
+        shutil.copytree(target, site)
+        for stale in ("grade.ae", "data"):
+            path = site / stale
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+        registry, flat = world(site, "stone", water=True, extra=families)
+        planted = changed_capture(site, flat, plants)
+
+        def solve_and_plan(capture, fits):
+            (site / "grade.ae").write_text(
+                "earthwork grade {\n"
+                "  areas = [{ box = { min = [1, -64, 1] max = [12, -52, 13] } }]\n"
+                f"  cut_slope = 3\n  fill_slope = 3\n  replant = none\n{fits}}}\n"
+            )
+            inputs = "--registry", registry, "--snapshot", capture
+            result = run(
+                ae, site, "solve", "grade", "--component", "earthworks", "--solver", "earthwork",
+                *inputs,
+            )[-1]["result"]
+            assert result["outcome"] == "done" and not result["report"]["stops"], result
+            accept_fixture(site, result, "grade", "solved", "earthworks")
+            event = run(ae, site, "plan", *inputs)[-1]
+            assert event["event"] == "finished", event
+            assert not json.loads((site / event["path"] / "manifest.json").read_text())["blocking"]
+            return planned_changes(site / event["path"])
+
+        (site / "canal.ae").write_text(
+            "water_body canal { shape = channel points = [[5, 0, 3], [5, 0, 10]] width = 2"
+            ' level = -61 depth = 2 shore = "minecraft:sand" }\n'
+        )
+        dug = solve_and_plan(planted, "  fits = [canal]\n")
+        left = sorted(set(plants) - set(dug))
+        assert not left, left
+        assert all(dug[cell]["block"] != plants[cell]["block"] for cell in plants), dug
+
+        (site / "canal.ae").unlink()
+        built = changed_capture(site, planted, dug)
+        restored = solve_and_plan(built, "")
+        assert changed_capture(site, built, restored) == planted
+        print("channel through tall plants:", len(plants), "halves taken and given back")
+
+
 # Each works on a copy of the site of its own, so they can run side by side.
 SITE_CHECKS = (
     verify_curved_channel,
     verify_platform_moved_down,
     verify_cover_on_raised_pad,
+    verify_channel_through_tall_plants,
 )
 # An earthwork solves again after the structure it fits has been built, moved or removed. The road
 # fixture's abutment wins the cells it shares with the earthwork. It stands partly in the ground,

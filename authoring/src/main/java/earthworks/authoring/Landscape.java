@@ -164,6 +164,7 @@ final class Landscape {
     var supported = retainUnsafeTrees(obstructionColumnsByTree);
     clearFelledTrees(supported);
     clearUnownedPlants();
+    takeHalvesAtWater(original);
     if (match) {
       new Replant(this, element).place(terrain);
     }
@@ -307,9 +308,39 @@ final class Landscape {
       parts.addAll(standing);
       for (ForestCell part : parts) {
         if (!inOpening(column, part.y())) {
-          requireRemovable(part, column, entry.getValue(), standing.contains(part));
+          requireRemovable("The opening", part, column, entry.getValue(), standing.contains(part));
           beyondOpenings.add(part);
         }
+      }
+    }
+  }
+
+  /// At a water body, takes the other half of a two-block plant with the half that goes: the lining
+  /// of a bank reaches no higher than the lower half, and would leave the upper one on air. A half
+  /// in a cell that a structure claims is left to the structure.
+  private void takeHalvesAtWater(Function<Cell, BlockState> original) {
+    if (grade.water == null) {
+      return;
+    }
+
+    Function<ForestCell, BlockState> before =
+        at -> original.apply(new Cell(at.x(), at.z(), at.y()));
+    Function<ForestCell, BlockState> now = at -> surveyedGround.standing(at.x(), at.y(), at.z());
+    for (var entry : List.copyOf(exactClears.entrySet())) {
+      ForestCell position = entry.getKey();
+      int column = column(position);
+      boolean atWater = grade.water.isBedColumn(column) || grade.water.isBankColumn(column);
+      if (!atWater || !GroundCover.halfOfPlant(before.apply(position))) {
+        continue;
+      }
+      var standing = restOfPlant(position, now);
+      for (ForestCell other : restOfPlant(position, before)) {
+        if (exactClears.containsKey(other)
+            || surveyedGround.claim(other.x(), other.y(), other.z()).isPresent()) {
+          continue;
+        }
+        requireRemovable("The work", other, column, entry.getValue(), standing.contains(other));
+        exactClears.put(other, entry.getValue());
       }
     }
   }
@@ -348,9 +379,11 @@ final class Landscape {
     }
   }
 
-  /// Refuses a part of a plant outside its opening that cannot be removed with the rest.
-  private void requireRemovable(ForestCell part, int column, String plant, boolean standing) {
-    String reason = "The opening takes " + plant + " whole, and cannot remove this part of it. ";
+  /// Refuses a part of a plant that cannot be removed with the rest, where `taker` is what takes
+  /// the plant.
+  private void requireRemovable(
+      String taker, ForestCell part, int column, String plant, boolean standing) {
+    String reason = taker + " takes " + plant + " whole, and cannot remove this part of it. ";
     if (!surveyedGround.writable(column, part.y())) {
       Refusal refused = surveyedGround.refusedWrite(column, part.y());
       throw refused.withReason(reason + refused.getMessage());

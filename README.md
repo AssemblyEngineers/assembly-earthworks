@@ -2005,6 +2005,10 @@ leave a side open on purpose with a [spill](#let-water-leave-through-a-spill). A
 cross a fitted road only where an opening in the formation holds it. A lake can fit a
 [structure that stands in it](#stand-a-structure-in-a-lake).
 
+A two-block plant on the bed or on a bank, such as tall grass or lilac, is taken whole, and comes
+back when the water body goes. The solve stops where its other half cannot be removed, such as
+above `areas`.
+
 Two bodies can stand on the two sides of one wall, at the same level or not, as at a lock gate or
 a weir. They may share a column of bank only where structures seal or spill every cell of it that
 is above either body's bed and no higher than that body's water. The other cells of the column may
