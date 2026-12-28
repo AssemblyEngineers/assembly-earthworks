@@ -786,9 +786,10 @@ The earthwork that fits the formation treats a kept cell as follows.
   clear it, not even for a cut or an opening. The structure writes its own air or water there.
 - Its surface must not be in a kept cell, or lie directly on one. A block that the structure holds
   between the two is enough, such as a tunnel's lining. The solve stops otherwise, names the
-  structure and the cell, and asks you to change the height or move the structure. Only the columns
-  whose ground it cuts, fills or lays are judged, so a passage may come out through ground that
-  stays as surveyed, inside an Area too. A surface below all the kept cells needs nothing.
+  structure and the cell, and asks you to change the height or move the structure. A passage may
+  come out through ground that stays as surveyed, inside an Area too. Where a structure gives such a
+  column a height, as a face does, the passage may lie directly under the surface but may not take
+  it. A surface below all the kept cells needs nothing.
 - Sand or gravel may not end up directly over a kept cell, and no block that the support check
   finds standing on one. Where the structure holds the cell above, its own block goes there.
 - It counts the cell as neither bank nor bed, and never puts water in it. Water that would touch it
