@@ -297,6 +297,10 @@ def check_isolated_building(ae, target, road_jar, part, remove):
         fixture.solve_grade(pad)
         changes, built = fixture.build(pad)
         assert changes.keys() == {(6, y, 6) for y in range(level + 1, level + height + 1)}, changes
+        if part == "floor":
+            fixture.solve_grade(built)
+            dirt, built = fixture.build(built)
+            assert dirt == {(6, level, 6): DIRT}, dirt
         first = fixture.solve_grade(built)
         fixture.writes_nothing(built)
         assert fixture.solve_grade(built) == first
@@ -405,10 +409,10 @@ def check_mixed_cabin(ae, target, road_jar, level, wall):
         fixture.solve_grade(pad)
         changes, built = fixture.build(pad)
         assert len(changes) == 57, changes
-        if level == 66:
+        if level != SURFACE:
             fixture.solve_grade(built)
             dirt, built = fixture.build(built)
-            assert dirt == {(x, level, z): DIRT for x in range(5, 11) for z in range(5, 11)}
+            assert dirt == {(x, level, z): DIRT for x in range(5, 11) for z in range(5, 11)}, dirt
         for _ in range(2):
             fixture.solve_grade(built)
             fixture.writes_nothing(built)
@@ -459,6 +463,9 @@ def check_cabin_in_a_cut(ae, target, road_jar):
         changes, built = fixture.build(cut)
         assert changes[SPOT] == solid(PLANKS), changes
         fixture.solve_grade(built)
+        dirt, built = fixture.build(built)
+        assert dirt == {(x, 63, z): DIRT for x in range(5, 11) for z in range(5, 11)}, dirt
+        fixture.solve_grade(built)
         fixture.writes_nothing(built)
 
         yard_design(fixture.site, yard=63)
@@ -473,7 +480,7 @@ def check_cabin_in_a_cut(ae, target, road_jar):
         fixture.solve_grade(gone)
         changes, _ = fixture.build(gone)
         assert changes[SPOT] == CLAY, changes[SPOT]
-        print("cabin in a cut: solves again with no writes, and the clay under it comes back")
+        print("cabin in a cut: dirt under the floor, an empty plan, then the clay comes back")
 
 
 def road_cells(deck):

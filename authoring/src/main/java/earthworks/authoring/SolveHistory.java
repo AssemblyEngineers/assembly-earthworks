@@ -1176,7 +1176,7 @@ final class SolveHistory {
       boolean unchanged =
           acceptedSolution != null && acceptedSolution.keepsCutLevel(cell, target[column]);
       if ((known || unchanged) && !problem.ownBlocks(positions).contains(at)) {
-        ground.keepFloor(cell);
+        ground.keepFloor(cell, known);
       }
     }
   }

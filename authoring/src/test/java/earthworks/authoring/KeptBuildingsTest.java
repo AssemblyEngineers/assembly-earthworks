@@ -240,13 +240,15 @@ final class KeptBuildingsTest {
   @Test
   void protectsAStoneFloorMatchingTheOriginalRockInACut() throws Exception {
     world.raisedPadAt(5, TOP - 2);
+    var soil = new Position(5, TOP - 2, 5);
     var floor = new Position(5, TOP - 1, 5);
     world.captureBlock(floor, STONE);
-    assertEquals(Ground.AIR, plan().get(floor));
+    var cut = plan();
+    assertEquals(GRASS, cut.get(soil));
+    assertEquals(Ground.AIR, cut.get(floor));
     world.construct(floor, STONE);
 
-    // The clearing form must skip the floor even without the Engine's ownership check.
-    assertEquals(Map.of(), plan());
+    assertEquals(Map.of(soil, DIRT), plan());
     assertEquals(List.of(List.of(floor)), world.firstBlockQueries());
     assertSettled();
     world.raisedPadAt(5, TOP - 1);
@@ -274,7 +276,9 @@ final class KeptBuildingsTest {
     world.raisedPadAt(5, TOP - 2);
     var floor = new Position(5, TOP - 1, 5);
     world.captureBlock(floor, STONE);
-    assertEquals(Ground.AIR, plan().get(floor));
+    var cut = plan();
+    assertEquals(GRASS, cut.get(new Position(5, TOP - 2, 5)));
+    assertEquals(Ground.AIR, cut.get(floor));
     world.captureBlock(floor, STONE);
 
     assertEquals(Map.of(), plan());

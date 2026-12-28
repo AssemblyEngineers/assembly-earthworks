@@ -233,7 +233,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
   final SurveyClaims claims;
   private final List<Pad> pads;
   // The cells that a building of the design holds, which the survey reads as before the building.
-  private Set<Cell> builtCells = Set.of();
+  private final Set<Cell> builtCells = new HashSet<>();
   private final Set<Cell> cutFloors = new HashSet<>();
   // Highest non-lava fluid encountered from the sky down to intact ground across the whole survey.
   // Without such a sample the level is Integer.MIN_VALUE; it is not a per-body water surface.
@@ -429,7 +429,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
         cells[column][cell.y() - minY] = ids.computeIfAbsent(state.block(), block -> block);
       }
     });
-    builtCells = found.keySet();
+    builtCells.addAll(found.keySet());
   }
 
   /// Captures a column across the full site height and adds possible building cells to the list.
@@ -1062,9 +1062,13 @@ final class Ground implements HistoryRules, Forest.Blocks {
         || claims.hasKeptOpen() && claims.keptOpen(worldX[column], y, worldZ[column]);
   }
 
-  /// A floor in an applied cut keeps the clearing form off its cell.
-  void keepFloor(Cell cell) {
+  /// Both kinds of floor leave a gap in the clearing form. Only a floor the Engine knows the design
+  /// built covers the soil below it.
+  void keepFloor(Cell cell, boolean known) {
     cutFloors.add(cell);
+    if (known) {
+      builtCells.add(cell);
+    }
   }
 
   boolean keepsFloor(int column, int y) {
