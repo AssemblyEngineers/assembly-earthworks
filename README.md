@@ -21,7 +21,7 @@ The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.25`, `authoring-api:0.2.10` |
+| Assembly Engine | `extension-api:0.5.26`, `authoring-api:0.2.12` |
 | Assembly Studio | `studio-api:2.0.0`, `studio-testkit:2.0.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
@@ -225,8 +225,8 @@ configurations {
 
 dependencies {
     compileOnly('org.assemblyengine:earthworks-authoring:0.1.5') { transitive = false }
-    compileOnly('org.assemblyengine:extension-api:0.5.25') { transitive = false }
-    compileOnly('org.assemblyengine:authoring-api:0.2.10') { transitive = false }
+    compileOnly('org.assemblyengine:extension-api:0.5.26') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.12') { transitive = false }
     earthworksComponent 'org.assemblyengine:earthworks:0.1.5'
 }
 ```
@@ -1222,8 +1222,8 @@ through a solved data-file member named `formation`.
 - [MarkerAuthor.java](fixtures/grade-markers/authoring/src/main/java/markers/authoring/MarkerAuthor.java)
   proposes the formation with zero clearance above each station.
 
-Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.25`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.10` and
+Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.26`. Compile
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.12` and
 `org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` compiles it against the version
 this checkout builds instead. It takes that jar from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring
