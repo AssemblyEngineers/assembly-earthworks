@@ -343,7 +343,7 @@ final class SoilUnderHeldBlocksTest {
 
   /// The earthwork laid its soil before the structure came, and the structure was solved on it.
   @Test
-  void soilThatStandsWhenTheBlockComesStays() throws Exception {
+  void grassAlreadyLaidBecomesDirtUnderTheNewBlock() throws Exception {
     fit(platform(3));
     var first = solved(world.solve());
     world.apply(first).forEach(world::captureBlock);
@@ -353,7 +353,7 @@ final class SoilUnderHeldBlocksTest {
     fit(platform(3).hold(5, 5, 4, 4, AIR));
     var changed = world.apply(solved(world.solve()));
 
-    assertEquals("minecraft:grass_block", after(changed, 5, 3));
+    assertEquals("minecraft:dirt", after(changed, 5, 3));
     assertEquals("minecraft:dirt", after(changed, 5, 2));
   }
 

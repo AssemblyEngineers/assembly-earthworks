@@ -104,7 +104,7 @@ final class EarthworkSolver implements Solver {
       new KeptBuildings(problem, rules, history, historyEdits.restorations()).require();
       history.checkSupport(problem, claims, historyEdits.restorations());
       // The history holds the grass of the design, while the rows that are checked and written
-      // keep the dirt that the game made of covered grass.
+      // keep dirt under a structure and where the game turned covered grass.
       var laid = edits.withRows(history.keepingDirt(ground, rows));
       var footprint = verify(check, landscape, laid, surfaceClimate);
       check.verifyRestorations(footprint, historyEdits.restorations(), historyEdits.heldBack());

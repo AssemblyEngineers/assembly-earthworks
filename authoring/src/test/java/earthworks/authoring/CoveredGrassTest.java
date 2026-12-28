@@ -19,10 +19,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Random;
 import java.util.Set;
 import org.assemblyengine.authoring.api.Outcome;
 import org.assemblyengine.authoring.api.Solution;
 import org.assemblyengine.authoring.api.Stopped;
+import org.assemblyengine.authoring.api.StoreFile;
 import org.assemblyengine.authoring.api.StoreName;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
@@ -65,6 +67,40 @@ final class CoveredGrassTest {
 
     assertArrayEquals(recorded(top, false, "solved"), bytes(solution));
     assertArrayEquals(recorded(top, false, "ground"), store(solution));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"6, false", "6, true", "7, false", "7, true", "8, false", "8, true"})
+  void aBuiltSiteFrom016SettlesAfterAtMostOnePlan(int top, boolean turned) throws Exception {
+    var cells = Structure.ROAD.cells(top);
+    fit(holding(platform(top, 0), cells));
+    buildFrom016(top);
+    if (turned) {
+      age();
+    }
+
+    var changes = plan();
+
+    var expected = new LinkedHashMap<Position, String>();
+    if (!turned) {
+      cells.forEach(cell -> expected.put(under(cell), DIRT));
+    }
+    assertEquals(expected, changes);
+    assertSettled();
+    fit(givingBack(platform(top, 0), cells));
+    demolish(cells);
+    plan();
+    cells.forEach(cell -> assertEquals(GRASS, at(under(cell)), cell::toString));
+  }
+
+  /// Apply the original files with the current lowerer, before any new solve.
+  private void buildFrom016(int top) throws Exception {
+    var payload = ByteBuffer.wrap(recorded(top, true, "solved"));
+    var ground = ByteBuffer.wrap(recorded(top, true, "ground"));
+    var store = new StoreFile(CapturedStore.ground(new Name("grade")), ground);
+    world.acceptProposal(new Solution(new Name("solved"), payload, "", List.of(), List.of(store)));
+    world.build();
+    build(Structure.ROAD.cells(top));
   }
 
   @BeforeEach
@@ -229,6 +265,38 @@ final class CoveredGrassTest {
 
   @ParameterizedTest
   @CsvSource({
+    "WALL, 6, minecraft:grass_block",
+    "WALL, 8, minecraft:grass_block",
+    "ROAD, 6, minecraft:grass_block",
+    "ROAD, 7, minecraft:grass_block",
+    "ROAD, 8, minecraft:grass_block",
+    "WALL, 7, minecraft:grass_block",
+    "ABUTMENT, 7, minecraft:grass_block",
+    "ROAD, 7, minecraft:mycelium",
+  })
+  void firstPlanLaysDirtOnlyUnderTheStructure(Structure structure, int top, String surface)
+      throws Exception {
+    everywhere().stream()
+        .filter(cell -> cell.y() == CapturedWorld.GRASS_TOP)
+        .forEach(cell -> world.captureBlock(cell, surface));
+    var cells = structure.cells(top);
+    fit(holding(platform(top, 0), cells));
+
+    var changes = plan();
+    build(cells);
+
+    for (var cell : changes.keySet()) {
+      if (cell.y() == top && !cells.contains(cell)) {
+        assertEquals(cells.contains(over(cell)) ? DIRT : surface, at(cell), cell::toString);
+        assertSavedTarget(cell, surface);
+      }
+    }
+    assertTrue(age().stream().noneMatch(changes::containsKey));
+    assertSettled();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
     "ROAD, 6, minecraft:grass_block",
     "ROAD, 7, minecraft:grass_block",
     "ROAD, 8, minecraft:grass_block",
@@ -242,8 +310,9 @@ final class CoveredGrassTest {
         .filter(cell -> cell.y() == CapturedWorld.GRASS_TOP)
         .forEach(cell -> world.captureBlock(cell, surface));
     var cells = structure.cells(top);
-    fit(holding(platform(top, 0), cells));
+    fit(platform(top, 0));
     plan();
+    fit(holding(platform(top, 0), cells));
     build(cells);
     var aged = age();
     assertTrue(aged.stream().anyMatch(cell -> cell.y() == top), aged::toString);
@@ -276,8 +345,7 @@ final class CoveredGrassTest {
   void grassIsLaidAgainOnceTheStructureHasLetGo(int top) throws Exception {
     var cells = Structure.ROAD.cells(top);
     fit(holding(platform(top, 0), cells));
-    plan();
-    build(cells);
+    buildFrom016(top);
     var aged = age();
     plan();
     fit(givingBack(platform(top, 0), cells));
@@ -430,6 +498,13 @@ final class CoveredGrassTest {
     });
   }
 
+  /// A plan can lay dirt while the saved target still names the surface that belongs here.
+  private void assertSavedTarget(Position cell, String surface) {
+    var history = IntactGround.decodeWithoutDigest(ByteBuffer.wrap(store(world.accepted())), 0, 12);
+    var column = history.columns.get(Ground.key((int) cell.x(), (int) cell.z()));
+    assertEquals(surface, column.writes().get((int) cell.y()).target().block(), cell::toString);
+  }
+
   private void assertNothingRecorded() {
     var solution = solved(world.solve());
     var history = IntactGround.decodeWithoutDigest(ByteBuffer.wrap(store(solution)), 0, 12);
@@ -474,6 +549,98 @@ final class CoveredGrassTest {
     assertNothingRecorded();
   }
 
+  /// The platform stays in place as the structure changes width and moves across it. Build the
+  /// platform first, so that even the buried surface belongs to the earthwork where it wrote it.
+  @ParameterizedTest
+  @ValueSource(ints = {6, 7, 8})
+  void eachChangeOfWidthSettlesInOnePlan(int top) throws Exception {
+    var first = snapshot();
+    var cells = Structure.ROAD.cells(top);
+    List<Position> standing = List.of();
+    fit(platform(top, 0));
+    var written = new HashSet<>(plan().keySet());
+    for (var columns :
+        List.of(Set.of(4), Set.of(4, 5, 6), Set.of(5, 6), Set.of(6), Set.<Integer>of())) {
+      var next = cells.stream().filter(cell -> columns.contains((int) cell.x())).toList();
+      written.addAll(changeDeck(top, standing, next));
+      standing = next;
+      assertSettled();
+    }
+    world.fitNothing();
+    plan();
+    assertFirstGround(first, written);
+    assertEquals(Map.of(), plan());
+    assertNothingRecorded();
+  }
+
+  /// Apply both elements and check the soil at every position, including those just uncovered.
+  private Set<Position> changeDeck(int top, List<Position> standing, List<Position> next)
+      throws Exception {
+    var left = standing.stream().filter(cell -> !next.contains(cell)).toList();
+    fit(givingBack(holding(platform(top, 0), next), left));
+    var changes = plan();
+    demolish(left);
+    build(next);
+    for (var cell : Structure.ROAD.cells(top)) {
+      assertEquals(next.contains(cell) ? DIRT : GRASS, at(under(cell)), cell::toString);
+    }
+    assertTrue(age().stream().noneMatch(changes::containsKey));
+    return changes.keySet();
+  }
+
+  /// An accepted design can be superseded before it is built. The next plan must still use the
+  /// first ground, and its final removal must give it back exactly once.
+  @ParameterizedTest
+  @ValueSource(ints = {6, 7, 8})
+  void movingAndSkippingPlansPreservesFirstGround(int top) throws Exception {
+    var random = new Random(570 + top);
+    var first = snapshot();
+    var cells = Structure.ROAD.cells(top);
+    List<Position> standing = List.of();
+    fit(platform(top, 0));
+    var written = new HashSet<>(plan().keySet());
+    for (int step = 0; step < 30; step++) {
+      var next = cells.stream().filter(cell -> random.nextBoolean()).toList();
+      if (random.nextBoolean()) {
+        var left = standing.stream().filter(cell -> !next.contains(cell)).toList();
+        fit(givingBack(holding(platform(top, 0), next), left));
+        world.acceptProposal(solved(world.solve()));
+      } else {
+        if (random.nextBoolean()) {
+          // A newly placed block can cover the old fill before the next solve.
+          build(next);
+          age();
+        }
+        written.addAll(changeDeck(top, standing, next));
+        standing = next;
+      }
+    }
+    changeDeck(top, standing, List.of());
+    world.fitNothing();
+    plan();
+    assertFirstGround(first, written);
+    assertEquals(Map.of(), plan());
+    assertNothingRecorded();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"clear", "open", "spill"})
+  void aClaimThatBearsNothingLeavesTheGrass(String kind) throws Exception {
+    var formation = platform(7, 0);
+    switch (kind) {
+      case "clear" -> formation.clear(5, 5, 8, 8, AIR);
+      case "open" -> formation.hold(5, 5, 8, 8, AIR).keepOpen(5, 5, 8, 8);
+      case "spill" -> formation.hold(5, 5, 8, 8, AIR).spill(5, 5, 8, 8);
+      default -> throw new AssertionError(kind);
+    }
+    fit(formation);
+
+    var changes = plan();
+
+    assertEquals(GRASS, changes.get(new Position(5, 7, 5)));
+    assertSettled();
+  }
+
   /// A road whose deck is level with the ground, so the cell under it was dirt at first. A solve
   /// that nothing claims above that cell lays grass there, as an earlier Earthworks did under a
   /// held block too, and the game turns it back to the first ground.
@@ -490,7 +657,9 @@ final class CoveredGrassTest {
       assertEquals(GRASS, at(ground));
     }
     fit(holding(platform(top, 1), deck));
-    plan();
+    if (!isGrassLaidBefore) {
+      assertFalse(plan().containsKey(ground));
+    }
     build(deck);
     assertEquals(isGrassLaidBefore, age().contains(ground));
 
@@ -500,8 +669,20 @@ final class CoveredGrassTest {
     assertEquals(DIRT, at(ground));
   }
 
-  /// The dug cell held grass at first. The plan puts that back under a structure that stays, where
-  /// the game turns it to dirt, so the record waits and the grass is laid when the cell is open.
+  @Test
+  void unrelatedDirtInACutStillStopsUnderAStructure() throws Exception {
+    var deck = Structure.ROAD.cells(CapturedWorld.GRASS_TOP);
+    fit(holding(platform(CapturedWorld.GRASS_TOP - 1, 1), deck));
+    plan();
+    build(deck);
+    world.captureBlock(5, CapturedWorld.GRASS_TOP, 5, DIRT);
+    fit(holding(Formation.builder(), deck));
+
+    assertTrue(stop().startsWith(CHANGED));
+  }
+
+  /// The dug cell held grass at first. A restoration under a structure puts dirt there and the
+  /// record waits until the cell is open.
   @Test
   void firstGroundThatWasGrassComesBackWhenItsCellIsOpen() throws Exception {
     var first = snapshot();
@@ -512,8 +693,9 @@ final class CoveredGrassTest {
     var dug = new Position(5, CapturedWorld.GRASS_TOP, 5);
     assertEquals(Ground.AIR, at(dug));
     fit(holding(Formation.builder(), deck));
-    plan();
-    assertEquals(GRASS, at(dug));
+    assertEquals(DIRT, plan().get(dug));
+    assertSavedTarget(dug, GRASS);
+    assertEquals(DIRT, at(dug));
     age();
 
     assertEquals(Map.of(), plan());
@@ -522,7 +704,7 @@ final class CoveredGrassTest {
     assertEquals(DIRT, at(dug));
     fit(givingBack(Formation.builder(), deck));
     demolish(deck);
-    plan();
+    assertEquals(GRASS, plan().get(dug));
     assertFirstGround(first, Set.of(dug));
     world.fitNothing();
     assertNothingRecorded();
@@ -537,8 +719,7 @@ final class CoveredGrassTest {
       throws Exception {
     var deck = Structure.ROAD.cells(7);
     fit(holding(platform(7, 0), deck));
-    plan();
-    build(deck);
+    buildFrom016(7);
     fit(holding(platform(6, 0), deck));
     world.acceptProposal(solved(world.solve()));
     var aged = age();

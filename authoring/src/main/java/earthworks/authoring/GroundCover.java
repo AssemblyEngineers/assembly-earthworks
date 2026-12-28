@@ -2,6 +2,7 @@ package earthworks.authoring;
 
 import static earthworks.authoring.Ground.shortId;
 
+import earthworks.authoring.SolvedWriter.Cell;
 import earthworks.authoring.SolvedWriter.Layered;
 import earthworks.authoring.SolvedWriter.Run;
 import java.util.ArrayList;
@@ -83,6 +84,14 @@ final class GroundCover {
   /// or snow.
   static boolean leavesOpen(String block) {
     return Ground.air(block) || block.startsWith("minecraft:") && Forest.foliage(block);
+  }
+
+  /// Only the soil below a bearing block belongs to the earthwork. A claim on the soil itself has
+  /// its own rules for holding or giving that cell back.
+  static boolean underStructure(Ground ground, Cell cell) {
+    return cell.y() < ground.maxY
+        && ground.claims.at(cell.x(), cell.y(), cell.z()).isEmpty()
+        && ground.claims.bears(cell.x(), cell.y() + 1, cell.z());
   }
 
   /// The row with one cell of its runs written as another state.

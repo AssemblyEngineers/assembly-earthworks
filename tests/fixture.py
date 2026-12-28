@@ -1544,6 +1544,34 @@ def verify_floor_lowered_and_raised(runtime, target, road_jar):
     print("claimed cells: a floor lowered and raised again has its first ground under it")
 
 
+def verify_covered_fill(runtime, target, road_jar):
+    """A rollback expects the exact state the plan wrote, even after covered grass dies."""
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = AbutmentSite(
+            runtime / "ae", target, Path(tmp), road_jar,
+            {"minecraft:grass_block": GRASS_BLOCK_FAMILY},
+        )
+        surface = {(x, -61, z): grass_block("false") for x in range(16) for z in range(16)}
+        start = changed_capture(fixture.site, fixture.pristine, surface)
+        deck = [(x, ABUTMENT_TOP + 1, z) for x, _, z in ABUTMENT_STATIONS]
+        fixture.design(deck)
+        fixture.solve_both(start)
+        changes, built = fixture.plan(start)
+
+        # The original chunk is air above its surface. Only the plan can place solids there.
+        standing = {**surface, **changes}
+        aged = {
+            (x, y, z): DIRT
+            for (x, y, z), state in standing.items()
+            if state["block"] == "minecraft:grass_block"
+            and standing.get((x, y + 1, z), AIR) != AIR
+        }
+        after = changed_capture(fixture.site, built, aged)
+        # Replacing the written cells with their planned states must change nothing.
+        assert changed_capture(fixture.site, after, changes) == after, aged
+        assert all(changes[(x, y - 1, z)] == DIRT for x, y, z in deck), changes
+
+
 def verify_built_and_moved_abutment(runtime, target, road_jar):
     """The abutment is built, moved, moved back and removed, and solves again after each plan."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -3640,6 +3668,7 @@ SITE_CHECKS = (
 # partly above its platform and partly inside an opening, and publishes its claims from its ground
 # history.
 CLAIMED_CELL_CHECKS = (
+    verify_covered_fill,
     verify_built_and_moved_abutment,
     verify_removed_abutment,
     verify_support_left_to_the_plan,

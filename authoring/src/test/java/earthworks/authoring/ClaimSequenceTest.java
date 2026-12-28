@@ -174,7 +174,11 @@ final class ClaimSequenceTest {
       if (comesBack && standsUnderABlock(y, top, cells)) {
         earth = CapturedWorld.intactBlock(y);
       }
-      if (turned.contains(y) && earth.equals("minecraft:grass_block")) {
+      boolean coveredFill =
+          !history.containsKey(y)
+              && cells.contains(y + 1)
+              && (y != INTACT_TOP || !world.block(5, y, 5).equals(CapturedWorld.intactBlock(y)));
+      if ((coveredFill || turned.contains(y)) && earth.equals("minecraft:grass_block")) {
         earth = "minecraft:dirt";
       }
       // A claim alone does not keep the earthwork's fill out of a cell that is held as air.

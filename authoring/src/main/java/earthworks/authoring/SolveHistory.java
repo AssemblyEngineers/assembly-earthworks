@@ -898,15 +898,19 @@ final class SolveHistory {
     return kept;
   }
 
-  /// Whether a cell that is to hold grass stays dirt: the game turned the grass that this earthwork
-  /// knew there, and once the plan is applied something other than air, a plant or snow still
-  /// stands on it, or a structure holds the cell above.
+  /// A bearing block covers the soil from the first plan. Elsewhere only dirt that the game made of
+  /// our grass stays dirt, and only while it would turn again.
   private boolean staysDirt(HistoryRules rules, Cell cell, BlockState original) {
-    if (cell.y() >= rules.maxY()
-        || !isTurnedToDirt(rules, cell, original, capturedState(cell), acceptedWrites.get(cell))) {
+    if (cell.y() >= rules.maxY()) {
       return false;
     }
     int above = cell.y() + 1;
+    if (rules instanceof Ground ground && GroundCover.underStructure(ground, cell)) {
+      return true;
+    }
+    if (!isTurnedToDirt(rules, cell, original, capturedState(cell), acceptedWrites.get(cell))) {
+      return false;
+    }
     return held(rules, cell.x(), above, cell.z())
         || !GroundCover.leavesOpen(
             leftBySolve(rules, written, new Cell(cell.x(), cell.z(), above)).block());
@@ -1619,36 +1623,55 @@ final class SolveHistory {
           writes.remove();
           continue;
         }
-        if (waitsAsDirt(rules, cell, original)) {
-          continue;
-        }
-        var target = original;
-        boolean isWritten = true;
-        if (plants.cutsOff(cell, original)) {
-          target = CLEAR;
-          isWritten = !isLeftEmpty(claim, captured);
-          heldBack.add(cell);
-        }
-        // A cell that only waits needs no permission, and may be outside the Areas by now. An
-        // owed one that is empty is such a cell: its dependent asks before it writes there.
-        if (isWritten && !isMarkedOwedAndEmpty(previous.getValue(), captured)) {
-          rules.verifyPermission(x, y, z);
-        }
-        verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
-        // A restoration guards on the block that stands here, which water that flows cannot be.
-        if (flows(captured) && !rules.guardsPredecessor(captured)) {
-          throw cannotReplace(rules, cell, captured, original);
-        }
-        previous.setValue(new Write(target, captured));
-        if (isWritten) {
-          restorations.add(new Restoration(cell, captured, target));
-        }
+        restore(rules, plants, cell, original, captured, previous, restorations);
       }
       if (column.writes().isEmpty()) {
         columns.remove();
       }
     }
     return List.copyOf(restorations);
+  }
+
+  /// Keep the original in history even when the restoration must put dirt under a structure. A cell
+  /// that waits without a write can be outside the Areas, but must still be accounted for.
+  private void restore(
+      HistoryRules rules,
+      HeldPlants plants,
+      Cell cell,
+      BlockState original,
+      BlockState captured,
+      Map.Entry<Integer, Write> previous,
+      List<Restoration> restorations) {
+    int x = cell.x();
+    int y = cell.y();
+    int z = cell.z();
+    var claim = rules.claim(x, y, z);
+    boolean waits = waitsAsDirt(rules, cell, original);
+    if (waits && captured.equals(GroundCover.DIRT)) {
+      verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
+      return;
+    }
+    var target = waits ? GroundCover.DIRT : original;
+    boolean isWritten = true;
+    if (plants.cutsOff(cell, original)) {
+      target = CLEAR;
+      isWritten = !isLeftEmpty(claim, captured);
+      heldBack.add(cell);
+    }
+    // A cell that only waits needs no permission, and may be outside the Areas by now. An
+    // owed one that is empty is such a cell: its dependent asks before it writes there.
+    if (isWritten && !isMarkedOwedAndEmpty(previous.getValue(), captured)) {
+      rules.verifyPermission(x, y, z);
+    }
+    verifyPredecessor(rules, x, y, z, original, captured, previous.getValue());
+    // A restoration guards on the block that stands here, which water that flows cannot be.
+    if (flows(captured) && !rules.guardsPredecessor(captured)) {
+      throw cannotReplace(rules, cell, captured, original);
+    }
+    previous.setValue(new Write(waits ? original : target, captured));
+    if (isWritten) {
+      restorations.add(new Restoration(cell, captured, target));
+    }
   }
 
   /// A structure holds this cell, so putting the original back would take its block. The entry

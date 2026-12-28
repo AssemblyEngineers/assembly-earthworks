@@ -244,11 +244,14 @@ final class TerrainCheck {
     for (var restoration : restorations) {
       var cell = restoration.cell();
       claim(footprint.claimed(), footprint.rows(), cell, false);
+      var original = surveyedGround.read(cell.x(), cell.y(), cell.z());
+      boolean covered =
+          GroundCover.turnsToDirt(original)
+              && restoration.original().equals(GroundCover.DIRT)
+              && GroundCover.underStructure(surveyedGround, cell);
       if (!heldBack.contains(cell)
-          && !restoration
-              .original()
-              .block()
-              .equals(surveyedGround.read(cell.x(), cell.y(), cell.z()))) {
+          && !covered
+          && !restoration.original().block().equals(original)) {
         throw stopped(cell, "A restoration does not match the original ground.");
       }
     }
@@ -1039,10 +1042,10 @@ final class TerrainCheck {
     }
   }
 
-  /// Dirt stands for the grass or mycelium of a profile only where the game made it and would make
-  /// it again: the capture shows dirt at a cell that no structure claims, and in the new terrain
-  /// something other than air, a plant or snow stays on it, or a structure or a building holds the
-  /// cell above.
+  /// A bearing block calls for dirt from the first plan. Elsewhere dirt stands for grass or
+  /// mycelium only where the game made it and would make it again: the capture shows dirt at a cell
+  /// that no structure claims, and in the new terrain something other than air, a plant or snow
+  /// stays on it, or a structure or a building holds the cell above.
   private boolean isDirtLeft(String[] replayed, int column, int y, String expected) {
     if (!GroundCover.turnsToDirt(expected) || y >= surveyedGround.maxY) {
       return false;
@@ -1050,11 +1053,14 @@ final class TerrainCheck {
     int x = surveyedGround.worldX[column];
     int z = surveyedGround.worldZ[column];
     String dirt = GroundCover.DIRT.block();
-    return replayed[y - surveyedGround.minY].equals(dirt)
-        && surveyedGround.standing(x, y, z).block().equals(dirt)
-        && surveyedGround.claims.at(x, y, z).isEmpty()
-        && (surveyedGround.claims.holds(x, y + 1, z)
-            || surveyedGround.builtOver(x, y + 1, z)
-            || !GroundCover.leavesOpen(replayed[y + 1 - surveyedGround.minY]));
+    if (!replayed[y - surveyedGround.minY].equals(dirt)) {
+      return false;
+    }
+    return GroundCover.underStructure(surveyedGround, new Cell(x, z, y))
+        || surveyedGround.standing(x, y, z).block().equals(dirt)
+            && surveyedGround.claims.at(x, y, z).isEmpty()
+            && (surveyedGround.claims.holds(x, y + 1, z)
+                || surveyedGround.builtOver(x, y + 1, z)
+                || !GroundCover.leavesOpen(replayed[y + 1 - surveyedGround.minY]));
   }
 }

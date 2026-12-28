@@ -243,7 +243,7 @@ final class LakeStructureTest {
       build(solved(), List.of());
 
       assertEquals("minecraft:dirt", world.block(4, LEVEL - 1, 4));
-      assertEquals("minecraft:grass_block", world.block(4, LEVEL, 4));
+      assertEquals("minecraft:dirt", world.block(4, LEVEL, 4));
       assertEquals(SOURCES - 2, water());
       assertEquals(Map.of(), solveAgain());
     }
