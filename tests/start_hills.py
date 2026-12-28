@@ -15,7 +15,7 @@ SEED = 8675309
 
 
 def prepare_forwarder(folder):
-    """Select loopback inside the container, where the mod and the forwarder share a network."""
+    """Select loopback inside the container and report whether new classes were installed."""
     source = folder / 'SyncForward.java'
     text = source.read_text()
     if 'SyncLoopback.host()' not in text:
@@ -40,7 +40,7 @@ final class SyncLoopback {
 }
 '''
     elif (folder / 'SyncLoopback.class').is_file():
-        return
+        return False
 
     # Compile first so a failed build leaves the previous forwarder intact.
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
@@ -51,6 +51,18 @@ final class SyncLoopback {
         for compiled in staging.glob('*.class'):
             compiled.replace(folder / compiled.name)
         candidate.replace(source)
+    return True
+
+
+def reload_running_forwarder():
+    """Only a running JVM can still have the old classes loaded."""
+    name = 'earthworks-hills-sync'
+    running = subprocess.run(
+        ['docker', 'ps', '--filter', f'name=^/{name}$', '--format', '{{.Names}}'],
+        check=True, capture_output=True, text=True,
+    )
+    if running.stdout.strip() == name:
+        subprocess.run(['docker', 'restart', name], check=True)
 
 
 def start():
@@ -66,7 +78,8 @@ def start():
         for name in ('servers.json', 'rcon.env'): (HILLS / name).chmod(0o600)
         compose = (FLAT / 'compose.yaml').read_text().replace('earthworks-flat', 'earthworks-hills').replace('25574:', '25576:').replace('28754:', '28756:').replace("'minecraft:flat'", "'minecraft:normal'").replace("SEED: '0'", f"SEED: '{SEED}'")
         (HILLS / 'compose.yaml').write_text(compose)
-    prepare_forwarder(HILLS / 'forwarder')
+    if prepare_forwarder(HILLS / 'forwarder'):
+        reload_running_forwarder()
     subprocess.run(['docker','compose','-f',HILLS/'compose.yaml','up','-d','--pull','never','--wait','--wait-timeout','240'], check=True)
     for command in ('gamerule randomTickSpeed 0','gamerule doMobSpawning false','gamerule doWeatherCycle false','weather clear','save-all flush'):
         subprocess.run(['docker','exec','earthworks-hills','rcon-cli',command],check=True)

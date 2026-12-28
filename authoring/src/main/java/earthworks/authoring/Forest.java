@@ -379,7 +379,7 @@ final class Forest {
     }
   }
 
-  /// A missing horizontal neighbour may continue the tree. Only felling or copying needs the whole
+  /// A missing horizontal neighbor may continue the tree. Only felling or copying needs the whole
   /// tree, so record the gap here and let the caller decide whether it matters.
   private void inspectFringe(Tree tree, ForestCell neighbour, int direction) {
     String block =
