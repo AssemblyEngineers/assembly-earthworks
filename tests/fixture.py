@@ -94,10 +94,11 @@ def golden(*, record_defaults=True):
         "member": "solved",
         "groups": [["earthworks", "earthworks", True, sorted(settings)]],
     }
-    # These hand-specified cells use no defaults. A missing list would leave the Engine
-    # unable to tell which defaults were used, making the solution stale.
+    # These hand-specified cells use no defaults and inherit no settings. A missing list would
+    # leave the Engine unable to tell which were used, making the solution stale.
     if record_defaults:
         constraints["settingDefaults"] = []
+    constraints["inheritance"] = []
     context = canonical(constraints)
     return b"AEJOBDAT\1" + word(len(context)) + context + payload
 
