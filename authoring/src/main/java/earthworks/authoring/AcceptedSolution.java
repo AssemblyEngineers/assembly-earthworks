@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.zip.CRC32;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Reads the authored footprint, planting and removals from the payload paired with accepted
 /// ground. The ground stores the payload digest, so replay can use this evidence after the design
@@ -29,7 +30,7 @@ final class AcceptedSolution {
   private static final int WORD = Integer.BYTES;
 
   private final ByteBuffer payload;
-  private Evidence evidence;
+  private @Nullable Evidence evidence;
 
   AcceptedSolution(ByteBuffer payload) {
     this.payload = payload.asReadOnlyBuffer();
@@ -93,7 +94,7 @@ final class AcceptedSolution {
   }
 
   /// Carries the exact predecessor while an accepted planting removal is still pending.
-  BlockState plantingCutPredecessor(Cell cell) {
+  @Nullable BlockState plantingCutPredecessor(Cell cell) {
     return evidence().plantingGuards.get(new ForestCell(cell.x(), cell.y(), cell.z()));
   }
 

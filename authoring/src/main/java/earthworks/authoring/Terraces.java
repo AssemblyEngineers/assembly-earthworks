@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import org.assemblyengine.authoring.api.Problem;
@@ -645,7 +646,9 @@ final class Terraces {
       int candidate = edge.getKey();
       long change = Math.abs((long) y - candidate);
       long bestChange = Math.abs((long) y - best);
-      if (change < bestChange || change == bestChange && edge.getValue() > sharedEdges.get(best)) {
+      if (change < bestChange
+          || change == bestChange
+              && edge.getValue() > Objects.requireNonNull(sharedEdges.get(best))) {
         best = candidate;
       }
     }

@@ -8,10 +8,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// Stops a solve that takes water away beside a block that keeps water in a cell that a structure
 /// holds, which would flow out. It compares the capture with what the plan leaves, so it holds for
@@ -22,14 +24,14 @@ import org.assemblyengine.extension.api.space.Position;
 final class KeptWater {
   private final Ground surveyedGround;
   private final SolveHistory history;
-  private final WaterBodies water; // null where this earthwork has no water body
+  private final @Nullable WaterBodies water; // null where this earthwork has no water body
   private final RefilledSpills.Written written;
   private final Map<Cell, BlockState> restored = new HashMap<>();
 
   KeptWater(
       Ground ground,
       SolveHistory history,
-      WaterBodies water,
+      @Nullable WaterBodies water,
       RefilledSpills.Written written,
       SolveHistory.HistoryEdits edits) {
     this.surveyedGround = ground;
@@ -155,7 +157,8 @@ final class KeptWater {
       if (column < 0 || !seen.add(cell) || !history.showsSource(cell)) {
         continue;
       }
-      var body = water.bodyOver(column);
+      // change() asks only when the plan declares water.
+      var body = Objects.requireNonNull(water).bodyOver(column);
       if (body.isPresent()) {
         return body;
       }

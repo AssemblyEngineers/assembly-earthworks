@@ -26,9 +26,11 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Rational;
+import org.jspecify.annotations.Nullable;
 
 /// Reconstructs terrain from final operations using constraints frozen before grading.
 final class TerrainCheck {
@@ -51,7 +53,7 @@ final class TerrainCheck {
   private final int[] openingToY;
   private final Rational[] terraceSlopeByColumn;
   private final Map<Rational, Integer> terraceSlopeRows;
-  private final WaterBodies water;
+  private final @Nullable WaterBodies water;
 
   /// Snapshots the grade arrays, indexed as in [Ground], before clamping can change the rules. The
   /// survey and water footprints are shared, not copied: the capture belongs to Ground, and
@@ -212,12 +214,15 @@ final class TerrainCheck {
         String open = claims.opening(x, y - 1, z);
         var shore =
             usesStandaloneLining(column, finalTopY[column])
-                ? water.shoreOverSpill(
-                    column,
-                    y,
-                    claims.spills(x, y - 1, z)
-                        ? "the spill of " + claims.spillFormation(x, y - 1, z).text()
-                        : open)
+                // Only a plan with water uses a standalone lining.
+                ? Objects.requireNonNull(water)
+                    .shoreOverSpill(
+                        column,
+                        y,
+                        claims.spills(x, y - 1, z)
+                            ? "the spill of "
+                                + Objects.requireNonNull(claims.spillFormation(x, y - 1, z)).text()
+                            : open)
                 : null;
         if (shore != null) {
           throw shore;
@@ -341,7 +346,7 @@ final class TerrainCheck {
     }
   }
 
-  private static boolean inRun(Layered row, int y) {
+  private static boolean inRun(@Nullable Layered row, int y) {
     return row != null && row.runs().stream().anyMatch(run -> run.low() <= y && y <= run.high());
   }
 
@@ -685,7 +690,7 @@ final class TerrainCheck {
 
   /// Validates the final surface against held heights, formation clearance and its joins.
   private void verifySurface(
-      String[] blocks, int[] finalTopY, int column, ProfileViolation profileViolation) {
+      String[] blocks, int[] finalTopY, int column, @Nullable ProfileViolation profileViolation) {
     int y = finalTopY[column];
     if (holdIntactHeight[column] && y != surveyedGround.intactTopY[column]) {
       throw surveyedGround
@@ -831,7 +836,7 @@ final class TerrainCheck {
 
   /// Survey order gives priority to the first origin, and east precedes south at the same origin.
   /// The surface check reports the winner at that origin, between shape and support checks.
-  private ProfileViolation firstProfileViolation(int[] heights) {
+  private @Nullable ProfileViolation firstProfileViolation(int[] heights) {
     var east = straightProfile(EAST, heights);
     var south = straightProfile(SOUTH, heights);
     int eastOrigin = east.firstSteepOrigin();
@@ -855,7 +860,7 @@ final class TerrainCheck {
 
   /// A face or a pair of keeps breaks the profile. The destination selects the base grade on an
   /// edge that crosses an override boundary, even between terraces with equal ratios.
-  private Rational profileSlope(int from, int to, int direction, int[] heights) {
+  private @Nullable Rational profileSlope(int from, int to, int direction, int[] heights) {
     if (!linked(from, to, direction) || surveyedGround.kept[from] && surveyedGround.kept[to]) {
       return null;
     }
@@ -975,9 +980,10 @@ final class TerrainCheck {
     // Block IDs use an ASCII alphabet, so Java's lexical order is also their byte order.
     // Compare surface votes before the complete profile; neither choice consults Materials.
     var order =
-        Comparator.<List<String>>comparingInt(profile -> -surfaces.get(profile.getFirst()))
+        Comparator.<List<String>>comparingInt(
+                profile -> -Objects.requireNonNull(surfaces.get(profile.getFirst())))
             .thenComparing(List::getFirst)
-            .thenComparingInt(profile -> -profiles.get(profile))
+            .thenComparingInt(profile -> -Objects.requireNonNull(profiles.get(profile)))
             .thenComparing(TerrainCheck::compareProfiles);
     return profiles.keySet().stream().min(order).orElseThrow();
   }

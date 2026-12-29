@@ -32,6 +32,7 @@ import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Plans vegetation clearance and planting against the checked terrain intervention.
 final class Landscape {
@@ -263,7 +264,7 @@ final class Landscape {
   }
 
   /// Whether the new surface is the block that stands there now.
-  private boolean keepsBlock(Layered row, ForestCell above, int y) {
+  private boolean keepsBlock(@Nullable Layered row, ForestCell above, int y) {
     if (row == null || row.targetY() != y) {
       return false;
     }
@@ -398,7 +399,7 @@ final class Landscape {
   ///
   /// A claim counts only where it can strand a half: where this part of the plant stands now, or
   /// where the structure found it and will put it back.
-  private String obstacle(ForestCell part, int column, boolean standing) {
+  private @Nullable String obstacle(ForestCell part, int column, boolean standing) {
     int y = part.y();
     BlockState there = surveyedGround.standing(part.x(), y, part.z());
     String surveyed = surveyedGround.block(column, y);

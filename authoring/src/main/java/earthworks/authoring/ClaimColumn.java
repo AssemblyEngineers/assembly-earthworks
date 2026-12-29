@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeMap;
@@ -142,7 +143,7 @@ final class ClaimColumn {
     var overlapping = List.copyOf(spans.subMap(start, true, toY, true).navigableKeySet());
     var shared = new HashMap<Integer, Span>();
     for (int low : overlapping) {
-      var span = spans.get(low);
+      var span = Objects.requireNonNull(spans.get(low));
       var one = both.apply(span, added);
       if (one.isEmpty()) {
         return Optional.of(new Conflict(Math.max(low, fromY), span.original()));
@@ -153,14 +154,16 @@ final class ClaimColumn {
     // The next cell of the new run that no span covers yet. A long holds one past the top Y.
     long next = fromY;
     for (int low : overlapping) {
-      var span = spans.remove(low);
+      var span = Objects.requireNonNull(spans.remove(low));
       if (low < fromY) {
         spans.put(low, span.endingAt(fromY - 1));
       }
       if (next < low) {
         spans.put((int) next, added.endingAt(low - 1));
       }
-      spans.put(Math.max(low, fromY), shared.get(low).endingAt(Math.min(span.toY(), toY)));
+      spans.put(
+          Math.max(low, fromY),
+          Objects.requireNonNull(shared.get(low)).endingAt(Math.min(span.toY(), toY)));
       if (span.toY() > toY) {
         spans.put(toY + 1, span);
       }
@@ -226,7 +229,7 @@ final class ClaimColumn {
 
     int start = spans.floorKey(fromY);
     for (int low : List.copyOf(spans.subMap(start, true, toY, true).navigableKeySet())) {
-      var span = spans.remove(low);
+      var span = Objects.requireNonNull(spans.remove(low));
       int from = Math.max(low, fromY);
       int to = Math.min(span.toY(), toY);
       if (low < from) {

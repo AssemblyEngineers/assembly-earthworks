@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -22,6 +23,7 @@ import org.assemblyengine.extension.api.rule.WorldView;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// The intact survey grid shared by grading, material selection and verification.
 final class Ground implements HistoryRules, Forest.Blocks {
@@ -245,7 +247,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
     Map<Cell, BlockState> find(HistoryRules survey, List<Cell> candidates);
 
     /// The earlier survey and the original runs of columns with writes, if any.
-    default IntactGround previous() {
+    default @Nullable IntactGround previous() {
       return null;
     }
   }
@@ -438,14 +440,14 @@ final class Ground implements HistoryRules, Forest.Blocks {
       Map<String, String> ids,
       int columnHeight,
       List<Cell> unexplained,
-      IntactGround previous) {
+      @Nullable IntactGround previous) {
     long key = key(worldX[column], worldZ[column]);
     var survey = previous == null ? null : previous.survey.get(key);
-    var saved = survey == null ? null : previous.columns.get(key);
+    // A survey column can only have come from a previous survey.
+    var saved = survey == null ? null : Objects.requireNonNull(previous).columns.get(key);
     var blocks = new String[columnHeight];
     cells[column] = blocks;
     int firstCandidate = unexplained.size();
-    boolean needsEvidence = saved == null && survey != null;
     boolean onPad = saved == null && onPad(column);
     for (int offset = blocks.length - 1; offset >= 0; offset--) {
       int y = minY + offset;
@@ -462,7 +464,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
         unexplained.add(new Cell(worldX[column], worldZ[column], y));
       }
     }
-    if (needsEvidence && !onPad && unexplained.size() > firstCandidate) {
+    if (saved == null && survey != null && !onPad && unexplained.size() > firstCandidate) {
       addAbove(column, survey, unexplained.get(firstCandidate).y(), unexplained);
     }
     addInitialLeaves(column, survey, onPad, unexplained);
@@ -492,7 +494,10 @@ final class Ground implements HistoryRules, Forest.Blocks {
   /// A level pad can leave no original column for the next survey. Ask about its leaves now as well
   /// as on the next solve, leaving existing foliage on a raised or cut pad to its runs.
   private void addInitialLeaves(
-      int column, IntactGround.SurveyColumn survey, boolean onPad, List<Cell> candidates) {
+      int column,
+      IntactGround.@Nullable SurveyColumn survey,
+      boolean onPad,
+      List<Cell> candidates) {
     if (survey != null || !onPad) {
       return;
     }
@@ -555,8 +560,8 @@ final class Ground implements HistoryRules, Forest.Blocks {
   private boolean looksBuilt(
       String id,
       int y,
-      IntactGround.SurveyColumn survey,
-      IntactGround.Column saved,
+      IntactGround.@Nullable SurveyColumn survey,
+      IntactGround.@Nullable Column saved,
       boolean buildingColumn) {
     if (survey == null) {
       return buildingColumn && Forest.log(id);
@@ -759,7 +764,7 @@ final class Ground implements HistoryRules, Forest.Blocks {
   }
 
   @Override
-  public String peek(int x, int y, int z) {
+  public @Nullable String peek(int x, int y, int z) {
     int column = at(x, z);
     if (column >= 0 && y >= minY && y <= maxY) {
       return block(column, y);

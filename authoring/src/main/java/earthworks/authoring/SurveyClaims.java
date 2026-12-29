@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -22,6 +23,7 @@ import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.rule.WorldView;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// The cells that the fitted formations claim, as this earthwork's survey sees them.
 ///
@@ -202,7 +204,7 @@ final class SurveyClaims {
   }
 
   /// The name of the first formation in Landforms to fit that marks this spill cell.
-  Name spillFormation(int x, int y, int z) {
+  @Nullable Name spillFormation(int x, int y, int z) {
     return spillFormations.get(new Position(x, y, z));
   }
 
@@ -229,8 +231,10 @@ final class SurveyClaims {
   String opening(int x, int y, int z) {
     var at = new Position(x, y, z);
     return spills(x, y, z)
-        ? "a spill of " + spillFormations.get(at).text()
-        : "the cell that " + keepingFormations.get(at).text() + " keeps open";
+        ? "a spill of " + Objects.requireNonNull(spillFormations.get(at)).text()
+        : "the cell that "
+            + Objects.requireNonNull(keepingFormations.get(at)).text()
+            + " keeps open";
   }
 
   /// The captured world with each claimed cell showing the block that it counts as.

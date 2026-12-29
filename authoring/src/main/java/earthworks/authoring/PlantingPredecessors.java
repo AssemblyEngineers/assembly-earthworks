@@ -4,7 +4,9 @@ import earthworks.authoring.Forest.ForestCell;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Reconstructs planted tree states for legacy writes that lacked an applied-state prediction.
 ///
@@ -15,7 +17,7 @@ final class PlantingPredecessors {
   private final Map<ForestCell, BlockState> applied;
 
   /// Freeze the planting evidence before the next solve can overwrite any of its history entries.
-  PlantingPredecessors(AcceptedSolution solved, IntactGround accepted) {
+  PlantingPredecessors(@Nullable AcceptedSolution solved, IntactGround accepted) {
     applied = solved == null ? Map.of() : normalize(defaults(solved, accepted));
   }
 
@@ -29,9 +31,14 @@ final class PlantingPredecessors {
       var write = column == null ? null : column.writes().get(cell.y());
       if (write != null && write.target().block().equals(placement.getValue())) {
         var target = write.target();
+        // The table covers every block that a 1.20.1 world can have planted here.
         var state =
             target.properties().isEmpty()
-                ? new BlockState(target.block(), VanillaTraits.legacyDefaults(target.block()))
+                ? new BlockState(
+                    target.block(),
+                    Objects.requireNonNull(
+                        VanillaTraits.legacyDefaults(target.block()),
+                        "a block state needs its properties"))
                 : target;
         states.put(cell, state);
       }
@@ -39,7 +46,7 @@ final class PlantingPredecessors {
     return states;
   }
 
-  BlockState appliedState(int x, int y, int z) {
+  @Nullable BlockState appliedState(int x, int y, int z) {
     return applied.isEmpty() ? null : applied.get(new ForestCell(x, y, z));
   }
 

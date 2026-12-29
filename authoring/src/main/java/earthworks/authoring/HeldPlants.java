@@ -3,6 +3,7 @@ package earthworks.authoring;
 import static earthworks.authoring.Ground.shortId;
 
 import earthworks.authoring.SolvedWriter.Cell;
+import java.util.Objects;
 import java.util.function.Function;
 import org.assemblyengine.extension.api.space.BlockState;
 
@@ -45,7 +46,7 @@ final class HeldPlants {
       return false;
     }
 
-    String plant = VanillaTraits.COLUMN_PLANTS.get(id);
+    String plant = Objects.requireNonNull(VanillaTraits.COLUMN_PLANTS.get(id));
     for (int y = cell.y() + step; y != held + step; y += step) {
       var there = originals.apply(new Cell(cell.x(), cell.z(), y));
       if (!plant.equals(VanillaTraits.COLUMN_PLANTS.get(shortId(there.block())))) {

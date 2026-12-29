@@ -2,6 +2,7 @@ package earthworks.authoring;
 
 import java.util.Map;
 import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -48,7 +49,7 @@ final class AcceptedFootprint {
   /// Mutates the accepted ground only after the paired solution has been read successfully.
   void releaseUnclaimed(IntactGround ground) {
     for (var entry : candidates.entrySet()) {
-      var writes = ground.columns.get(entry.getKey()).writes();
+      var writes = Objects.requireNonNull(ground.columns.get(entry.getKey())).writes();
       writes.keySet().removeAll(entry.getValue());
       if (writes.isEmpty()) {
         ground.columns.remove(entry.getKey());

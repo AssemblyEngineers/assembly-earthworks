@@ -2,13 +2,14 @@ package earthworks.authoring;
 
 import java.math.BigInteger;
 import org.assemblyengine.extension.api.Rational;
+import org.jspecify.annotations.Nullable;
 
 /// Checks straight profiles on one axis. The survey supplies reciprocal neighbours and the grade of
 /// each forward edge. Only consecutive edges with the same ratio belong to a prefix.
 final class StraightProfile {
   /// Resolves the positive slope of a forward edge, even when visited in reverse. Null breaks it.
   interface EdgeSlope {
-    Rational between(int origin, int destination);
+    @Nullable Rational between(int origin, int destination);
   }
 
   /// The slope is the destination edge's own instance, which may identify its declaration.

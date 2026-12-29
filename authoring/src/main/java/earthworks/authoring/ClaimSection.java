@@ -57,7 +57,7 @@ final class ClaimSection {
       output.writeInt(claim.z());
       output.writeInt(claim.fromY());
       output.writeInt(claim.toY());
-      output.writeInt(palette.get(claim.original()));
+      output.writeInt(SolvedWriter.paletteIndex(palette, claim.original()));
       output.writeByte(code(claim));
     }
   }

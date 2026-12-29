@@ -16,10 +16,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 
 /// Joins to a trunk the parts of it that touch it only over an edge or a corner, as the steps of an
 /// acacia do.
@@ -87,7 +89,7 @@ final class SlantingTrunks {
   record Felled(
       Predicate<ForestCell> took,
       Predicate<ForestCell> isEmpty,
-      Function<ForestCell, String> saved) {
+      Function<ForestCell, @Nullable String> saved) {
     static final Felled NONE = new Felled(_ -> false, _ -> false, _ -> null);
   }
 
@@ -96,7 +98,7 @@ final class SlantingTrunks {
     final String species;
 
     /// Null for a piece that the capture does not hold.
-    final Tree tree;
+    final @Nullable Tree tree;
 
     final NavigableSet<ForestCell> logs = new TreeSet<>();
 
@@ -104,13 +106,13 @@ final class SlantingTrunks {
     final List<Piece> steps = new ArrayList<>();
 
     /// For a limb that one standing piece alone leads to, that piece. Null otherwise.
-    Piece trunk;
+    @Nullable Piece trunk;
 
     /// Whether the felled logs of a group were parted from those added to it, and this is one of
     /// the two sides. Neither takes a limb or is one, but what the caller felled with it before.
     boolean isParted;
 
-    Piece(String species, Tree tree) {
+    Piece(String species, @Nullable Tree tree) {
       this.species = species;
       this.tree = tree;
     }
@@ -163,7 +165,7 @@ final class SlantingTrunks {
   /// The captured pieces, each followed past the capture as far as it goes there.
   private void collectPieces() {
     for (Tree tree : forest.trees) {
-      String species = forest.capturedVegetation.get(tree.root);
+      String species = Objects.requireNonNull(forest.capturedVegetation.get(tree.root));
       if (grows(species)) {
         var piece = new Piece(species, tree);
         tree.logs().forEach(log -> pieceByCell.put(log, piece));
@@ -171,7 +173,7 @@ final class SlantingTrunks {
       }
     }
     for (Piece piece : pieces) {
-      follow(piece, piece.tree.logs());
+      follow(piece, Objects.requireNonNull(piece.tree).logs());
     }
   }
 
@@ -264,7 +266,7 @@ final class SlantingTrunks {
 
   /// Moves felled logs out of a captured piece into a piece and a tree of their own.
   private Piece part(Piece host, Set<ForestCell> logs) {
-    var parted = new Piece(host.species, forest.part(host.tree, logs));
+    var parted = new Piece(host.species, forest.part(Objects.requireNonNull(host.tree), logs));
     parted.logs.addAll(logs);
     parted.isParted = true;
     for (Piece piece : pieces) {
@@ -298,7 +300,7 @@ final class SlantingTrunks {
     }
   }
 
-  private Piece pieceAt(ForestCell cell, String species) {
+  private @Nullable Piece pieceAt(ForestCell cell, String species) {
     Piece known = pieceByCell.get(cell);
     if (known != null) {
       return species.equals(known.species) ? known : null;
@@ -378,7 +380,7 @@ final class SlantingTrunks {
     }
     while (!frontier.isEmpty()) {
       Piece from = frontier.remove();
-      Set<Piece> trunks = stands(from) ? Set.of(from) : reached.get(from);
+      Set<Piece> trunks = stands(from) ? Set.of(from) : Objects.requireNonNull(reached.get(from));
       for (Piece limb : from.steps) {
         if (!takenBefore.contains(limb) && !isLimb(limb)) {
           continue;
@@ -411,7 +413,7 @@ final class SlantingTrunks {
 
   /// What holds the log at `log` from `cell`: for a log that the caller took, what its history
   /// saved there, so that what was built since does not count. Otherwise what stands there.
-  private String under(ForestCell log, ForestCell cell) {
+  private @Nullable String under(ForestCell log, ForestCell cell) {
     String saved = felled.took().test(log) ? felled.saved().apply(cell) : null;
     return saved != null ? saved : blocks.present(cell.x(), cell.y(), cell.z());
   }
@@ -505,7 +507,7 @@ final class SlantingTrunks {
   }
 
   private boolean hasGrownLeaf(Piece piece) {
-    Set<String> leaves = LEAVES_BY_LOG.get(shortId(piece.species));
+    Set<String> leaves = Objects.requireNonNull(LEAVES_BY_LOG.get(shortId(piece.species)));
     for (ForestCell log : piece.logs) {
       for (int direction = 0; direction < FACE_NEIGHBOURS; direction++) {
         ForestCell next = log.step(direction);
@@ -529,7 +531,7 @@ final class SlantingTrunks {
       if (!leading.contains(limb)) {
         continue;
       }
-      Tree trunk = limb.trunk.tree;
+      Tree trunk = Objects.requireNonNull(limb.trunk).tree;
       if (trunk != null && limb.tree != null) {
         forest.absorb(trunk, limb.tree);
       } else if (trunk != null) {
@@ -563,7 +565,7 @@ final class SlantingTrunks {
     return leading;
   }
 
-  private String peek(ForestCell cell) {
+  private @Nullable String peek(ForestCell cell) {
     return blocks.peek(cell.x(), cell.y(), cell.z());
   }
 

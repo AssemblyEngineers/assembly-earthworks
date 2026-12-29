@@ -14,14 +14,15 @@ import org.assemblyengine.authoring.api.Problem;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// Checks support with a simultaneous edit of the captured world, using [Problem#stranded(List,
 /// Map)] for exact replacements and [Problem#stranded(List)] for clears.
 final class TerrainSupport {
   private final List<Position> removed = new ArrayList<>();
   private final Map<Position, BlockState> replacements = new LinkedHashMap<>();
-  private Position firstDisturbed;
-  private Position firstRestoration;
+  private @Nullable Position firstDisturbed;
+  private @Nullable Position firstRestoration;
 
   /// A structure's block in a cell that the history does not track, and the original that the plan
   /// gives back there.
@@ -90,7 +91,8 @@ final class TerrainSupport {
   /// Uses only exact states as support. An unresolved default can still be checked conservatively
   /// as the loss of the captured block. Complete equality is evidence that the capture can stand in
   /// for an unchanged write in this query.
-  private void add(Position at, BlockState captured, BlockState replacement, boolean restoring) {
+  private void add(
+      Position at, BlockState captured, @Nullable BlockState replacement, boolean restoring) {
     if (captured.equals(replacement)) {
       return;
     }

@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import org.jspecify.annotations.Nullable;
 
 /// Recognizes vanilla blocks of Minecraft [#gameVersion()]: logs, leaves, plants and the other
 /// kinds that clearing and grading treat apart. The tables hold for that version alone. A block
@@ -95,7 +96,7 @@ public final class VanillaTraits {
 
   /// Expands bare historical targets from the pinned registry. This table is evidence for legacy
   /// history only. A new write needs a default from the registry selected for its solve.
-  static Map<String, String> legacyDefaults(String block) {
+  static @Nullable Map<String, String> legacyDefaults(String block) {
     if (!block.startsWith("minecraft:")) {
       return null;
     }

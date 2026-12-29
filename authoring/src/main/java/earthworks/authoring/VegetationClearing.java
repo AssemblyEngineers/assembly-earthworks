@@ -26,6 +26,7 @@ import org.assemblyengine.authoring.api.SnapshotWorld;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// Clears the trees and plants that stand where a dependent's structure needs room, by the rules
 /// that an earthwork follows in an [opening][Formation.Opening]. It reads the capture of the solve
@@ -290,7 +291,7 @@ public final class VegetationClearing {
           obstructed
               .computeIfAbsent(tree, _ -> new HashSet<>())
               .add(key(position.x(), position.z()));
-          if (log(forest.capturedVegetation.get(position))) {
+          if (log(Objects.requireNonNull(forest.capturedVegetation.get(position)))) {
             trunks.add(tree);
           }
         }
@@ -359,7 +360,7 @@ public final class VegetationClearing {
   private NavigableSet<ForestCell> leavesNearCleared() {
     var frontier = new ArrayDeque<ForestCell>();
     for (ForestCell position : cleared) {
-      String block = standing(position);
+      String block = Objects.requireNonNull(standing(position));
       if (Forest.leaf(block) || Forest.supportsLeaves(block)) {
         frontier.add(position);
       }
@@ -396,7 +397,7 @@ public final class VegetationClearing {
 
   /// The block that stands at a cell, the structure's own included, or null where the capture
   /// misses it.
-  private String standing(ForestCell position) {
+  private @Nullable String standing(ForestCell position) {
     try {
       return world.block(position.x(), position.y(), position.z());
     } catch (IllegalStateException unknown) {
@@ -483,7 +484,7 @@ public final class VegetationClearing {
   }
 
   /// Why a leaf or vine of a tree that stays cannot be removed, or null.
-  private String obstacleToCut(ForestCell position) {
+  private @Nullable String obstacleToCut(ForestCell position) {
     if (persistent(position)) {
       return "a player placed that block (persistent=true)";
     }
@@ -656,7 +657,7 @@ public final class VegetationClearing {
 
   /// As [#block], but null where the capture misses a cell that nothing has to be read from, and
   /// past the columns that a tree in reach can lie in.
-  private String peek(int x, int y, int z) {
+  private @Nullable String peek(int x, int y, int z) {
     if (!columnsPeeked.computeIfAbsent(key(x, z), _ -> nearNeeded(x, z, READ_REACH + 1))) {
       return null;
     }
@@ -680,12 +681,12 @@ public final class VegetationClearing {
       }
 
       @Override
-      public String peek(int x, int y, int z) {
+      public @Nullable String peek(int x, int y, int z) {
         return VegetationClearing.this.peek(x, y, z);
       }
 
       @Override
-      public String present(int x, int y, int z) {
+      public @Nullable String present(int x, int y, int z) {
         return VegetationClearing.this.standing(new ForestCell(x, y, z));
       }
 

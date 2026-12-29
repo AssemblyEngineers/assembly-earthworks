@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.zip.CRC32;
 import java.util.zip.CheckedOutputStream;
 import org.assemblyengine.extension.api.Element;
@@ -100,7 +101,7 @@ public final class SolvedWriter {
       data.writeInt(column.z);
       data.writeInt(column.intactY);
       data.writeInt(column.targetY);
-      data.writeInt(palette.get(column.material));
+      data.writeInt(paletteIndex(palette, column.material));
     }
 
     data.writeInt(removals.size());
@@ -277,7 +278,7 @@ public final class SolvedWriter {
     data.writeInt(guards.size());
     for (var guard : guards) {
       cell(data, guard.cell);
-      data.writeInt(palette.get(guard.predecessor));
+      data.writeInt(paletteIndex(palette, guard.predecessor));
     }
   }
 
@@ -312,7 +313,7 @@ public final class SolvedWriter {
       for (var run : column.runs) {
         data.writeInt(run.low);
         data.writeInt(run.high);
-        data.writeInt(palette.get(run.material));
+        data.writeInt(paletteIndex(palette, run.material));
       }
     }
   }
@@ -324,7 +325,7 @@ public final class SolvedWriter {
     data.writeInt(placements.size());
     for (var placement : placements) {
       cell(data, placement.cell);
-      data.writeInt(palette.get(placement.material));
+      data.writeInt(paletteIndex(palette, placement.material));
     }
   }
 
@@ -335,14 +336,19 @@ public final class SolvedWriter {
     data.writeInt(restorations.size());
     for (var restoration : restorations) {
       cell(data, restoration.cell);
-      data.writeInt(palette.get(restoration.predecessor));
-      data.writeInt(palette.get(restoration.original));
+      data.writeInt(paletteIndex(palette, restoration.predecessor));
+      data.writeInt(paletteIndex(palette, restoration.original));
     }
   }
 
   /// Appends the CRC of the preceding payload bytes, excluding the checksum itself.
   private static void writeChecksum(OutputStream output, CRC32 checksum) throws IOException {
     new DataOutputStream(output).writeInt((int) checksum.getValue());
+  }
+
+  /// The index of a state that was added to the palette before anything was written.
+  static int paletteIndex(Map<BlockState, Integer> palette, BlockState state) {
+    return Objects.requireNonNull(palette.get(state));
   }
 
   /// Binds digests in site declaration order, including repeats, and writes the first-use palette.

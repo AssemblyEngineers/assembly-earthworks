@@ -13,10 +13,12 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Builds exact layers from untouched ground or from the specified bed and bank lining.
 final class Materials {
@@ -299,7 +301,8 @@ final class Materials {
 
     String winningSurface = bestVote(surfaces, null);
     String winningCompleteProfile = bestVote(profiles, winningSurface);
-    int donor = examples.get(winningCompleteProfile);
+    // The vote has a winner, since the stop above covers an empty one, and each has an example.
+    int donor = Objects.requireNonNull(examples.get(winningCompleteProfile));
     for (int i = 0; i < tail; i++) {
       donors[queue[i]] = donor;
     }
@@ -319,7 +322,8 @@ final class Materials {
 
   /// Settles ties lexically for the surface vote or the complete-profile vote restricted to that
   /// surface. Block IDs and the NUL separator are ASCII, so lexical order is stable.
-  private static String bestVote(SortedMap<String, Integer> votes, String requiredSurface) {
+  private static @Nullable String bestVote(
+      SortedMap<String, Integer> votes, @Nullable String requiredSurface) {
     String best = null;
     String prefix = requiredSurface == null ? null : requiredSurface + '\0';
     int maximum = 0;

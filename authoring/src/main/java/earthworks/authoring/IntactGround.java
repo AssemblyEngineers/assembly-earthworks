@@ -332,7 +332,7 @@ final class IntactGround {
       long start = minY;
       for (var run : column.runs()) {
         output.writeInt((int) (run.through() - start + 1));
-        output.writeInt(palette.get(run.state()));
+        output.writeInt(SolvedWriter.paletteIndex(palette, run.state()));
         start = (long) run.through() + 1;
       }
       output.writeInt(column.writes().size());
@@ -352,8 +352,8 @@ final class IntactGround {
       writeAsciiToken(output, write.target().block(), "intact-ground store former target ID");
       return;
     }
-    output.writeInt(palette.get(write.target()));
-    output.writeInt(palette.get(write.witnessed()));
+    output.writeInt(SolvedWriter.paletteIndex(palette, write.target()));
+    output.writeInt(SolvedWriter.paletteIndex(palette, write.witnessed()));
     if (version >= APPLIED_WRITES_VERSION) {
       output.writeInt(write.applied().map(palette::get).orElse(NO_APPLIED_STATE));
     }

@@ -3,7 +3,9 @@ package earthworks.authoring;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.TreeSet;
+import org.jspecify.annotations.Nullable;
 
 /// Indexes the first covering Area at each elevation of one surveyed column.
 sealed interface AreaCoverage {
@@ -20,8 +22,8 @@ sealed interface AreaCoverage {
 
   /// Collects memberships in declaration order during footprint expansion.
   final class Memberships {
-    private Interval first;
-    private List<Interval> shared;
+    private @Nullable Interval first;
+    private @Nullable List<Interval> shared;
 
     /// Allocates a list only when a second declaration reaches the column.
     void add(Interval interval) {
@@ -38,12 +40,12 @@ sealed interface AreaCoverage {
 
     /// The first declaration over the footprint owns column-level diagnostics at any Y.
     int firstRow() {
-      return first.row();
+      return Objects.requireNonNull(first).row();
     }
 
     /// Freezes the winning intervals without retaining mutable membership state.
     AreaCoverage index() {
-      return shared == null ? first : Spans.index(shared);
+      return shared == null ? Objects.requireNonNull(first) : Spans.index(shared);
     }
   }
 

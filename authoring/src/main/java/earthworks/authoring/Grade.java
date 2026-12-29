@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.IntPredicate;
@@ -18,6 +19,7 @@ import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.Rational;
+import org.jspecify.annotations.Nullable;
 
 /// Grades a candidate surface against engineering pins, immovable ground and cardinal faces.
 final class Grade {
@@ -56,7 +58,7 @@ final class Grade {
   final boolean[] hasOpening;
   final int[] openingFromY;
   final int[] openingToY;
-  WaterBodies water;
+  @Nullable WaterBodies water;
   final Rational[] terraceSlopeByColumn;
   final Map<Rational, Integer> terraceSlopeRows = new IdentityHashMap<>();
   final BitSet terracePins = new BitSet(0);
@@ -343,7 +345,7 @@ final class Grade {
     if (!isFittedFormation[column] || !hasPin[column] || pinnedTopY[column] == row.topY()) {
       return;
     }
-    var clash = source.givingWay().clashAt(row.x(), row.z());
+    var clash = Objects.requireNonNull(source.givingWay().clashAt(row.x(), row.z()));
     throw surveyedGround
         .stop(clash.reason(), column, clash.height())
         .at(surveyedGround.subject("fits", clash.fit()));
@@ -874,9 +876,9 @@ final class Grade {
   }
 
   /// Whose slope reaches a column: a pad Studio can edit, held ground, or nothing it can name.
-  private record Party(String owner, PinSource pad) {}
+  private record Party(String owner, @Nullable PinSource pad) {}
 
-  private Party party(byte kind, int seed) {
+  private @Nullable Party party(byte kind, int seed) {
     if (seed < 0) {
       return null;
     }
@@ -916,7 +918,13 @@ final class Grade {
   /// a builder changes, so it is named on whichever side of the gap it stands. Anything else keeps
   /// the general sentence, with the same facts after it.
   private Refusal unreachable(
-      int column, int y, Party raiser, Party lowerer, long slack, String detail, String generic) {
+      int column,
+      int y,
+      @Nullable Party raiser,
+      @Nullable Party lowerer,
+      long slack,
+      String detail,
+      String generic) {
     if (raiser != null && raiser.pad() != null) {
       var pad = raiser.pad();
       return surveyedGround
@@ -954,7 +962,7 @@ final class Grade {
     return surveyedGround.stop(generic + detail, column, y);
   }
 
-  private static String slopesOf(Party party) {
+  private static String slopesOf(@Nullable Party party) {
     return party == null ? "the slopes around it" : party.owner() + "'s slopes";
   }
 

@@ -12,6 +12,7 @@ import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.Box;
+import org.jspecify.annotations.Nullable;
 
 /// Reads a fit using the pinned host's typed accessors because it exposes no element kind.
 record FitReader(Element element, int row) {
@@ -31,7 +32,7 @@ record FitReader(Element element, int row) {
   /// What a fit's formation file holds, or why it cannot be used. The claims of a formation decide
   /// what the survey sees, so it is read before the survey. Its refusal waits for the fit's turn
   /// after the survey, which keeps the order in which a design's faults are reported.
-  record Saved(FitReader fit, Optional<Formation.Decoded> formation, Refusal unusable) {
+  record Saved(FitReader fit, Optional<Formation.Decoded> formation, @Nullable Refusal unusable) {
     /// The formation, or empty when the fitted element has none.
     ///
     /// @throws Refusal if the element declares a formation that cannot be used

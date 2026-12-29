@@ -22,6 +22,7 @@ import org.assemblyengine.authoring.api.Solver;
 import org.assemblyengine.authoring.api.StoreFile;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Prepares terrain from an intact survey and emits a solution only after independent checks.
 final class EarthworkSolver implements Solver {
@@ -31,7 +32,7 @@ final class EarthworkSolver implements Solver {
   private static final int CHECKS_COMPLETE = 4;
   private static final int TOTAL_PHASES = 5;
 
-  private final WaterBodies.Biomes biomes;
+  private final WaterBodies.@Nullable Biomes biomes;
 
   EarthworkSolver() {
     this.biomes = null;
@@ -158,7 +159,7 @@ final class EarthworkSolver implements Solver {
     var fittedTops = fittedTops(fits);
     return new Ground.Buildings() {
       @Override
-      public IntactGround previous() {
+      public @Nullable IntactGround previous() {
         return history.previousGround();
       }
 

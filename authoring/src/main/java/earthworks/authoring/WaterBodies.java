@@ -16,12 +16,14 @@ import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.authoring.api.SnapshotWorld;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Element;
 import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Excavates and lines water bodies without synthesizing missing banks.
 ///
@@ -719,7 +721,7 @@ final class WaterBodies {
   }
 
   /// The shore that lines a cell of a bed or bank column, or null where the cell stays as it is.
-  private BlockState liningAt(int column, int y) {
+  private @Nullable BlockState liningAt(int column, int y) {
     boolean isBed = isBedColumn(column);
     Body body = isBed ? bodyByBedColumn[column] : bankLining(column, y);
     if (body == null || surveyedGround.keptOpen(column, y)) {
@@ -738,7 +740,7 @@ final class WaterBodies {
   /// The stop for a falling shore that would stand on a spill, or null where no bank lining with
   /// one reaches the cell or the earthwork may not write it. The caller has a falling block there
   /// and judges whether the column takes a lining.
-  Refusal shoreOverSpill(int column, int y, String opening) {
+  @Nullable Refusal shoreOverSpill(int column, int y, String opening) {
     Body body = isBankColumn(column) ? bankLining(column, y) : null;
     if (body == null || !falls(body.shore.block()) || !surveyedGround.writable(column, y)) {
       return null;
@@ -759,7 +761,7 @@ final class WaterBodies {
 
   /// The first body in Landforms to fit whose bank lining reaches this cell: from just above its
   /// bed to one block over its water. Null between the levels of two bodies, and above them.
-  private Body bankLining(int column, int y) {
+  private @Nullable Body bankLining(int column, int y) {
     for (Body body : bodiesByBankColumn[column]) {
       if (y > body.bedTopY && y <= body.sourceTopY + 1) {
         return body;
@@ -974,7 +976,7 @@ final class WaterBodies {
             }
             int x = surveyedGround.worldX[adjacent];
             int z = surveyedGround.worldZ[adjacent];
-            Name formation = surveyedGround.claims.spillFormation(x, y, z);
+            Name formation = Objects.requireNonNull(surveyedGround.claims.spillFormation(x, y, z));
             if (named.add(formation)) {
               reports.add(
                   "Water leaves "

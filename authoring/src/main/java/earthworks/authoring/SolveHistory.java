@@ -40,6 +40,7 @@ import org.assemblyengine.extension.api.rule.WorldView;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// Carries accepted original ground into a solve and tracks the new write footprint.
 final class SolveHistory {
@@ -72,14 +73,14 @@ final class SolveHistory {
           + " restoring older ones, roll back the plans applied since.";
   private final IntactGround acceptedOriginals;
   private final StoreJob job;
-  private final AcceptedSolution acceptedSolution;
+  private final @Nullable AcceptedSolution acceptedSolution;
   // Set when an earthwork has a solved payload that cannot be read. The evidence in it then counts
   // as absent: no legacy record is released as finished and no tree is taken for earlier planting.
   private final boolean lostEvidence;
   // Only an earthwork takes dirt where it laid grass. A dependent's blocks are judged as they are.
   private final boolean isEarthwork;
   // What an earthwork's solve writes, which says what a plan leaves on a cell.
-  private RefilledSpills.Written written;
+  private RefilledSpills.@Nullable Written written;
   private final PlantingPredecessors acceptedPlantings;
   private final DefaultBlockStates defaults;
   // Job-local membership keeps the first captured-state check separate from persisted history.
@@ -125,7 +126,7 @@ final class SolveHistory {
   private SolveHistory(
       IntactGround acceptedOriginals,
       StoreJob job,
-      AcceptedSolution acceptedSolution,
+      @Nullable AcceptedSolution acceptedSolution,
       boolean lostEvidence,
       SavedSolution kind,
       Problem problem) {
@@ -137,8 +138,7 @@ final class SolveHistory {
     acceptedPlantings = new PlantingPredecessors(acceptedSolution, acceptedOriginals);
     defaults = new DefaultBlockStates(problem);
     for (var cell : trackedCells()) {
-      var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-      acceptedWrites.put(cell, column.writes().get(cell.y()));
+      acceptedWrites.put(cell, writeAt(cell));
     }
   }
 
@@ -443,7 +443,7 @@ final class SolveHistory {
     var changed = new HashSet<Cell>();
     for (var cell : trackedCells()) {
       long columnKey = key(cell.x(), cell.z());
-      var column = acceptedOriginals.columns.get(columnKey);
+      var column = columnOf(cell);
       var inColumn = claimed.getOrDefault(columnKey, List.of());
       if (!isClaimed(inColumn, cell.y()) && isChangeOfNature(column, inColumn, cell)) {
         changed.add(cell);
@@ -457,7 +457,7 @@ final class SolveHistory {
         continue;
       }
       long columnKey = key(cell.x(), cell.z());
-      var column = acceptedOriginals.columns.get(columnKey);
+      var column = columnOf(cell);
       column.writes().remove(cell.y());
       acceptedWrites.remove(cell);
       if (column.writes().isEmpty()) {
@@ -473,7 +473,7 @@ final class SolveHistory {
     var upperHalves = new ArrayList<Cell>();
     for (var cell : changed) {
       long columnKey = key(cell.x(), cell.z());
-      var column = acceptedOriginals.columns.get(columnKey);
+      var column = columnOf(cell);
       var inColumn = claimed.getOrDefault(columnKey, List.of());
       GroundHistory.otherHalf(cell, column.original(cell.y()))
           .filter(other -> other.y() > cell.y() && !isClaimed(inColumn, other.y()))
@@ -493,7 +493,7 @@ final class SolveHistory {
   /// Whether releasing the cell alone would part the halves of a plant that the saved ground holds.
   /// The half that stayed tracked would come back without the other one.
   private boolean partsPlant(Set<Cell> changed, Cell cell) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    var column = columnOf(cell);
     return GroundHistory.otherHalf(cell, column.original(cell.y()))
         .filter(other -> column.writes().containsKey(other.y()) && !changed.contains(other))
         .isPresent();
@@ -516,7 +516,7 @@ final class SolveHistory {
       IntactGround.Column column, List<Formation.Claim> inColumn, Cell cell) {
     var original = column.original(cell.y());
     var found = capturedState(cell);
-    var previous = column.writes().get(cell.y());
+    var previous = Objects.requireNonNull(column.writes().get(cell.y()));
     if (found.equals(original) || matchesAcceptedWrite(cell, found, original, previous)) {
       return false;
     }
@@ -552,7 +552,7 @@ final class SolveHistory {
 
   /// Whether the cell holds what the column saved at its height, but for the snow mark.
   private boolean isFirstGround(Cell cell) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    var column = columnOf(cell);
     return GroundCover.withoutSnowMark(capturedState(cell))
         .equals(GroundCover.withoutSnowMark(column.original(cell.y())));
   }
@@ -609,7 +609,7 @@ final class SolveHistory {
   }
 
   /// The block ID that the history saved for a cell of a column that it holds, or null.
-  private String savedBlock(ForestCell at) {
+  private @Nullable String savedBlock(ForestCell at) {
     var column = acceptedOriginals.columns.get(key(at.x(), at.z()));
     boolean isInside = at.y() >= acceptedOriginals.minY && at.y() <= acceptedOriginals.maxY;
     return column != null && isInside ? column.original(at.y()).block() : null;
@@ -723,7 +723,11 @@ final class SolveHistory {
   /// The captured state as history compares it. The game marks a block that snow lies on, and the
   /// mark is no change of the block.
   private BlockState asRecorded(
-      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+      HistoryRules rules,
+      Cell cell,
+      BlockState original,
+      BlockState captured,
+      @Nullable Write previous) {
     var bare = GroundCover.withoutSnowMark(captured);
     if (previous == null
         || bare.equals(captured)
@@ -794,6 +798,16 @@ final class SolveHistory {
   private boolean tracks(Cell cell) {
     var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
     return column != null && column.writes().containsKey(cell.y());
+  }
+
+  /// The column of a cell that the history holds. Every tracked cell has one.
+  private IntactGround.Column columnOf(Cell cell) {
+    return Objects.requireNonNull(acceptedOriginals.columns.get(key(cell.x(), cell.z())));
+  }
+
+  /// The record of a tracked cell.
+  private Write writeAt(Cell cell) {
+    return Objects.requireNonNull(columnOf(cell).writes().get(cell.y()));
   }
 
   /// Every cell in the history, ordered by X, then Z, then Y.
@@ -890,7 +904,8 @@ final class SolveHistory {
         continue;
       }
       for (int y = run.low(); y <= run.high(); y++) {
-        if (staysDirt(rules, new Cell(row.x(), row.z(), y), column.original(y))) {
+        if (staysDirt(
+            rules, new Cell(row.x(), row.z(), y), Objects.requireNonNull(column).original(y))) {
           kept = GroundCover.withMaterial(kept, y, GroundCover.DIRT);
         }
       }
@@ -918,7 +933,9 @@ final class SolveHistory {
     if (rules.claim(cell.x(), above, cell.z()).filter(ClaimColumn.Span::cleared).isPresent()) {
       return false;
     }
-    return !GroundCover.leavesOpen(leftBySolve(rules, written, cover).block());
+    // Only an earthwork comes this far, after it has recorded its writes.
+    return !GroundCover.leavesOpen(
+        leftBySolve(rules, Objects.requireNonNull(written), cover).block());
   }
 
   /// Whether a restoration of grass or mycelium waits, since the game would turn it again.
@@ -934,7 +951,11 @@ final class SolveHistory {
   /// was laid on, as in a dug cell, is not meant. Nor is a cell that a structure claims, where dirt
   /// may be the structure's own block.
   private boolean isTurnedToDirt(
-      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+      HistoryRules rules,
+      Cell cell,
+      BlockState original,
+      BlockState captured,
+      @Nullable Write previous) {
     if (!isEarthwork
         || previous == null
         || !captured.equals(GroundCover.DIRT)
@@ -982,8 +1003,7 @@ final class SolveHistory {
 
   /// Whether what this solve wrote at the cell is air.
   private boolean staysEmpty(Cell cell) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    return Ground.air(column.writes().get(cell.y()).target().block());
+    return Ground.air(writeAt(cell).target().block());
   }
 
   private static boolean isOwedByStructure(HistoryRules rules, Cell cell) {
@@ -1013,8 +1033,8 @@ final class SolveHistory {
   /// solve. An applied state of air marks the record, which otherwise reads as a write of air: such
   /// a write stops at what comes into the cell.
   void owe(Cell cell) {
-    var writes = acceptedOriginals.columns.get(key(cell.x(), cell.z())).writes();
-    writes.put(cell.y(), owedRecord(writes.get(cell.y()).witnessed()));
+    var writes = columnOf(cell).writes();
+    writes.put(cell.y(), owedRecord(writeAt(cell).witnessed()));
   }
 
   private static Write owedRecord(BlockState witnessed) {
@@ -1046,7 +1066,7 @@ final class SolveHistory {
 
   /// Whether the record carries the mark of [#owe]: a dependent left its cell empty, such as for a
   /// leaf that nothing would hold, and still owes it the saved original.
-  private static boolean isMarkedOwed(Write record) {
+  private static boolean isMarkedOwed(@Nullable Write record) {
     return record != null && CLEAR.equals(record.target()) && record.applied().isPresent();
   }
 
@@ -1082,7 +1102,7 @@ final class SolveHistory {
   }
 
   /// The survey uses the earlier ground to distinguish new blocks from terrain and trees.
-  IntactGround previousGround() {
+  @Nullable IntactGround previousGround() {
     return acceptedOriginals;
   }
 
@@ -1118,8 +1138,8 @@ final class SolveHistory {
         continue;
       }
       if (tracks(cell)) {
-        var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-        var write = column.writes().get(cell.y());
+        var column = columnOf(cell);
+        var write = writeAt(cell);
         built.put(cell, write.applied().orElse(write.target()));
         surveyed.put(cell, column.original(cell.y()));
       } else {
@@ -1144,8 +1164,8 @@ final class SolveHistory {
     if (rules.claim(cell.x(), cell.y(), cell.z()).isPresent()) {
       return true;
     }
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    var previous = column.writes().get(cell.y());
+    var column = columnOf(cell);
+    var previous = writeAt(cell);
     var original = column.original(cell.y());
     var captured = asRecorded(rules, cell, original, capturedState(cell), previous);
     if (Ground.air(previous.target().block()) && rules.isNatural(original.block())) {
@@ -1220,8 +1240,7 @@ final class SolveHistory {
     if (writes == null || !writes.contains(cell.y())) {
       return Optional.empty();
     }
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
-    return Optional.of(column.writes().get(cell.y()).target());
+    return Optional.of(writeAt(cell).target());
   }
 
   /// Verifies the captured state of a cell against the accepted history, changing nothing.
@@ -1282,7 +1301,7 @@ final class SolveHistory {
       if (!needsGuard(survey, cell, captured, ordinary) || placementCells.contains(cell)) continue;
       if (previous != null
           && survey.claim(cell.x(), cell.y(), cell.z()).isEmpty()
-          && !captured.equals(column.original(cell.y()))
+          && !captured.equals(Objects.requireNonNull(column).original(cell.y()))
           && matchesFormerPlanting(cell, captured, previous)) {
         sourceGuards.add(new SourceGuard(cell, captured));
       } else {
@@ -1295,11 +1314,11 @@ final class SolveHistory {
   /// [#matchesFormerPlanting]. Where the payload cannot be read, a stop on a tree that it could
   /// have named says how to get it back: a tree of the recorded block, or the pending removal of
   /// one. Every other write stops on a tree with a payload that can be read too.
-  private void guardCut(Ground survey, Cell cell, BlockState captured, Write previous) {
+  private void guardCut(Ground survey, Cell cell, BlockState captured, @Nullable Write previous) {
     try {
       guardRecorded(survey, cell, captured, CLEAR);
     } catch (Refusal refused) {
-      var original = acceptedOriginals.columns.get(key(cell.x(), cell.z())).original(cell.y());
+      var original = columnOf(cell).original(cell.y());
       boolean undecided =
           lostEvidence
               && previous != null
@@ -1315,7 +1334,9 @@ final class SolveHistory {
   /// since its recorded target can leave out what the plan adds.
   private boolean standsAsPlanted(Cell cell, BlockState captured, Write previous) {
     var block = previous.target().block();
-    if (!captured.block().equals(block) || !acceptedSolution.placesPlanting(cell, block)) {
+    // Both callers ask only with an accepted solution.
+    if (!captured.block().equals(block)
+        || !Objects.requireNonNull(acceptedSolution).placesPlanting(cell, block)) {
       return false;
     }
     var planted =
@@ -1330,7 +1351,7 @@ final class SolveHistory {
   private boolean awaitsRemoval(Cell cell, BlockState captured, Write previous) {
     return CLEAR.equals(previous.target())
         && captured.equals(previous.witnessed())
-        && acceptedSolution.removesPlanting(cell, captured);
+        && Objects.requireNonNull(acceptedSolution).removesPlanting(cell, captured);
   }
 
   /// Whether a cut may take what stands here as this element's former planting. A planting that
@@ -1380,7 +1401,7 @@ final class SolveHistory {
     if (previous == null) {
       return false;
     }
-    var original = acceptedOriginals.columns.get(key(cell.x(), cell.z())).original(cell.y());
+    var original = columnOf(cell).original(cell.y());
     return acceptedSolution != null
             && (standsAsPlanted(cell, standing, previous)
                 || awaitsRemoval(cell, standing, previous))
@@ -1520,7 +1541,7 @@ final class SolveHistory {
 
   /// Collects the source guard that a recorded write needs, if any.
   private void guardRecorded(Ground survey, Cell cell, BlockState captured, BlockState target) {
-    var column = acceptedOriginals.columns.get(key(cell.x(), cell.z()));
+    var column = columnOf(cell);
     requireGuard(survey, cell, column.original(cell.y()), captured, target)
         .ifPresent(sourceGuards::add);
   }
@@ -1709,7 +1730,7 @@ final class SolveHistory {
   }
 
   /// Whether this solve writes the cell, or leaves the ground that fills its owed plant.
-  private boolean isLeftAlone(Set<Integer> currentWrites, Cell cell) {
+  private boolean isLeftAlone(@Nullable Set<Integer> currentWrites, Cell cell) {
     return filled.contains(cell) || currentWrites != null && currentWrites.contains(cell.y());
   }
 
@@ -1762,8 +1783,9 @@ final class SolveHistory {
     var currentWrites = currentWriteYByColumn.computeIfAbsent(columnKey, _ -> new HashSet<>());
     var previous = column.writes().get(y);
     if (!currentWrites.add(y)) {
-      column.writes().put(y, new Write(target, previous.witnessed()));
-      return previous.witnessed();
+      var again = Objects.requireNonNull(previous);
+      column.writes().put(y, new Write(target, again.witnessed()));
+      return again.witnessed();
     }
 
     rules.verifyPermission(x, y, z);
@@ -1811,7 +1833,8 @@ final class SolveHistory {
   /// structure found, which is the answer when history accounts for it, such as an earlier fill of
   /// this element. Otherwise the saved original means that the structure's block, still standing
   /// after its claim is gone, is reported as a change and not restored over.
-  private BlockState lastStood(HistoryRules rules, Cell cell, BlockState original, Write previous) {
+  private BlockState lastStood(
+      HistoryRules rules, Cell cell, BlockState original, @Nullable Write previous) {
     var found = rules.claim(cell.x(), cell.y(), cell.z()).orElseThrow().original();
     return isAccounted(rules, cell, original, found, previous) ? found : original;
   }
@@ -1832,7 +1855,7 @@ final class SolveHistory {
       }
       previous = captured;
     }
-    runs.add(new IntactGround.Run(rules.maxY(), previous));
+    runs.add(new IntactGround.Run(rules.maxY(), Objects.requireNonNull(previous)));
     return new IntactGround.Column(runs, new TreeMap<>());
   }
 
@@ -1852,7 +1875,7 @@ final class SolveHistory {
     // A state may come without its half, so only another block or the same half again shows that
     // the plant is not whole.
     var there = originalState(rules, other);
-    var half = original.properties().get("half");
+    var half = Objects.requireNonNull(original.properties().get("half"));
     boolean isWhole =
         there.block().equals(original.block()) && !half.equals(there.properties().get("half"));
     return isWhole ? original : CLEAR;
@@ -1893,7 +1916,7 @@ final class SolveHistory {
       int z,
       BlockState original,
       BlockState captured,
-      Write previous) {
+      @Nullable Write previous) {
     verifyRestorable(x, y, z, original);
     var cell = Cell.fromWorldCoordinates(x, y, z);
     if (rules.claim(x, y, z).isPresent()
@@ -1929,7 +1952,11 @@ final class SolveHistory {
   /// Whether the captured state is one that history records, ground over an owed plant, or cover
   /// that [#isNewCover] accepts.
   private boolean isAccounted(
-      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+      HistoryRules rules,
+      Cell cell,
+      BlockState original,
+      BlockState captured,
+      @Nullable Write previous) {
     return isRecorded(rules, cell, original, captured, previous)
         || filled.contains(cell)
         || isNewCover(rules, cell, original, captured, previous)
@@ -1942,7 +1969,11 @@ final class SolveHistory {
   /// picked again, while one that is forgotten is lost. This is about any record, an earthwork's
   /// included, and does not ask for the mark of [#owe].
   private static boolean keepsRecordWhileEmpty(
-      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+      HistoryRules rules,
+      Cell cell,
+      BlockState original,
+      BlockState captured,
+      @Nullable Write previous) {
     if (previous == null
         || !Ground.air(captured.block())
         || rules.claim(cell.x(), cell.y(), cell.z()).isPresent()) {
@@ -1967,7 +1998,11 @@ final class SolveHistory {
   /// Whether the captured state is the original, or what an accepted write of this element or the
   /// game after it left there, such as the dirt that covered grass turns to.
   private boolean isRecorded(
-      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+      HistoryRules rules,
+      Cell cell,
+      BlockState original,
+      BlockState captured,
+      @Nullable Write previous) {
     return isOriginal(rules, original, captured)
         || matchesAcceptedWrite(cell, captured, original, previous)
         || matchesSettledWrite(rules, captured, previous)
@@ -1981,7 +2016,11 @@ final class SolveHistory {
   /// Where the first ground was a plant or part of a tree, it also takes snow on the first ground,
   /// which can fall there before that is put back.
   private boolean isNewCover(
-      HistoryRules rules, Cell cell, BlockState original, BlockState captured, Write previous) {
+      HistoryRules rules,
+      Cell cell,
+      BlockState original,
+      BlockState captured,
+      @Nullable Write previous) {
     if (previous == null) {
       return recordedBare(cell) && GroundCover.stands(captured.block());
     }
@@ -2023,7 +2062,7 @@ final class SolveHistory {
   /// The witness counts too, since a neighbor can change the old block before the accepted write is
   /// applied.
   private static boolean matchesSettledWrite(
-      HistoryRules rules, BlockState captured, Write previous) {
+      HistoryRules rules, BlockState captured, @Nullable Write previous) {
     return previous != null
         && (rules.isSettledForm(previous.target(), captured)
             || rules.isSettledForm(previous.witnessed(), captured));
@@ -2045,7 +2084,7 @@ final class SolveHistory {
   /// A witness and a saved prediction match exactly. Only writes without a prediction fall back to
   /// their paired planting or fixed bare-target rules.
   private boolean matchesAcceptedWrite(
-      Cell cell, BlockState captured, BlockState original, Write previous) {
+      Cell cell, BlockState captured, BlockState original, @Nullable Write previous) {
     if (previous == null) return false;
     if (captured.equals(previous.witnessed())) return true;
     var applied = acceptedAppliedState(cell, previous);
@@ -2071,7 +2110,7 @@ final class SolveHistory {
         .orElseGet(() -> acceptedPlantings.appliedState(cell.x(), cell.y(), cell.z()));
   }
 
-  private static String describeAlternatives(BlockState original, Write previous) {
+  private static String describeAlternatives(BlockState original, @Nullable Write previous) {
     String alternatives = "original " + describe(original);
     if (previous == null) return alternatives;
     var applied = previous.applied().orElse(previous.target());

@@ -11,12 +11,14 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Collects captured vegetation, then partitions it once into trunks and their assigned crowns.
 final class Forest {
@@ -34,10 +36,10 @@ final class Forest {
     String read(int x, int y, int z);
 
     /// The block ID at a cell, or null where the capture misses it.
-    String peek(int x, int y, int z);
+    @Nullable String peek(int x, int y, int z);
 
     /// What stands at a cell, a caller's own block included, or null where the capture misses it.
-    default String present(int x, int y, int z) {
+    default @Nullable String present(int x, int y, int z) {
       return peek(x, y, z);
     }
 
@@ -105,6 +107,10 @@ final class Forest {
     /// The lowest log by Y, with ties ordered by signed x then z.
     ForestCell root;
 
+    private Tree(ForestCell root) {
+      this.root = root;
+    }
+
     boolean incomplete;
     boolean containsData;
     private final Set<String> missingSides = new LinkedHashSet<>();
@@ -115,7 +121,7 @@ final class Forest {
     /// Whether this tree is what was added against a felled one.
     private boolean isAddition;
 
-    private List<ForestCell> cells;
+    private @Nullable List<ForestCell> cells;
 
     /// The trunk alone, without the crown.
     List<ForestCell> logs() {
@@ -124,7 +130,7 @@ final class Forest {
 
     /// The read-only trunk followed by crown, available after partitioning.
     List<ForestCell> cells() {
-      return cells;
+      return Objects.requireNonNull(cells);
     }
   }
 
@@ -168,7 +174,8 @@ final class Forest {
 
   /// The leaves within the support distance of a cell, counted through leaves. A change at the cell
   /// can take the hold from no other leaf. `blocks` is that of [#support].
-  static List<ForestCell> leavesAround(ForestCell cell, Function<ForestCell, String> blocks) {
+  static List<ForestCell> leavesAround(
+      ForestCell cell, Function<ForestCell, @Nullable String> blocks) {
     var found = new ArrayList<ForestCell>();
     var seen = new HashSet<>(List.of(cell));
     var frontier = List.of(cell);
@@ -193,7 +200,7 @@ final class Forest {
   /// gives the block ID that stands at a cell, or null where the capture misses it. A miss says
   /// nothing about a log there, so a leaf that no captured log holds may still be held where
   /// [Support#missed] names a cell.
-  static Support support(ForestCell leaf, Function<ForestCell, String> blocks) {
+  static Support support(ForestCell leaf, Function<ForestCell, @Nullable String> blocks) {
     var frontier = new ArrayDeque<>(List.of(leaf));
     var seen = new HashSet<>(List.of(leaf));
     ForestCell missed = null;
@@ -282,14 +289,12 @@ final class Forest {
   /// Moves logs of a tree into a tree of their own, next in the order, and returns it. A tree that
   /// keeps no log goes.
   Tree part(Tree tree, Set<ForestCell> logs) {
-    var apart = new Tree();
-    for (ForestCell log : tree.logs) {
-      if (logs.contains(log)) {
-        apart.logs.add(log);
-        treeByCell.put(log, apart);
-      }
+    var moved = tree.logs.stream().filter(logs::contains).toList();
+    var apart = new Tree(lowest(moved));
+    for (ForestCell log : moved) {
+      apart.logs.add(log);
+      treeByCell.put(log, apart);
     }
-    apart.root = lowest(apart.logs);
     trees.add(trees.indexOf(tree) + 1, apart);
 
     tree.logs.removeAll(logs);
@@ -325,8 +330,7 @@ final class Forest {
 
   /// Floods face-connected logs of the same species to find the lowest root log.
   private Tree collectTrunk(ForestCell seed, String species) {
-    var tree = new Tree();
-    tree.root = seed;
+    var tree = new Tree(seed);
     tree.logs.add(seed);
     treeByCell.put(seed, tree);
 
@@ -365,7 +369,8 @@ final class Forest {
 
     while (!frontier.isEmpty()) {
       ForestCell cell = frontier.remove();
-      Tree tree = treeByCell.get(cell);
+      // Every cell on the frontier has its tree already.
+      Tree tree = Objects.requireNonNull(treeByCell.get(cell));
       for (int direction = 0; direction < FACE_NEIGHBOURS; direction++) {
         ForestCell neighbour = cell.step(direction);
         String block = capturedVegetation.get(neighbour);
@@ -403,10 +408,10 @@ final class Forest {
   /// Why a tree cannot be felled, or null. Only the cells that would go are judged, not the leaves
   /// in `supported`, which stay. A tree that has to be felled is measured from the columns that it
   /// obstructs, and one that is felled by choice, which has none, from its root.
-  static String refusalToFell(
+  static @Nullable String refusalToFell(
       Tree tree,
       Set<ForestCell> supported,
-      Set<Long> obstructionColumns,
+      @Nullable Set<Long> obstructionColumns,
       Predicate<ForestCell> untouchable,
       Wording wording) {
     if (tree.incomplete) {
@@ -460,7 +465,7 @@ final class Forest {
   /// A mandatory felling is justified only near the work it obstructs. Optional clearing has no
   /// obstruction to anchor that limit, so it must stay within reach of the root.
   private static long excessReach(
-      ForestCell position, ForestCell root, Set<Long> obstructionColumns) {
+      ForestCell position, ForestCell root, @Nullable Set<Long> obstructionColumns) {
     if (obstructionColumns == null) {
       return columnDistance(position, root.x(), root.z());
     }
@@ -499,7 +504,8 @@ final class Forest {
   /// the choice must not depend on the order of a set. `blocks` gives the block ID that a path
   /// meets at a cell, or null. Empty for a cell that holds no leaf, and where no such tree has a
   /// log within six steps.
-  Optional<Tree> holderOf(ForestCell leaf, Set<Tree> removed, Function<ForestCell, String> blocks) {
+  Optional<Tree> holderOf(
+      ForestCell leaf, Set<Tree> removed, Function<ForestCell, @Nullable String> blocks) {
     String start = blocks.apply(leaf);
     if (start == null || !leaf(start)) {
       return Optional.empty();
@@ -514,7 +520,9 @@ final class Forest {
           ForestCell next = from.step(direction);
           Tree tree = treeByCell.get(next);
           String block = blocks.apply(next);
-          if (tree != null && log(capturedVegetation.get(next)) && !removed.contains(tree)) {
+          if (tree != null
+              && log(Objects.requireNonNull(capturedVegetation.get(next)))
+              && !removed.contains(tree)) {
             holders.put(tree.root, tree);
           } else if (block != null && leaf(block) && seen.add(next)) {
             frontier.add(next);
@@ -541,7 +549,8 @@ final class Forest {
   ///
   /// An assigned crown limits traversal to that tree's leaves; `null` permits any captured leaf for
   /// clearance, since a different retained trunk can support it.
-  private Set<ForestCell> supportedLeaves(ArrayDeque<ForestCell> frontier, Tree assignedCrown) {
+  private Set<ForestCell> supportedLeaves(
+      ArrayDeque<ForestCell> frontier, @Nullable Tree assignedCrown) {
     var supported = new HashSet<ForestCell>();
 
     for (int step = 0; step < LEAF_SUPPORT_DISTANCE; step++) {

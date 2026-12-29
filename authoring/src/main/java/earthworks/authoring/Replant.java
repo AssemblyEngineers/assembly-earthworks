@@ -19,6 +19,7 @@ import org.assemblyengine.extension.api.Member;
 import org.assemblyengine.extension.api.Rational;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// Samples intact columns, including empty ones, to match vegetation density.
 final class Replant {
@@ -37,7 +38,7 @@ final class Replant {
   private final Rational maxPlantingSlope;
 
   /// Null uses unchanged nearby dry columns. An explicit box may be outside the work areas.
-  private final Box explicitDonorBox;
+  private final @Nullable Box explicitDonorBox;
 
   /// Reads the planting grade limit and an optional alternative to nearby intact donor ground.
   Replant(Landscape landscape, Element element) {
@@ -87,7 +88,7 @@ final class Replant {
       var source = new Forest(surveyedGround);
       Map<String, List<Sample>> bySurface;
       try {
-        bySurface = explicitSamples(source);
+        bySurface = explicitSamples(explicitDonorBox, source);
       } catch (Refusal refused) {
         throw refused.at(surveyedGround.subject(PLANTING_SAMPLE));
       }
@@ -98,7 +99,7 @@ final class Replant {
   /// Selects an intact donor for the destination column and exposed substrate, or no sample.
   @FunctionalInterface
   private interface DonorSelection {
-    Sample sample(Layered row, String surface, long seed);
+    @Nullable Sample sample(Layered row, String surface, long seed);
   }
 
   /// Matches each gentle changed column to an intact sample on the same substrate.
@@ -136,11 +137,11 @@ final class Replant {
   /// Captures and partitions the explicit donor box before assigning samples by substrate.
   ///
   /// The box supplies its own substrate mix, including bare columns to preserve its density.
-  private Map<String, List<Sample>> explicitSamples(Forest source) {
+  private Map<String, List<Sample>> explicitSamples(Box donorBox, Forest source) {
     var samples = new ArrayList<Sample>();
-    for (long x = explicitDonorBox.min().x(); x <= explicitDonorBox.max().x(); x++) {
-      for (long z = explicitDonorBox.min().z(); z <= explicitDonorBox.max().z(); z++) {
-        var sample = captureSourceColumn(source, (int) x, (int) z);
+    for (long x = donorBox.min().x(); x <= donorBox.max().x(); x++) {
+      for (long z = donorBox.min().z(); z <= donorBox.max().z(); z++) {
+        var sample = captureSourceColumn(donorBox, source, (int) x, (int) z);
         if (sample != null) {
           samples.add(sample);
         }
@@ -159,9 +160,9 @@ final class Replant {
   }
 
   /// Captures all donor vegetation but uses only the highest natural block as the substrate.
-  private Sample captureSourceColumn(Forest source, int x, int z) {
+  private @Nullable Sample captureSourceColumn(Box donorBox, Forest source, int x, int z) {
     Sample sample = null;
-    for (long y = explicitDonorBox.max().y(); y >= explicitDonorBox.min().y(); y--) {
+    for (long y = donorBox.max().y(); y >= donorBox.min().y(); y--) {
       String block = surveyedGround.read(x, (int) y, z);
       source.capture(x, (int) y, z, block);
       if (sample == null && surveyedGround.natural.contains(block)) {
@@ -185,7 +186,8 @@ final class Replant {
   /// Uses deterministic reservoir sampling over the local cardinal-radius donor window.
   ///
   /// Signed x/z iteration and a seed derived from the destination column keep resampling stable.
-  private Sample sampleNearby(Map<Long, Sample> samples, Layered row, String surface, long seed) {
+  private @Nullable Sample sampleNearby(
+      Map<Long, Sample> samples, Layered row, String surface, long seed) {
     int count = 0;
     Sample donor = null;
     for (int offsetX = -SAMPLE_RADIUS; offsetX <= SAMPLE_RADIUS; offsetX++) {
@@ -208,7 +210,7 @@ final class Replant {
     return donor;
   }
 
-  private static Sample sampleSurface(
+  private static @Nullable Sample sampleSurface(
       Map<String, List<Sample>> bySurface, String surface, long seed) {
     List<Sample> matching = bySurface.get(surface);
     return matching == null

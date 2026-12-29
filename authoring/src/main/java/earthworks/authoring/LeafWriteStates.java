@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.extension.api.space.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /// Predicts the required Vanilla pack's leaf distance for this earthwork's combined edits.
 ///
@@ -111,7 +113,7 @@ final class LeafWriteStates {
         var cell = frontier.remove();
         for (int direction = 0; direction < Forest.FACE_NEIGHBOURS; direction++) {
           var adjacent = adjacent(cell, direction);
-          if (nearbyLeaves.remove(adjacent)) {
+          if (adjacent != null && nearbyLeaves.remove(adjacent)) {
             distances.put(adjacent, distance);
             frontier.add(adjacent);
           }
@@ -144,7 +146,7 @@ final class LeafWriteStates {
   }
 
   /// Coordinates outside the capture's integer address space cannot wrap into a path.
-  private static ForestCell adjacent(ForestCell cell, int direction) {
+  private static @Nullable ForestCell adjacent(ForestCell cell, int direction) {
     var next = cell.step(direction);
     long distance =
         Math.abs((long) next.x() - cell.x())
@@ -171,8 +173,10 @@ final class LeafWriteStates {
   /// Keep the target, witness and original even when Engine applies different leaf properties.
   private void recordAppliedStates(Map<ForestCell, Integer> distances) {
     for (var leaf : leavesToDerive) {
-      var writes = history.columns.get(Ground.key(leaf.x(), leaf.z())).writes();
-      var write = writes.get(leaf.y());
+      // Each of these leaves is a write of this solve, so its column and height are there.
+      var column = Objects.requireNonNull(history.columns.get(Ground.key(leaf.x(), leaf.z())));
+      var writes = column.writes();
+      var write = Objects.requireNonNull(writes.get(leaf.y()));
       int distance = distances.getOrDefault(leaf, UNSUPPORTED_DISTANCE);
       var applied = withDistance(write.target(), distance);
       writes.put(leaf.y(), write.withApplied(applied));

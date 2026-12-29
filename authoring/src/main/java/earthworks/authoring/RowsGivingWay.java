@@ -11,6 +11,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import org.assemblyengine.extension.api.Name;
+import org.jspecify.annotations.Nullable;
 
 /// The fitted rows that count as not given.
 ///
@@ -192,7 +193,7 @@ final class RowsGivingWay {
   }
 
   /// The stop for a column where two rows that did not give way state different heights.
-  Clash clashAt(int x, int z) {
+  @Nullable Clash clashAt(int x, int z) {
     return clashes.get(Ground.key(x, z));
   }
 

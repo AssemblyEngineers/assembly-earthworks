@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -27,6 +28,7 @@ import org.assemblyengine.extension.api.Name;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// The original ground under a dependent's structure, kept in the dependent's own store, so that a
 /// moved or redrawn structure gives back what it covered and replaces only natural ground and its
@@ -433,7 +435,8 @@ public final class GroundHistory {
   /// leaves the other standing.
   private void verifyWholeBlocks(SourceGuard guard, Map<Cell, BlockState> planned) {
     var at = cellAt(guard.cell());
-    var target = planned.get(at);
+    // recordWrites planned a state for every guard, which it made from a write.
+    var target = Objects.requireNonNull(planned.get(at));
     if (isLoneHalf(at, target, planned)) {
       throw new Refusal(
               "The structure would place half of "
@@ -702,7 +705,7 @@ public final class GroundHistory {
   /// Whether a log at a cell holds a leaf now that air there would leave with none.
   private boolean strandsLeaves(
       ForestCell at, Map<Cell, BlockState> planned, Map<Cell, BlockState> emptied) {
-    Function<ForestCell, String> after = next -> standing(next, emptied);
+    Function<ForestCell, @Nullable String> after = next -> standing(next, emptied);
     return Forest.leavesAround(at, after).stream()
         .filter(leaf -> !planned.containsKey(new Cell(leaf.x(), leaf.z(), leaf.y())))
         .anyMatch(leaf -> isHeldNow(leaf) && !Forest.support(leaf, after).isHeld());
@@ -755,7 +758,7 @@ public final class GroundHistory {
 
   /// The block at a cell once the plan is written, or null where the capture misses it. A read of
   /// the capture is an input of the solve, so the solution goes stale when a log there goes.
-  private String standing(ForestCell at, Map<Cell, BlockState> planned) {
+  private @Nullable String standing(ForestCell at, Map<Cell, BlockState> planned) {
     var cell = new Cell(at.x(), at.z(), at.y());
     var target = planned.get(cell);
     if (target != null) {

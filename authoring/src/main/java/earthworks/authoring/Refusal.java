@@ -1,11 +1,13 @@
 package earthworks.authoring;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.authoring.api.Stop;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.authoring.api.Stopped;
 import org.assemblyengine.extension.api.space.Box;
+import org.jspecify.annotations.Nullable;
 
 /// A design or survey failure paired with the terrain that caused it.
 ///
@@ -14,7 +16,7 @@ import org.assemblyengine.extension.api.space.Box;
 public final class Refusal extends RuntimeException {
   private static final long serialVersionUID = 1L;
   final transient Box box;
-  private transient StopSubject subject;
+  private transient @Nullable StopSubject subject;
 
   /// A refusal that names no member yet.
   ///
@@ -47,8 +49,13 @@ public final class Refusal extends RuntimeException {
     return rewritten;
   }
 
+  /// The message, which the constructor took as the reason.
+  private String reason() {
+    return Objects.requireNonNull(getMessage());
+  }
+
   Stop stop() {
-    return new Stop(getMessage(), box, Optional.ofNullable(subject));
+    return new Stop(reason(), box, Optional.ofNullable(subject));
   }
 
   /// The outcome of a solve that ends on this refusal: its reason, with one stop at its box and at
@@ -56,6 +63,6 @@ public final class Refusal extends RuntimeException {
   ///
   /// @return the stopped outcome
   public Stopped stopped() {
-    return new Stopped(getMessage(), List.of(stop()));
+    return new Stopped(reason(), List.of(stop()));
   }
 }

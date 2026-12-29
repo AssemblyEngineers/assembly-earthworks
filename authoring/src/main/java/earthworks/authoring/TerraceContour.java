@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import org.assemblyengine.authoring.api.StopSubject;
 import org.assemblyengine.extension.api.Name;
+import org.jspecify.annotations.Nullable;
 
 /// Matches a drawn replacement to the traced boundary between two adjacent terrace bands.
 ///
@@ -150,6 +151,9 @@ final class TerraceContour {
       }
     }
 
+    if (start == null) {
+      return false;
+    }
     CrestFace face = start;
     for (long walked = 1; walked <= faceCount; walked++) {
       face = following(face);
@@ -168,7 +172,7 @@ final class TerraceContour {
 
   /// Follows the face at its forward corner with the upper band still on the right. An end or a
   /// junction with four separating faces has no unique continuation.
-  private CrestFace following(CrestFace face) {
+  private @Nullable CrestFace following(CrestFace face) {
     int forward = FORWARD_BY_DOWNHILL[face.downhill()];
     int lower = terrace.neighbour(face.upperColumn(), face.downhill());
     int upperAhead = terrace.neighbour(face.upperColumn(), forward);
