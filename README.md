@@ -1863,6 +1863,12 @@ solve inherited. An older Engine finds every such file invalid (`AE3005`) and le
 earthwork out of a plan, so keep a backup of the solved files from before the update. To return,
 restore them as above, whichever form they had.
 
+That no longer works once a rollback has taken back ground that the game had turned, such as
+grass that became dirt under a build. An older Engine then refuses the whole site with `AE6008`
+("a cell's expect is not the write of its cell"). The site is fine and needs the newer `ae`.
+Don't delete the receipt or put back an older `receipts` folder, since the receipts say what
+the world holds.
+
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them
 from a checkpoint that includes the accepted pair. The automatic checkpoint before
