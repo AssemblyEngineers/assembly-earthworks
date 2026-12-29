@@ -50,6 +50,11 @@ The three production projects keep their source and tests in `src/main/java` and
 | `authoring/` | Survey and propose a solution with its saved ground | Authoring and Extension |
 | `studio/` | Contribute drawing tools, Inspector controls, overlays and sections | Studio |
 
+Compiling the main source of the three projects also runs
+[NullAway](https://github.com/uber/NullAway). Values in the Earthworks packages and the Engine APIs
+are non-null unless marked with JSpecify's `@Nullable`, and the build fails where null can reach
+one that isn't marked. The Studio API isn't held to this, and tests aren't checked.
+
 The host supplies the APIs. `build/libs/earthworks.jar` contains the engine classes,
 [`component.json`](component.json), and the nested `META-INF/assembly/authoring.jar`
 and `META-INF/assembly/studio.jar` in reproducible order.
