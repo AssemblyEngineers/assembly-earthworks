@@ -101,13 +101,12 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
         new ExtensionSession(
             site,
             temporary.resolve("studio"),
-            this,
             (component, _) -> component.equals(COMPONENT),
             this::report,
             this::report);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      session.start();
+      session.start(this);
     });
     session.ready().get(10, TimeUnit.SECONDS);
   }
