@@ -37,6 +37,9 @@ public final class EarthworksStudio implements StudioModule {
   @SuppressWarnings("NullAway.Init")
   private SolveStops stops;
 
+  @SuppressWarnings("NullAway.Init")
+  private LevelReach levelReach;
+
   private @Nullable Registration detailsSection;
   // Null when the selection is not one element of a local design file.
   private @Nullable SelectionRead current;
@@ -46,9 +49,6 @@ public final class EarthworksStudio implements StudioModule {
   private @Nullable Section line;
   private Workspace.@Nullable Element sectionElement;
   private String message = "";
-
-  @SuppressWarnings("NullAway.Init")
-  private LevelReach levelReach;
 
   private final Layer workLimit = new Layer("work-limit");
   private final Layer kept = new Layer("kept-areas");
