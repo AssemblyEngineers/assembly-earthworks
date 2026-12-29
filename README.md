@@ -1852,13 +1852,16 @@ each fitted element with its solved files, so where a fitted structure's solver 
 solving that structure again writes its files in the shorter form and leaves the earthwork stale
 until you solve it too. An older Engine finds a file in the shorter form invalid (`AE3005`) and
 does not solve over it. To return to one, also install the Earthworks version from before the
-update, since this one needs authoring API 0.2.10. Then restore from that time every solved file
+update, since this one needs authoring API 0.2.19. Then restore from that time every solved file
 that has the shorter form, a fitted structure's included, each with its saved ground, as
 [below](#when-a-saved-file-cannot-be-read).
 
 After the update to Engine `bea7cefe`, an earthwork that leaves out a member it could take
 from a `settings` block is stale (`AE3005`) until you run `ae solve --stale` and accept the
-result, which changes no block on an unchanged site.
+result, which changes no block on an unchanged site. Files solved there also record what the
+solve inherited. An older Engine finds every such file invalid (`AE3005`) and leaves the
+earthwork out of a plan, so keep a backup of the solved files from before the update. To return,
+restore them as above, whichever form they had.
 
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them
