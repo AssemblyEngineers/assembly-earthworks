@@ -6,6 +6,7 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// Owns Earthworks handles on the EDT. Children are acquired after their parents so reverse release
 /// order detaches callbacks before removing the contributions that supply them.
@@ -70,7 +71,7 @@ final class StudioLifetime implements Registration {
 
   /// Acquisition can return a handle after a callback has already retired its lease.
   private final class Lease implements Registration {
-    private Registration handle;
+    private @Nullable Registration handle;
     private boolean retired = closed;
 
     Lease() {

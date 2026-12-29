@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.zip.CRC32;
+import org.jspecify.annotations.Nullable;
 
 /// Heights recorded in a frozen solution. Exact vegetation and material writes are not earth
 /// volume. `content` fingerprints everything the solution writes (materials, faces and plants as
@@ -294,13 +295,13 @@ record FrozenSurface(List<Column> columns, long cut, long fill, String content, 
   }
 
   /// Checks cancellation before consuming either reader, including any proposed-only tail.
-  private static Column nextColumn(Iterator<Column> columns) {
+  private static @Nullable Column nextColumn(Iterator<Column> columns) {
     checkActive();
     return columns.hasNext() ? columns.next() : null;
   }
 
   /// A proposed-only column, or a change from cut to fill (or vice versa), has no prior overlap.
-  private static long addedCells(Column previous, Column current) {
+  private static long addedCells(@Nullable Column previous, Column current) {
     var prior =
         previous != null && previous.cutting() == current.cutting()
             ? previous.displacement()

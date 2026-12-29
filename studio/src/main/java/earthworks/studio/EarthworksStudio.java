@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -17,6 +18,7 @@ import org.assemblyengine.studio.api.StudioContext;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
+import org.jspecify.annotations.Nullable;
 
 /// Earthworks authoring and terrain review for one open Studio site. Only the host accepts edits.
 public final class EarthworksStudio implements StudioModule {
@@ -26,19 +28,28 @@ public final class EarthworksStudio implements StudioModule {
   private final StudioLifetime lifetime = new StudioLifetime();
   private List<String> drawingNotices = List.of();
   private final TerrainSection section = new TerrainSection();
-  private StudioContext context;
+  private @Nullable StudioContext context;
+
+  // start() sets these three before Studio can reach anything that reads them.
+  @SuppressWarnings("NullAway.Init")
   private EarthworkInspector inspector;
+
+  @SuppressWarnings("NullAway.Init")
   private SolveStops stops;
-  private Registration detailsSection;
+
+  private @Nullable Registration detailsSection;
   // Null when the selection is not one element of a local design file.
-  private SelectionRead current;
-  private FittedDrawing fittedDrawing;
-  private Projection displayed;
-  private SolvePreview reviewing;
-  private Section line;
-  private Workspace.Element sectionElement;
+  private @Nullable SelectionRead current;
+  private @Nullable FittedDrawing fittedDrawing;
+  private @Nullable Projection displayed;
+  private @Nullable SolvePreview reviewing;
+  private @Nullable Section line;
+  private Workspace.@Nullable Element sectionElement;
   private String message = "";
+
+  @SuppressWarnings("NullAway.Init")
   private LevelReach levelReach;
+
   private final Layer workLimit = new Layer("work-limit");
   private final Layer kept = new Layer("kept-areas");
   private final Layer shading = new Layer("cut-fill");
@@ -51,6 +62,11 @@ public final class EarthworksStudio implements StudioModule {
 
   EarthworksStudio(Consumer<String> clipboard) {
     this.clipboard = clipboard;
+  }
+
+  /// Studio supplies the context at start, and close releases it.
+  private StudioContext context() {
+    return Objects.requireNonNull(context);
   }
 
   /// The two drawn cell centres delimit a view-only section.
@@ -70,7 +86,7 @@ public final class EarthworksStudio implements StudioModule {
     context = supplied;
     try {
       registerContributions();
-      selectionChanged(context.selection().current());
+      selectionChanged(context().selection().current());
     } catch (RuntimeException | Error failure) {
       try {
         lifetime.closeAfterFailure(failure);
@@ -87,37 +103,41 @@ public final class EarthworksStudio implements StudioModule {
     var solve = solveAction();
     inspector =
         new EarthworkInspector(
-            context.controls(),
-            context.tokens(),
+            context().controls(),
+            context().tokens(),
             solve,
             this::showLegacyGround,
             this::openRollbackReceipt);
-    stops = new SolveStops(context);
+    stops = new SolveStops(context());
     lifetime.own(stops);
-    lifetime.own(context.checkpointStore(SelectedEarthwork.GROUND_DIRECTORY));
-    context.cellRoleNames(
-        Map.of(
-            Viewport.CellRole.WRITES, EarthworkOverlay.FILL_LABEL,
-            Viewport.CellRole.CLEARS, EarthworkOverlay.CUT_LABEL));
+    lifetime.own(context().checkpointStore(SelectedEarthwork.GROUND_DIRECTORY));
+    context()
+        .cellRoleNames(
+            Map.of(
+                Viewport.CellRole.WRITES, EarthworkOverlay.FILL_LABEL,
+                Viewport.CellRole.CLEARS, EarthworkOverlay.CUT_LABEL));
     lifetime.own(
-        context.inspector(
-            new Contributions.InspectorSection(
-                "solve-state", "Solve", inspector::stateLine, true)));
+        context()
+            .inspector(
+                new Contributions.InspectorSection(
+                    "solve-state", "Solve", inspector::stateLine, true)));
     lifetime.own(
-        context.inspector(
-            new Contributions.InspectorSection(
-                "solve-repair", "Solve details", inspector::repair, false, true)));
-    lifetime.own(context.profile("terrain-section", section));
-    levelReach = new LevelReach(context.background(), context::refreshActionAvailability, lifetime);
+        context()
+            .inspector(
+                new Contributions.InspectorSection(
+                    "solve-repair", "Solve details", inspector::repair, false, true)));
+    lifetime.own(context().profile("terrain-section", section));
+    levelReach =
+        new LevelReach(context().background(), context()::refreshActionAvailability, lifetime);
     lifetime.own(levelReach::close);
-    lifetime.own(context.levelRanges(levelReach));
+    lifetime.own(context().levelRanges(levelReach));
 
     registerCommands(solve);
-    for (var action : inspector.repairCommands()) lifetime.own(context.action(action));
+    for (var action : inspector.repairCommands()) lifetime.own(context().action(action));
 
-    lifetime.own(context.selection().listen(this::selectionChanged));
-    lifetime.own(context.siteFiles().listenDesignChanges(this::reload));
-    lifetime.own(context.tokens().listen(this::themeChanged));
+    lifetime.own(context().selection().listen(this::selectionChanged));
+    lifetime.own(context().siteFiles().listenDesignChanges(this::reload));
+    lifetime.own(context().tokens().listen(this::themeChanged));
   }
 
   /// The tool registrations provide palette actions; only Solve starts a job.
@@ -125,7 +145,7 @@ public final class EarthworksStudio implements StudioModule {
     var toolbar = new ArrayList<String>();
     for (var command : TerrainCommand.values()) {
       var tool = command.tool(() -> unavailable(command));
-      var registration = context.tool(tool);
+      var registration = context().tool(tool);
       lifetime.own(registration);
       if (command == TerrainCommand.SECTION) {
         lifetime.own(registration.listenFinished(this::sectionFinished));
@@ -135,7 +155,7 @@ public final class EarthworksStudio implements StudioModule {
       if (!command.paletteOnly()) toolbar.add(tool.actionId());
     }
 
-    lifetime.own(context.action(solve));
+    lifetime.own(context().action(solve));
     // Pad uses the host's existing Inspector member drawing flow, not a second worker tool.
     var pad =
         new Contributions.ShapeTool(
@@ -145,10 +165,10 @@ public final class EarthworksStudio implements StudioModule {
             "area",
             Set.of("earthwork"),
             "pads");
-    lifetime.own(context.shapeTool(pad));
+    lifetime.own(context().shapeTool(pad));
     toolbar.add(1, pad.id());
     toolbar.add(solve.id());
-    lifetime.own(context.toolbar(new Contributions.ToolbarGroup("tools", "Earthworks", toolbar)));
+    lifetime.own(context().toolbar(new Contributions.ToolbarGroup("tools", "Earthworks", toolbar)));
   }
 
   /// Reuse one action for the toolbar, palette and inspector.
@@ -182,7 +202,7 @@ public final class EarthworksStudio implements StudioModule {
   }
 
   /// The earthwork of the current selection, once its design has been read.
-  private SelectedEarthwork selected() {
+  private @Nullable SelectedEarthwork selected() {
     return current == null ? null : current.earthwork;
   }
 
@@ -218,11 +238,13 @@ public final class EarthworksStudio implements StudioModule {
 
   private void solve() {
     if (solveUnavailable().isEmpty()) {
-      var selected = current.earthwork;
+      // Solve is available only with a selected earthwork.
+      var read = Objects.requireNonNull(current);
+      var selected = Objects.requireNonNull(read.earthwork);
       stops.start(
           selected.name(),
           this::solveChanged,
-          new SolvePreview(current.address, selected, context.siteFiles()));
+          new SolvePreview(read.address, selected, context().siteFiles()));
     }
   }
 
@@ -233,7 +255,7 @@ public final class EarthworksStudio implements StudioModule {
     if (selected != null
         && !selected.legacyStore()
         && stops.current(false).status() == SolveStops.Status.UNAVAILABLE) {
-      current.checkLegacyGround(LegacyCheck.REFRESH);
+      Objects.requireNonNull(current).checkLegacyGround(LegacyCheck.REFRESH);
     }
   }
 
@@ -241,14 +263,14 @@ public final class EarthworksStudio implements StudioModule {
   private void showLegacyGround() {
     var read = current;
     if (read == null || read.earthwork == null || !read.matchesSelection()) return;
-    context.siteFiles().showLegacyStore();
+    context().siteFiles().showLegacyStore();
     read.checkLegacyGround(LegacyCheck.REFRESH);
   }
 
   private void openRollbackReceipt() {
     var selected = selected();
     if (selected != null && selected.legacyReceipt().orElse(null) instanceof SiteFiles.Applied)
-      current.checkLegacyGround(LegacyCheck.OPEN_RECEIPT);
+      Objects.requireNonNull(current).checkLegacyGround(LegacyCheck.OPEN_RECEIPT);
   }
 
   /// The host already applied the append and may have invalidated the selection read. Retain the
@@ -257,7 +279,7 @@ public final class EarthworksStudio implements StudioModule {
     if (fittedDrawing == null) return;
     fittedDrawing
         .joinedEdit(command, finished)
-        .ifPresent(proposal -> context.proposedEdits().oneUndoStep(command.id, proposal));
+        .ifPresent(proposal -> context().proposedEdits().oneUndoStep(command.id, proposal));
   }
 
   private void sectionFinished(Viewport.Finished finished) {
@@ -267,7 +289,7 @@ public final class EarthworksStudio implements StudioModule {
     var points = finished.points();
     line = new Section(cell(points.getFirst()), cell(points.getLast()));
     sectionElement = elements.getFirst();
-    context.showProfile();
+    context().showProfile();
     if (displayed != null) showSection();
   }
 
@@ -304,7 +326,7 @@ public final class EarthworksStudio implements StudioModule {
     kept.show(EMPTY);
     message = "";
 
-    var elements = context.selection().current().elements();
+    var elements = context().selection().current().elements();
     if (elements.size() != 1 || elements.getFirst().file().isEmpty()) {
       render();
       return;
@@ -332,10 +354,10 @@ public final class EarthworksStudio implements StudioModule {
     // Why the design tools cannot use this selection yet; empty once the design has been read.
     private Optional<String> designIssue =
         Optional.of("Wait for Studio to read the selected design file.");
-    private SelectedEarthwork earthwork;
-    private Projection saved;
-    private Registration legacyReading;
-    private Registration sectionReading;
+    private @Nullable SelectedEarthwork earthwork;
+    private @Nullable Projection saved;
+    private @Nullable Registration legacyReading;
+    private @Nullable Registration sectionReading;
 
     private SelectionRead(ElementAddress address) {
       this.address = address;
@@ -343,9 +365,9 @@ public final class EarthworksStudio implements StudioModule {
 
     /// Text this module cannot interpret leaves nothing to show; the engine reports the syntax.
     private void readDesign(Workspace.Element element) {
-      SiteFiles files = context.siteFiles();
+      SiteFiles files = context().siteFiles();
       reads.submit(
-          context.background(),
+          context().background(),
           () -> SelectedEarthwork.read(files, address.file(), element),
           result -> {
             designIssue = Optional.empty();
@@ -389,9 +411,9 @@ public final class EarthworksStudio implements StudioModule {
       kept.show(keeps.orElse(EMPTY));
       publishTerrain();
       if (!lifetime.isOpen() || terrain.isEmpty()) return;
-      SiteFiles files = context.siteFiles();
+      SiteFiles files = context().siteFiles();
       reads.submit(
-          context.background(),
+          context().background(),
           () -> {
             byte[] solved = loaded.solvedBytes(files);
             var projection = project(loaded, solved).orElseThrow();
@@ -411,7 +433,7 @@ public final class EarthworksStudio implements StudioModule {
     /// Selection notifications can be delayed. A matching name in another file is another address.
     private boolean matchesSelection() {
       if (!lifetime.isOpen() || this != current) return false;
-      var elements = context.selection().current().elements();
+      var elements = context().selection().current().elements();
       if (elements.size() != 1) return false;
       var element = elements.getFirst();
       return address.element().equals(element.id())
@@ -427,10 +449,10 @@ public final class EarthworksStudio implements StudioModule {
         legacyReading.close();
       }
       String element = earthwork.name();
-      var files = context.siteFiles();
+      var files = context().siteFiles();
       legacyReading =
           reads.submit(
-              context.background(),
+              context().background(),
               () ->
                   files.legacyStorePresent()
                       ? Optional.of(files.appliedReceipt(element))
@@ -443,7 +465,8 @@ public final class EarthworksStudio implements StudioModule {
                   return;
                 }
                 var evidence = receipt.orElseThrow();
-                var verified = earthwork.withLegacyReceipt(evidence);
+                // The check began with an earthwork, and a selection never loses it.
+                var verified = Objects.requireNonNull(earthwork).withLegacyReceipt(evidence);
                 earthwork = verified;
                 render();
                 if (check == LegacyCheck.OPEN_RECEIPT
@@ -471,7 +494,7 @@ public final class EarthworksStudio implements StudioModule {
       if (!lifetime.isOpen()) return;
       sectionReading =
           reads.submit(
-              context.background(),
+              context().background(),
               () ->
                   TerrainSection.along(
                       shown.surface(), requested.first(), requested.last(), shown.terrain()),
@@ -534,7 +557,7 @@ public final class EarthworksStudio implements StudioModule {
     private final ElementAddress address;
     private final SelectedEarthwork earthwork;
     private final SiteFiles files;
-    private Projection side;
+    private @Nullable Projection side;
     private boolean decided;
 
     private SolvePreview(ElementAddress address, SelectedEarthwork earthwork, SiteFiles files) {
@@ -561,7 +584,7 @@ public final class EarthworksStudio implements StudioModule {
           chosen -> show(result, chosen == Jobs.PreviewSide.BEFORE ? before.orElse(null) : after));
     }
 
-    private void show(Jobs.ProposedData result, Projection projection) {
+    private void show(Jobs.ProposedData result, @Nullable Projection projection) {
       if (decided || !lifetime.isOpen() || !result.pending()) return;
       reviewing = this;
       side = projection;
@@ -591,10 +614,12 @@ public final class EarthworksStudio implements StudioModule {
   /// The Inspector and Profile follow the same selected revision as the world preview.
   private void publishTerrain() {
     var saved = current == null ? null : current.saved;
-    boolean comparing =
-        reviewing != null && selected() != null && reviewing.showsCurrentSelection();
-    var shown = comparing ? reviewing.side : saved;
-    shading.show(comparing || saved == null ? EMPTY : saved.overlay());
+    var compared =
+        reviewing != null && selected() != null && reviewing.showsCurrentSelection()
+            ? reviewing
+            : null;
+    var shown = compared != null ? compared.side : saved;
+    shading.show(compared != null || saved == null ? EMPTY : saved.overlay());
     if (displayed != shown) {
       displayed = shown;
       message = "";
@@ -609,7 +634,7 @@ public final class EarthworksStudio implements StudioModule {
 
   /// A displayed surface always belongs to the current selection, which owns the trace.
   private void showSection() {
-    if (lifetime.isOpen() && current != null && displayed != null)
+    if (lifetime.isOpen() && current != null && displayed != null && line != null)
       current.traceSection(line, displayed);
   }
 
@@ -646,8 +671,8 @@ public final class EarthworksStudio implements StudioModule {
             List.copyOf(notices)));
     showDetailsSection(!notices.isEmpty());
     if (lifetime.isOpen()) {
-      context.publishSolveStatus(inspector.solveStatus());
-      context.refreshActionAvailability();
+      context().publishSolveStatus(inspector.solveStatus());
+      context().refreshActionAvailability();
     }
   }
 
@@ -656,9 +681,10 @@ public final class EarthworksStudio implements StudioModule {
     if (hasNotices && detailsSection == null) {
       detailsSection =
           lifetime.own(
-              context.inspector(
-                  new Contributions.InspectorSection(
-                      "details", "Earthworks details", inspector::panel)));
+              context()
+                  .inspector(
+                      new Contributions.InspectorSection(
+                          "details", "Earthworks details", inspector::panel)));
     } else if (!hasNotices && detailsSection != null) {
       var previous = detailsSection;
       detailsSection = null;
@@ -670,7 +696,7 @@ public final class EarthworksStudio implements StudioModule {
   private final class Layer {
     private final String id;
     private Viewport.Overlay snapshot = EMPTY;
-    private Registration registration;
+    private @Nullable Registration registration;
 
     Layer(String id) {
       this.id = id;
@@ -685,7 +711,7 @@ public final class EarthworksStudio implements StudioModule {
         previous.close();
       }
       if (!next.primitives().isEmpty() || !next.caption().isEmpty())
-        registration = lifetime.own(context.overlay(id, () -> next));
+        registration = lifetime.own(context().overlay(id, () -> next));
       snapshot = next;
     }
   }

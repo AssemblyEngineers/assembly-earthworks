@@ -11,6 +11,7 @@ import java.util.TreeMap;
 import java.util.function.IntFunction;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
+import org.jspecify.annotations.Nullable;
 
 /// Evaluates pad levels against the geometry and height evidence from an accepted survey.
 final class PadGrade {
@@ -21,8 +22,8 @@ final class PadGrade {
   private static final class Limits {
     final int[] low;
     final int[] high;
-    final String[] lowBy;
-    final String[] highBy;
+    final @Nullable String[] lowBy;
+    final @Nullable String[] highBy;
 
     Limits(int count) {
       low = new int[count];
@@ -36,7 +37,7 @@ final class PadGrade {
 
   /// Why a level fails: whoever holds the pad there, and whether the level is below what they allow
   /// (so the pad would have to rise) or above it.
-  private record Blocked(String by, boolean tooLow) {}
+  private record Blocked(@Nullable String by, boolean tooLow) {}
 
   /// Only a known candidate can witness the rounded surface and its writes.
   private enum CandidateEffect {
@@ -95,7 +96,7 @@ final class PadGrade {
     for (var entry : seedsByHeight.entrySet()) {
       work.reserve(survey.count(), 3);
       var distance = survey.distances(entry.getValue(), origin);
-      tighten(distance, entry.getKey(), limits, i -> survey.holder[origin[i]]);
+      tighten(distance, entry.getKey(), limits, i -> survey.holderOf(origin[i]));
     }
     return limits;
   }
@@ -168,7 +169,7 @@ final class PadGrade {
   /// The other pads as written, the columns they fix and at what level.
   private final class Others {
     final Limits limits = new Limits(survey.count());
-    final FixedHeight[] pins = new FixedHeight[survey.count()];
+    final @Nullable FixedHeight[] pins = new FixedHeight[survey.count()];
 
     Others(int skippedRow, GradeWork work) throws InterruptedException {
       for (int row = 0; row < design.pads().size(); row++) {
@@ -268,7 +269,7 @@ final class PadGrade {
   }
 
   /// The survey must cover both the pad and the areas its slopes can reach.
-  private Contributions.UncheckedLevel surveyCoverageGap(
+  private Contributions.@Nullable UncheckedLevel surveyCoverageGap(
       SurveyBox footprint, List<Integer> own, int[] distance, String areas, String pad)
       throws InterruptedException {
     if (areas.isEmpty())
@@ -369,9 +370,9 @@ final class PadGrade {
   private static final class TrialRange {
     private int lowest = Integer.MAX_VALUE;
     private int highest = Integer.MIN_VALUE;
-    private Blocked rise;
-    private Blocked sink;
-    private GradeProfiles.Failure profile;
+    private @Nullable Blocked rise;
+    private @Nullable Blocked sink;
+    private GradeProfiles.@Nullable Failure profile;
 
     boolean include(int level) {
       if (lowest <= highest && (long) level != (long) highest + 1) return false;
@@ -459,8 +460,8 @@ final class PadGrade {
   }
 
   /// An accepted level supplies a witness when a direct pin leaves only that one candidate.
-  private Contributions.ReachableLevels fixedLevel(List<Integer> own, Others others, int row)
-      throws InterruptedException {
+  private Contributions.@Nullable ReachableLevels fixedLevel(
+      List<Integer> own, Others others, int row) throws InterruptedException {
     FixedHeight fixed = null;
     for (int index = 0; index < own.size(); index++) {
       checkpoint(index);
@@ -473,12 +474,14 @@ final class PadGrade {
       }
       var held = heldHeight(i);
       if (held != null) {
-        if (disagree(fixed, held)) return conflicting(row, fixed.by(), held.by());
+        if (fixed != null && fixed.level() != held.level())
+          return conflicting(row, fixed.by(), held.by());
         fixed = held;
       }
       var other = others.pins[i];
       if (other != null) {
-        if (disagree(fixed, other)) return conflicting(row, fixed.by(), other.by());
+        if (fixed != null && fixed.level() != other.level())
+          return conflicting(row, fixed.by(), other.by());
         if (fixed == null) fixed = other;
       }
     }
@@ -488,14 +491,10 @@ final class PadGrade {
   }
 
   /// A pin can survive a shore blend only at intact height, where the blend moves it zero blocks.
-  private FixedHeight heldHeight(int column) {
-    if (survey.held(column)) return new FixedHeight(survey.intact(column), survey.holder[column]);
+  private @Nullable FixedHeight heldHeight(int column) {
+    if (survey.held(column)) return new FixedHeight(survey.intact(column), survey.holderOf(column));
     if (survey.blending[column]) return new FixedHeight(survey.intact(column), "the shore blend");
     return null;
-  }
-
-  private static boolean disagree(FixedHeight first, FixedHeight second) {
-    return first != null && first.level() != second.level();
   }
 
   private boolean isAcceptedTerracePin(int row, int column) {
@@ -544,7 +543,7 @@ final class PadGrade {
   }
 
   /// Returns the named shaping constraint when the surface or variable slope is not modelled.
-  private String unmodelled(String pad, int[] distance, List<Integer> own, Others others)
+  private @Nullable String unmodelled(String pad, int[] distance, List<Integer> own, Others others)
       throws InterruptedException {
     if (!design.otherFits().isEmpty())
       return pad
@@ -653,7 +652,7 @@ final class PadGrade {
   }
 
   /// Checks the pad's exact height first, then the joins its slopes can reach.
-  private Blocked blocked(int level, Search query, CandidateEffect effect)
+  private @Nullable Blocked blocked(int level, Search query, CandidateEffect effect)
       throws InterruptedException {
     var footprintBlock = blockedFootprint(level, query);
     if (footprintBlock != null) return footprintBlock;
@@ -671,7 +670,8 @@ final class PadGrade {
 
   /// Held ground constrains only pins and interventions. Opposing grades can round past each other
   /// by one block before the solver considers their envelopes unable to meet.
-  private Blocked blockedJoin(int level, Others others, CandidateEffect effect, int i, int run) {
+  private @Nullable Blocked blockedJoin(
+      int level, Others others, CandidateEffect effect, int i, int run) {
     var pins = pinBand(level, others, i, run);
     var band = gradeBand(pins, others, effect, i, run);
     if ((long) band.low() - band.high() <= 1) return null;
@@ -745,7 +745,7 @@ final class PadGrade {
   /// Round against frozen bounded neighbours so earlier ties cannot change later ones. A target
   /// beyond the writable band proves an out-of-bounds write. The caller uses the rounded surface
   /// only when every connected target passes.
-  private Blocked replaySurface(int level, Search query, TrialSurface surface)
+  private @Nullable Blocked replaySurface(int level, Search query, TrialSurface surface)
       throws InterruptedException {
     for (int i = 0; i < query.columns().length; i++) {
       checkpoint(i);
@@ -772,7 +772,7 @@ final class PadGrade {
     return pin != null ? pin : targetBand(level, query, column).clamp(survey.candidate(column));
   }
 
-  private Integer exactTarget(int level, Search query, int column) {
+  private @Nullable Integer exactTarget(int level, Search query, int column) {
     if (survey.held(column)) return survey.intact(column);
     if (query.distance()[column] == 0) return level;
     var pin = query.others().pins[column];
@@ -789,7 +789,7 @@ final class PadGrade {
   }
 
   /// Checks direct height constraints before considering slopes around the pad.
-  private Blocked blockedFootprint(int level, Search query) throws InterruptedException {
+  private @Nullable Blocked blockedFootprint(int level, Search query) throws InterruptedException {
     // The solver fixes a pad's columns exactly: held ground keeps its height, and a column
     // another pad fixes keeps that pad's level.
     for (int i = 0; i < query.own().size(); i++) {
@@ -845,7 +845,7 @@ final class PadGrade {
 
   /// "Pad 2's slopes can't reach Area 2's edge." when one thing holds the pad from both sides, or
   /// "Pad 2 can't meet both Pad 1 and Area 1's edge." when one holds it up and another down.
-  private static String holds(String pad, Blocked rise, Blocked sink) {
+  private static String holds(String pad, @Nullable Blocked rise, @Nullable Blocked sink) {
     String up = rise == null ? null : rise.by();
     String down = sink == null ? null : sink.by();
     if (up == null || down == null || up.equals(down)) {

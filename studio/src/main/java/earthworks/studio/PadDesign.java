@@ -5,6 +5,7 @@ import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /// The pad and terrain features from the effective design text. The accepted survey may be older.
 record PadDesign(
@@ -81,7 +82,7 @@ record PadDesign(
     }
   }
 
-  private static boolean changesShore(DesignFile.Value value) {
+  private static boolean changesShore(DesignFile.@Nullable Value value) {
     if (value == null) return false;
     return switch (value.word()) {
       case "hold" -> false;
@@ -99,7 +100,7 @@ record PadDesign(
         .toList();
   }
 
-  private static List<DesignFile.Value> items(DesignFile.Value value) {
+  private static List<DesignFile.Value> items(DesignFile.@Nullable Value value) {
     return value == null ? List.of() : value.items();
   }
 

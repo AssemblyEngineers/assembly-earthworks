@@ -7,11 +7,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import org.assemblyengine.studio.api.Jobs;
+import org.jspecify.annotations.Nullable;
 
 /// Indexes inclusive protection boxes for vertical queries at surveyed columns. The tree stores
 /// boxes and their enclosing bounds, so neither a wide footprint nor a deep box adds cells.
 final class GradeProtectionIndex {
-  private final Node root;
+  private final @Nullable Node root;
 
   GradeProtectionIndex(List<Jobs.Box> protections, int minY, int maxY) throws InterruptedException {
     var boxes = new ArrayList<SurveyBox>();
@@ -39,7 +40,7 @@ final class GradeProtectionIndex {
   }
 
   /// Clip before choosing an axis so spans and sums of endpoints fit in a long.
-  private static SurveyBox clip(Jobs.Box box, int minY, int maxY) {
+  private static @Nullable SurveyBox clip(Jobs.Box box, int minY, int maxY) {
     var min =
         new SurveyBox.Cell(
             Math.max(Integer.MIN_VALUE, box.min().x()),
@@ -108,10 +109,10 @@ final class GradeProtectionIndex {
   }
 
   /// Visit the better envelope first, then prune the other branch using any exact cell found.
-  private record Node(SurveyBox bounds, Node left, Node right) {
+  private record Node(SurveyBox bounds, @Nullable Node left, @Nullable Node right) {
     long first(int x, int z, long low, long high) {
       if (!intersects(x, z, low, high)) return Long.MAX_VALUE;
-      if (left == null) return Math.max(low, bounds.minimum().y());
+      if (left == null || right == null) return Math.max(low, bounds.minimum().y());
       var earlier = left.bounds.minimum().y() <= right.bounds.minimum().y() ? left : right;
       var later = earlier == left ? right : left;
       long found = earlier.first(x, z, low, high);
@@ -120,7 +121,7 @@ final class GradeProtectionIndex {
 
     long last(int x, int z, long low, long high) {
       if (!intersects(x, z, low, high)) return Long.MIN_VALUE;
-      if (left == null) return Math.min(high, bounds.maximum().y());
+      if (left == null || right == null) return Math.min(high, bounds.maximum().y());
       var later = left.bounds.maximum().y() >= right.bounds.maximum().y() ? left : right;
       var earlier = later == left ? right : left;
       long found = later.last(x, z, low, high);

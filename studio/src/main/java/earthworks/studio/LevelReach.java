@@ -4,11 +4,13 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.api.Background;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
+import org.jspecify.annotations.Nullable;
 
 /// Owns the picker callback on the EDT. A selection, survey or binding change invalidates both the
 /// cached answers and any work in flight.
@@ -19,10 +21,10 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private final LinkedHashMap<Query, SurveyBox> waiting = new LinkedHashMap<>();
   private final Map<Query, Contributions.ReachableLevels> answers = new HashMap<>();
   private Binding binding = Binding.UNKNOWN;
-  private Selection selection;
-  private SurveyedGround survey;
-  private PadGrade grade;
-  private Flight active;
+  private @Nullable Selection selection;
+  private @Nullable SurveyedGround survey;
+  private @Nullable PadGrade grade;
+  private @Nullable Flight active;
   private boolean loadingGround;
 
   LevelReach(Background background, Runnable refresh, StudioLifetime lifetime) {
@@ -56,7 +58,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   /// Identity also distinguishes consecutive requests for the same row and footprint.
   private static final class Flight {
     final Query query;
-    Registration work;
+    @Nullable Registration work;
 
     Flight(Query query) {
       this.query = query;
@@ -73,7 +75,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   }
 
   /// Publishes the ground from that same design read after the host delivers it on the EDT.
-  void ground(SurveyedGround next) {
+  void ground(@Nullable SurveyedGround next) {
     forgetCalculation();
     survey = next;
     loadingGround = false;
@@ -137,7 +139,8 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
       return Optional.empty();
     var query = new Query(address, footprint);
     useBinding(effectiveBinding);
-    var design = selection.design();
+    var chosen = Objects.requireNonNull(selection); // applies() has checked it.
+    var design = chosen.design();
     var box = design.flatMap(query::box);
     if (design.isPresent() && box.isEmpty()) return Optional.empty();
     if (binding.protections().isEmpty())
@@ -182,7 +185,9 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private void startNext() {
     if (active != null || waiting.isEmpty() || !lifetime.isOpen()) return;
     var next = waiting.pollFirstEntry();
-    calculate(next.getKey(), next.getValue(), selection.design().orElseThrow());
+    // Rows wait only under a selection, and forgetting it empties the queue.
+    var design = Objects.requireNonNull(selection).design().orElseThrow();
+    calculate(next.getKey(), next.getValue(), design);
   }
 
   private void useBinding(Binding effectiveBinding) {
@@ -205,7 +210,7 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
     return unchecked(
         PadGrade.padName(row)
             + " needs a ground survey. Solve "
-            + selection.element()
+            + Objects.requireNonNull(selection).element()
             + " to check its level.");
   }
 
@@ -214,10 +219,10 @@ final class LevelReach implements Contributions.LevelRanges, AutoCloseable {
   private void calculate(Query query, SurveyBox footprint, PadDesign design) {
     var flight = new Flight(query);
     active = flight;
-    var ground = survey;
+    var ground = Objects.requireNonNull(survey); // No row is queued without its ground.
     var prepared = grade;
     var effective = binding;
-    boolean current = selection.current();
+    boolean current = Objects.requireNonNull(selection).current();
     try {
       flight.work =
           lifetime.submit(

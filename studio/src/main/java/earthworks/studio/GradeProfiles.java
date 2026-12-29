@@ -5,6 +5,8 @@ import static earthworks.studio.GradeSurvey.EAST;
 import static earthworks.studio.GradeSurvey.SOUTH;
 import static earthworks.studio.GradeSurvey.checkpoint;
 
+import org.jspecify.annotations.Nullable;
+
 /// Checks the final rounded heights against the solver's cardinal runs and local shape rule. Only
 /// callers with the full graph and uniform rules for this component can replay the check.
 final class GradeProfiles {
@@ -32,7 +34,7 @@ final class GradeProfiles {
   }
 
   /// Each eastward and southward line starts once per work-area fragment or keep boundary.
-  Failure firstFailure(int[] heights, int[] columns) throws InterruptedException {
+  @Nullable Failure firstFailure(int[] heights, int[] columns) throws InterruptedException {
     for (int index = 0; index < columns.length; index++) {
       checkpoint(index);
       int i = columns[index];
@@ -46,7 +48,7 @@ final class GradeProfiles {
     return null;
   }
 
-  private Failure shapeFailure(int[] heights, int column) {
+  private @Nullable Failure shapeFailure(int[] heights, int column) {
     int low = Integer.MAX_VALUE;
     int high = Integer.MIN_VALUE;
     for (int direction = 0; direction < DIRECTIONS; direction++) {
@@ -63,7 +65,7 @@ final class GradeProfiles {
 
   /// The destination selects the rule. A changed ratio starts a new run at the preceding cell,
   /// which is the first origin whose solver check uses the new ratio.
-  private Failure profileFromStart(int[] heights, int start, int direction)
+  private @Nullable Failure profileFromStart(int[] heights, int start, int direction)
       throws InterruptedException {
     if (survey.profileNeighbour(start, direction ^ 1) >= 0) return null;
     int previous = start;
@@ -81,7 +83,7 @@ final class GradeProfiles {
         extremes.reset(heights[previous], station - 1);
         rule = next;
       }
-      if (!extremes.include(height, station, rule)) return cutting ? Failure.CUT : Failure.FILL;
+      if (!extremes.include(height, station, next)) return cutting ? Failure.CUT : Failure.FILL;
       previous = column;
     }
     return null;

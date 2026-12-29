@@ -35,6 +35,7 @@ import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.api.Controls;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Tokens;
+import org.jspecify.annotations.Nullable;
 
 /// Keeps the solve state and its counts together without hiding the Solve action.
 final class EarthworkInspector {
@@ -68,13 +69,13 @@ final class EarthworkInspector {
   private final Column stateLine = new Column();
   private final Column panel = new Column();
   private String countsDescription = "";
-  private Snapshot previous;
+  private @Nullable Snapshot previous;
   private Optional<SolveStatus> solveStatus = Optional.empty();
 
   /// One presentation snapshot: a saved or proposed projection may be unavailable.
   record Snapshot(
-      SelectedEarthwork selection,
-      FrozenSurface surface,
+      @Nullable SelectedEarthwork selection,
+      @Nullable FrozenSurface surface,
       Terrain terrain,
       Attempt attempt,
       String groundIssue,
@@ -282,7 +283,7 @@ final class EarthworkInspector {
               }
 
               @Override
-              public javax.accessibility.Accessible getAccessibleChild(int index) {
+              public javax.accessibility.@Nullable Accessible getAccessibleChild(int index) {
                 var children = showing();
                 return index >= 0 && index < children.size() ? children.get(index) : null;
               }
@@ -374,7 +375,7 @@ final class EarthworkInspector {
     boolean failed = status == Status.FAILED;
     var receipt = legacy ? legacyReceipt(view.selection()) : null;
     String headline =
-        legacy
+        receipt != null
             ? legacyHeadline(receipt)
             : failed ? failureHeadline(view.attempt().detail()) : view.groundIssue();
     String note = legacy ? LEGACY_GUIDANCE : "";
@@ -409,7 +410,7 @@ final class EarthworkInspector {
     repair.setVisible(view.selection() != null && !headline.isEmpty());
   }
 
-  static SiteFiles.AppliedReceipt legacyReceipt(SelectedEarthwork selection) {
+  static SiteFiles.AppliedReceipt legacyReceipt(@Nullable SelectedEarthwork selection) {
     return selection == null
         ? new SiteFiles.Unknown()
         : selection.legacyReceipt().orElseGet(SiteFiles.Unknown::new);
@@ -509,7 +510,7 @@ final class EarthworkInspector {
   }
 
   /// The swatch, label and tabular value keep their natural width even in a wide inspector.
-  private void updateVolumes(FrozenSurface surface, Terrain terrain) {
+  private void updateVolumes(@Nullable FrozenSurface surface, Terrain terrain) {
     volumes.removeAll();
     countsDescription = "";
     if (surface == null) return;

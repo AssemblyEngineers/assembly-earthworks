@@ -9,6 +9,7 @@ import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioContext;
+import org.jspecify.annotations.Nullable;
 
 /// Coordinates solve preview and local admission failures; Studio owns report stops.
 final class SolveStops implements Registration {
@@ -18,7 +19,7 @@ final class SolveStops implements Registration {
   private static final Attempt NONE = new Attempt(Status.NONE, "");
   private final Map<String, Attempt> attempts = new LinkedHashMap<>();
   private String selected = "";
-  private Run running;
+  private @Nullable Run running;
 
   /// The job may outlive its listeners until Studio finishes processing its last notification.
   private final class Run {
@@ -47,9 +48,9 @@ final class SolveStops implements Registration {
     FAILED(SolveStanding.FAILED),
     UNAVAILABLE(SolveStanding.UNAVAILABLE);
 
-    final SolveStanding standing;
+    final @Nullable SolveStanding standing;
 
-    Status(SolveStanding standing) {
+    Status(@Nullable SolveStanding standing) {
       this.standing = standing;
     }
 

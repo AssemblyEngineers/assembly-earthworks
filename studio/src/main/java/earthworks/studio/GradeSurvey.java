@@ -5,7 +5,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.assemblyengine.studio.api.Jobs;
+import org.jspecify.annotations.Nullable;
 
 /// The cardinal graph of surveyed columns in the current area union. Missing interior neighbours
 /// mark gaps in the evidence, even when they were edges of the saved survey.
@@ -22,7 +24,7 @@ final class GradeSurvey {
   private final int[] neighbours;
   private final boolean[] kept;
   final int[] missingArea;
-  final String[] holder;
+  final @Nullable String[] holder;
   final boolean[] blending;
   final int[] minimum;
   final int[] maximum;
@@ -105,6 +107,11 @@ final class GradeSurvey {
     return holder[column] != null;
   }
 
+  /// What holds a held column, as a refusal names it.
+  String holderOf(int column) {
+    return Objects.requireNonNull(holder[column]);
+  }
+
   int neighbour(int column, int direction) {
     return neighbours[column * DIRECTIONS + direction];
   }
@@ -135,7 +142,7 @@ final class GradeSurvey {
   }
 
   /// Cardinal distance and optional nearest seed, with -1 for columns a front cannot reach.
-  int[] distances(List<Integer> seeds, int[] origin) throws InterruptedException {
+  int[] distances(List<Integer> seeds, int @Nullable [] origin) throws InterruptedException {
     return flood(seeds, origin, Integer.MAX_VALUE);
   }
 
@@ -151,7 +158,7 @@ final class GradeSurvey {
   }
 
   /// Both grade and shore fronts use the same connectivity and leave survey gaps unbridged.
-  private int[] flood(List<Integer> seeds, int[] origin, long maximumRun)
+  private int[] flood(List<Integer> seeds, int @Nullable [] origin, long maximumRun)
       throws InterruptedException {
     int[] distance = new int[count()];
     Arrays.fill(distance, -1);
@@ -281,7 +288,7 @@ final class GradeSurvey {
 
   /// The solver checks area coverage before protection. Project over the union of area intervals in
   /// the column, including separated intervals, without crossing any vertical gaps.
-  private ProtectedColumn protectionAt(
+  private @Nullable ProtectedColumn protectionAt(
       List<SurveyBox> areas, GradeProtectionIndex index, int column) {
     int x = x(column);
     int z = z(column);

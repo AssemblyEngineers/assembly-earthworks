@@ -127,7 +127,7 @@ subprojects {
 
 // Main source of the three parts fails to build on a null mistake. Everything in these packages and
 // in the Engine APIs is non-null unless marked @Nullable. Tests and the road fixtures are exempt.
-configure([project(':engine'), project(':authoring')]) {
+configure([project(':engine'), project(':authoring'), project(':studio')]) {
     apply plugin: 'net.ltgt.errorprone'
     dependencies {
         errorprone rootProject.errorProneCore, rootProject.nullAway
