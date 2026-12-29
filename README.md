@@ -1200,7 +1200,9 @@ In Studio, select a tool from the Earthworks tool rail and draw in the view. Pre
 Enter to finish in one undo step or Esc to cancel. In the command palette, choose
 **Landform line** for a ridge or valley and **Water body channel** for a channel.
 When redrawing with **Corner radii**, draw one inner corner per entry or remove the
-list before redrawing and set the new radii afterward. Select an earthwork before
+list before redrawing and set the new radii afterward. A landform or water body drawn
+while an earthwork is selected is added to that earthwork's `fits` in the same undo
+step, and the Inspector says so when Studio can't add it. Select an earthwork before
 drawing a pad, terrace, smoothing area or keep area. **Section** compares intact and
 solved ground in Profile. The Inspector shows whether the selected earthwork needs a
 solve. Choose **Solve** there or in the toolbar. Studio shows what will run and waits for you

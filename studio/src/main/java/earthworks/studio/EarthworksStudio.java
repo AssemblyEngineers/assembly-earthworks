@@ -44,6 +44,7 @@ public final class EarthworksStudio implements StudioModule {
   // Null when the selection is not one element of a local design file.
   private @Nullable SelectionRead current;
   private @Nullable FittedDrawing fittedDrawing;
+  private @Nullable Unlisted unlisted;
   private @Nullable Projection displayed;
   private @Nullable SolvePreview reviewing;
   private @Nullable Section line;
@@ -71,6 +72,9 @@ public final class EarthworksStudio implements StudioModule {
 
   /// The two drawn cell centres delimit a view-only section.
   private record Section(Cell first, Cell last) {}
+
+  /// A drawing that is not in `fits`, reported for as long as it stays selected.
+  private record Unlisted(String name, Workspace.Selected drawn) {}
 
   /// Site and module identity are implicit in the owning Studio lifetime.
   private record ElementAddress(String file, String element) {}
@@ -276,10 +280,13 @@ public final class EarthworksStudio implements StudioModule {
   /// The host already applied the append and may have invalidated the selection read. Retain the
   /// last prepared spans across that invalidation; only the verified append can use them.
   private void fitFinished(TerrainCommand command, Viewport.Finished finished) {
-    if (fittedDrawing == null) return;
-    fittedDrawing
-        .joinedEdit(command, finished)
+    if (!lifetime.isOpen()) return;
+    var listing = FittedDrawing.listing(command, finished, fittedDrawing);
+    listing
+        .edit()
         .ifPresent(proposal -> context().proposedEdits().oneUndoStep(command.id, proposal));
+    unlisted = listing.unlisted().map(name -> new Unlisted(name, finished.after())).orElse(null);
+    render();
   }
 
   private void sectionFinished(Viewport.Finished finished) {
@@ -308,8 +315,20 @@ public final class EarthworksStudio implements StudioModule {
       line = null;
       sectionElement = null;
     }
+    if (unlisted != null && !sameElements(unlisted.drawn(), selection)) unlisted = null;
     stops.select(elements.size() == 1 ? elements.getFirst().id() : "");
     reload();
+  }
+
+  /// Compares names and files, because solve facts change while an element stays selected.
+  private static boolean sameElements(Workspace.Selected first, Workspace.Selected second) {
+    return first.elements().stream()
+        .map(element -> new ElementAddress(element.file().orElse(""), element.id()))
+        .toList()
+        .equals(
+            second.elements().stream()
+                .map(element -> new ElementAddress(element.file().orElse(""), element.id()))
+                .toList());
   }
 
   /// Closing the previous selection's read cancels every result it could still deliver.
@@ -661,6 +680,10 @@ public final class EarthworksStudio implements StudioModule {
             ? groundReadMessage(selected)
             : "";
     if (!message.isEmpty()) notices.add(message);
+    if (unlisted != null)
+      notices.add(
+          unlisted.name()
+              + " is not in fits. Add it to fits on the earthwork that should include it.");
     inspector.render(
         new EarthworkInspector.Snapshot(
             selected,

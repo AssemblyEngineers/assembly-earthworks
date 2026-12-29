@@ -4,14 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// Exercises the Landform finish callback while the host can still join the drawing's undo step.
@@ -169,6 +174,153 @@ class FittedDrawingTest {
     });
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "water, water_body", "water-channel, water_body",
+    "landform, landform", "landform-line, landform"
+  })
+  void aDrawingFinishedBeforeItsNewEarthworkIsReadStillJoinsItsFits(String tool, String kind)
+      throws Exception {
+    String earlier = EARTHWORK + "\nearthwork grade_2 { areas = [] fits = [] }\n";
+    String finished = earlier + block(kind, "drawn_1");
+    var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer(FILE, EARTHWORK);
+      host.select("grade", FILE);
+      try (var module = new EarthworksStudio()) {
+        module.start(host);
+        host.drain();
+
+        // The grade area that writes grade_2, then the second drawing, with no background work
+        // and no delivery between them.
+        host.buffer(FILE, earlier);
+        host.select("grade_2", FILE);
+        var before = host.selection().current();
+        host.buffer(FILE, finished);
+        host.select("drawn_1", FILE);
+        host.finish(tool, drawing(before, "drawn_1", finished));
+
+        assertEquals(1, host.drawingEdits.size());
+        var replacement =
+            assertInstanceOf(
+                ProposedEdits.Replace.class, host.drawingEdits.getFirst().changes().getFirst());
+        assertEquals(finished, replacement.expectedText());
+        assertEquals(
+            finished.replace(
+                "grade_2 { areas = [] fits = []", "grade_2 { areas = [] fits = [drawn_1]"),
+            replacement.text());
+        assertTrue(notices(host).isEmpty());
+      } finally {
+        host.close();
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "",
+        "earthwork other { areas = [] fits = [] }\n",
+        "earthwork grade { areas = [] fits = [ }\n",
+      })
+  void aDrawingWhoseEarthworkCannotBeFoundSaysItIsNotInFits(String changed) throws Exception {
+    String finished = changed + APPEND;
+    var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer(FILE, EARTHWORK);
+      host.select("grade", FILE);
+      try (var module = new EarthworksStudio()) {
+        module.start(host);
+        var before = host.selection().current();
+        host.buffer(FILE, finished);
+        host.select("landform_1", FILE);
+
+        host.finish("landform", finished(before, finished));
+        host.drain();
+
+        assertTrue(host.drawingEdits.isEmpty());
+        assertEquals(List.of(unlisted("landform_1")), notices(host));
+        host.select("grade", FILE);
+        host.drain();
+        assertTrue(notices(host).isEmpty());
+      } finally {
+        host.close();
+      }
+    });
+  }
+
+  @Test
+  void anEarthworkEditedSinceItWasReadIsLeftAloneAndTheDrawingIsNamed() throws Exception {
+    String finished = "earthwork grade { areas = [] fits = [berm] }\n" + APPEND;
+    var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer(FILE, EARTHWORK);
+      host.select("grade", FILE);
+      try (var module = new EarthworksStudio()) {
+        module.start(host);
+        host.drain();
+
+        finishLandform(host, finished);
+        host.drain();
+
+        assertTrue(host.drawingEdits.isEmpty());
+        assertEquals(List.of(unlisted("landform_1")), notices(host));
+      } finally {
+        host.close();
+      }
+    });
+  }
+
+  @Test
+  void aDrawingThatDidNotStartFromAnEarthworkSaysNothing() throws Exception {
+    String earlier = EARTHWORK + block("water_body", "water_1");
+    String finished = earlier + block("water_body", "water_2");
+    var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer(FILE, earlier);
+      host.select("water_1", FILE);
+      try (var module = new EarthworksStudio()) {
+        module.start(host);
+        host.drain();
+        var before = host.selection().current();
+        host.buffer(FILE, finished);
+        host.select("water_2", FILE);
+
+        host.finish("water", drawing(before, "water_2", finished));
+        host.drain();
+
+        assertTrue(host.drawingEdits.isEmpty());
+        assertTrue(notices(host).isEmpty());
+      } finally {
+        host.close();
+      }
+    });
+  }
+
+  @Test
+  void aLargeDesignNotYetReadJoinsTheDrawingWithinTheReadLimit() throws Exception {
+    String original = generatedDesign(25_000);
+    String finished = original + APPEND;
+    var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer(FILE, original);
+      host.select("grade", FILE);
+      try (var module = new EarthworksStudio()) {
+        module.start(host);
+
+        measureFinish(host, finished);
+
+        assertEquals(1, host.drawingEdits.size());
+        var replace =
+            assertInstanceOf(
+                ProposedEdits.Replace.class, host.drawingEdits.getFirst().changes().getFirst());
+        assertEquals(finished.replace("fits = []", "fits = [landform_1]"), replace.text());
+      } finally {
+        host.close();
+      }
+    });
+  }
+
   /// Unrelated blocks force a full parse to do work in proportion to the rest of the design.
   private static String generatedDesign(int blocks) {
     var source = new StringBuilder(EARTHWORK);
@@ -199,14 +351,40 @@ class FittedDrawingTest {
   }
 
   private static Viewport.Finished finished(Workspace.Selected before, String text) {
+    return drawing(before, "landform_1", text);
+  }
+
+  private static Viewport.Finished drawing(Workspace.Selected before, String name, String text) {
     var points =
         List.of(
             new Workspace.Point(0, 0, 0),
             new Workspace.Point(3, 0, 4),
             new Workspace.Point(4, 0, 2));
-    var after =
-        new Workspace.Selected(List.of(new Workspace.Element("landform_1", Optional.of(FILE))));
+    var after = new Workspace.Selected(List.of(new Workspace.Element(name, Optional.of(FILE))));
     return new Viewport.Finished(
         points, before, after, Optional.of(new Viewport.DesignText(FILE, text)));
+  }
+
+  private static String block(String kind, String name) {
+    return "\n" + kind + " " + name + " {\n  shape = lake\n}\n";
+  }
+
+  private static String unlisted(String name) {
+    return name + " is not in fits. Add it to fits on the earthwork that should include it.";
+  }
+
+  private static List<String> notices(ReviewWorkspace host) {
+    return host.sections.stream()
+        .filter(section -> section.id().equals("details"))
+        .flatMap(section -> textAreas(section.content().get()))
+        .map(JTextArea::getText)
+        .toList();
+  }
+
+  private static Stream<JTextArea> textAreas(Component component) {
+    if (component instanceof JTextArea area) return Stream.of(area);
+    if (component instanceof Container parent)
+      return Stream.of(parent.getComponents()).flatMap(FittedDrawingTest::textAreas);
+    return Stream.empty();
   }
 }

@@ -88,6 +88,11 @@ record SelectedEarthwork(
     return groundDirectory(element) + "/ground.aeground";
   }
 
+  /// The names the block lists in `fits`, in design order.
+  static List<String> fits(DesignFile.Block block) {
+    return items(block, "fits").stream().map(DesignFile.Value::word).toList();
+  }
+
   /// Reads the fits in design order. A fit may be a formation, water body or landform.
   static SelectedEarthwork from(
       DesignFile.Block block, Optional<Workspace.SolveState> state, GroundRead ground) {
@@ -100,7 +105,7 @@ record SelectedEarthwork(
       Optional<Workspace.SolveState> state,
       GroundRead ground,
       Optional<SiteFiles.AppliedReceipt> legacyReceipt) {
-    var fits = items(block, "fits").stream().map(DesignFile.Value::word).toList();
+    var fits = fits(block);
     var limits = items(block, "areas").stream().map(SurveyBox::from).toList();
     var keeps = items(block, "keep").stream().map(SurveyBox::from).toList();
     var reach = PadDesign.read(fileBlocks, block, limits, keeps, fits);
