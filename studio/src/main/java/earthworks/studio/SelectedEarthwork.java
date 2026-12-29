@@ -42,10 +42,10 @@ record SelectedEarthwork(
     try {
       design = DesignFile.read(text);
       located = design.earthwork(element.id());
+      if (located.isEmpty()) return new Reading.Absent(unlisted(design, element.id()));
     } catch (IllegalArgumentException unreadable) {
       return Reading.Unseen.UNREADABLE;
     }
-    if (located.isEmpty()) return Reading.Unseen.ABSENT;
     var block = located.orElseThrow();
     var state = Optional.ofNullable(element.solved().get("solved"));
     var ground =
@@ -64,6 +64,13 @@ record SelectedEarthwork(
     } catch (IllegalArgumentException unreadable) {
       return Reading.Unseen.UNREADABLE;
     }
+  }
+
+  private static boolean unlisted(DesignFile design, String name) {
+    return design.blocks().stream().anyMatch(block -> block.name().equals(name))
+        && design.blocks().stream()
+            .filter(block -> block.kind().equals("earthwork"))
+            .noneMatch(block -> fits(block).contains(name));
   }
 
   /// Distinguishes unreadable ground from ground the builder has not saved.

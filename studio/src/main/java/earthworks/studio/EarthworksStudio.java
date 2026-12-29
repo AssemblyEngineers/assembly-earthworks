@@ -285,7 +285,8 @@ public final class EarthworksStudio implements StudioModule {
     listing
         .edit()
         .ifPresent(proposal -> context().proposedEdits().oneUndoStep(command.id, proposal));
-    unlisted = listing.unlisted().map(name -> new Unlisted(name, finished.after())).orElse(null);
+    if (listing.edit().isPresent()) unlisted = null;
+    listing.unlisted().ifPresent(name -> unlisted = new Unlisted(name, finished.after()));
     render();
   }
 
@@ -395,6 +396,7 @@ public final class EarthworksStudio implements StudioModule {
               loaded(ready.earthwork());
               return;
             }
+            if (result instanceof Reading.Absent absent && !absent.unlisted()) unlisted = null;
             if (result == Reading.Unseen.UNREADABLE)
               designIssue =
                   Optional.of(

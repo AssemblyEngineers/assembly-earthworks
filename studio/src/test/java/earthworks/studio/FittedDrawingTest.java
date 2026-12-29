@@ -271,6 +271,45 @@ class FittedDrawingTest {
     });
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "earthwork grade { areas = [] fits = [berm, landform_1] }\n" + APPEND,
+        "earthwork grade { areas = [] fits = [berm] }\n",
+      })
+  void theNoticeGoesOnceTheDrawingIsListedOrGone(String repaired) throws Exception {
+    String finished = "earthwork grade { areas = [] fits = [berm] }\n" + APPEND;
+    var host = new ReviewWorkspace(new StudioContributionsTest.TestTokens());
+    SwingUtilities.invokeAndWait(() -> {
+      host.buffer(FILE, EARTHWORK);
+      host.select("grade", FILE);
+      try (var module = new EarthworksStudio()) {
+        module.start(host);
+        host.drain();
+        finishLandform(host, finished);
+        host.drain();
+        assertEquals(List.of(unlisted("landform_1")), notices(host));
+
+        host.buffer(FILE, finished + "earthwork other { areas = [] fits = [berm] }\n");
+        host.siteFilesChanged();
+        host.drain();
+        assertEquals(List.of(unlisted("landform_1")), notices(host), "an unrelated edit");
+
+        var drawn = host.selection().current();
+        host.finish("landform", drawing(drawn, "landform_1", finished));
+        host.drain();
+        assertEquals(List.of(unlisted("landform_1")), notices(host), "drawn again");
+
+        host.buffer(FILE, repaired);
+        host.siteFilesChanged();
+        host.drain();
+        assertTrue(notices(host).isEmpty());
+      } finally {
+        host.close();
+      }
+    });
+  }
+
   @Test
   void aDrawingThatDidNotStartFromAnEarthworkSaysNothing() throws Exception {
     String earlier = EARTHWORK + block("water_body", "water_1");
