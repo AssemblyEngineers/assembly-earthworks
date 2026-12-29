@@ -21,7 +21,7 @@ The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.26`, `authoring-api:0.2.12` |
+| Assembly Engine | `extension-api:0.5.28`, `authoring-api:0.2.19` |
 | Assembly Studio | `studio-api:2.0.0`, `studio-testkit:2.0.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
@@ -231,8 +231,8 @@ configurations {
 
 dependencies {
     compileOnly('org.assemblyengine:earthworks-authoring:0.1.8') { transitive = false }
-    compileOnly('org.assemblyengine:extension-api:0.5.26') { transitive = false }
-    compileOnly('org.assemblyengine:authoring-api:0.2.12') { transitive = false }
+    compileOnly('org.assemblyengine:extension-api:0.5.28') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.19') { transitive = false }
     earthworksComponent 'org.assemblyengine:earthworks:0.1.8'
 }
 ```
@@ -1230,8 +1230,8 @@ through a solved data-file member named `formation`.
 - [MarkerAuthor.java](fixtures/grade-markers/authoring/src/main/java/markers/authoring/MarkerAuthor.java)
   proposes the formation with zero clearance above each station.
 
-Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.26`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.12` and
+Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.28`. Compile
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.19` and
 `org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` compiles it against the version
 this checkout builds instead. It takes that jar from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring
@@ -1383,11 +1383,10 @@ placed it has run and the Engine has the receipt for it.
 
 After building on a pad with `cells`, capture the site and solve the earthwork once more.
 The first plan that builds the pad and the building together can lay grass or mycelium
-under the building. Until the next plan replaces it with dirt, you can undo the first
-plan only while the grass or mycelium it laid still stands. The next plan writes dirt
-only where the game has yet to turn the covered surface. Undoing that plan first restores
-the surface it replaced. Any dirt the game made before that plan still prevents the first
-rollback.
+under the building. The game turns covered grass and mycelium into dirt by itself, and
+from Engine `bea7cefe` on, `ae rollback` accepts that. The next plan writes dirt only
+where the game has yet to turn the covered surface, and undoing that plan first restores
+the surface it replaced. Natural grass that no plan wrote stays dirt until it grows back.
 
 | What the cell holds | What the solve does |
 | --- | --- |
@@ -1854,6 +1853,10 @@ does not solve over it. To return to one, also install the Earthworks version fr
 update, since this one needs authoring API 0.2.10. Then restore from that time every solved file
 that has the shorter form, a fitted structure's included, each with its saved ground, as
 [below](#when-a-saved-file-cannot-be-read).
+
+After the update to Engine `bea7cefe`, an earthwork that leaves out a member it could take
+from a `settings` block is stale (`AE3005`) until you run `ae solve --stale` and accept the
+result, which changes no block on an unchanged site.
 
 If either file is missing, recover the matching pair from the site or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them

@@ -1545,7 +1545,7 @@ def verify_floor_lowered_and_raised(runtime, target, road_jar):
 
 
 def verify_covered_fill(runtime, target, road_jar):
-    """A rollback expects the exact state the plan wrote, even after covered grass dies."""
+    """The plan writes dirt beneath the deck itself, so covered grass that dies changes no write."""
     with tempfile.TemporaryDirectory() as tmp:
         fixture = AbutmentSite(
             runtime / "ae", target, Path(tmp), road_jar,
