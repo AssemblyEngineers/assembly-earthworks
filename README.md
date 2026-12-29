@@ -140,7 +140,9 @@ The fixture install compares the checked-in [golden solved file](fixture/data/so
 with hand-specified bytes. `python3 tests/fixture.py golden` regenerates that file.
 
 For optional desktop verification, build a compatible Studio distribution with
-`./gradlew :installDist` in a Studio checkout. Then run
+`./gradlew :installDist` in a Studio checkout. Set `AE_STUDIO_API` to the `studio-api` jar in
+that checkout's `build/install/assembly-studio/lib`, since Studio's host uses a newer API than
+the module does. Then run
 `./gradlew :studio:studioDiscoveryTest -PstudioCheckout=/absolute/path/to/assembly-studio`
 here. It checks locked module discovery, the Solve action, the saved overlay, unload and
 malformed entry handling. `:studio:captureStudio` runs discovery before capturing images.

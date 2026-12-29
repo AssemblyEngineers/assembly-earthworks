@@ -207,6 +207,7 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
             _ -> () -> {},
             new ModuleContext.ShapeServices(_ -> Optional.empty(), _ -> {}, _ -> Optional.empty()),
             new NoHostActions(),
+            _ -> {},
             () -> {});
     return new ModuleContext(
         site, workspace.selection(), workspace.camera(), services, this::report);
