@@ -13,6 +13,7 @@ import org.assemblyengine.extension.api.lowering.Lowerer;
 import org.assemblyengine.extension.api.lowering.LoweringRefusal;
 import org.assemblyengine.extension.api.lowering.Part;
 import org.assemblyengine.extension.api.space.Box;
+import org.jspecify.annotations.Nullable;
 
 /// Lowers frozen terrain operations only after validating the whole solution, without a live
 /// survey.
@@ -252,8 +253,8 @@ final class Terrain implements Lowerer {
         boolean kept,
         Rational baseGrade,
         String baseSlopeLabel,
-        Rational westTerraceGrade,
-        Rational northTerraceGrade)
+        @Nullable Rational westTerraceGrade,
+        @Nullable Rational northTerraceGrade)
         throws LoweringRefusal {
       var xProfile = xProfilesByZ.get((long) z);
       if (xProfile == null) {

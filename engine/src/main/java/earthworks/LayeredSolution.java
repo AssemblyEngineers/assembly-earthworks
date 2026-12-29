@@ -13,6 +13,7 @@ import org.assemblyengine.extension.api.lowering.Part;
 import org.assemblyengine.extension.api.space.BlockState;
 import org.assemblyengine.extension.api.space.Box;
 import org.assemblyengine.extension.api.space.Position;
+import org.jspecify.annotations.Nullable;
 
 /// Reads layered terrain from AEWS v2 to v9. Later layouts add exact cells, openings, restorations,
 /// cell-specific guards on authored writes and runs of cells that are kept open.
@@ -32,9 +33,9 @@ final class LayeredSolution {
   private final List<String> natural;
   private final List<String> fillOver;
   private final List<Form> forms = new ArrayList<>();
-  private final SourceGuards sourceGuards;
+  private final @Nullable SourceGuards sourceGuards;
   // V2 has no exact cell sections, so cuts can be emitted immediately.
-  private final ExactCells exact;
+  private final @Nullable ExactCells exact;
   // The runs that each column keeps open, for the columns that have any. Nothing is written there.
   private final TreeMap<Long, List<Box>> keptOpen = new TreeMap<>();
 
@@ -279,7 +280,7 @@ final class LayeredSolution {
 
   /// Splits an authored interval around each source guard while keeping its target and ordinary
   /// guard on the rest. Exact clears and placements use the same path with a one-cell interval.
-  private void emit(Box box, Part material, List<String> ordinary, boolean cut)
+  private void emit(Box box, @Nullable Part material, List<String> ordinary, boolean cut)
       throws LoweringRefusal {
     if (sourceGuards == null) {
       emitForm(box, material, ordinary);
@@ -307,7 +308,7 @@ final class LayeredSolution {
     }
   }
 
-  private void emitForm(Box box, Part material, List<String> over) {
+  private void emitForm(Box box, @Nullable Part material, List<String> over) {
     if (material == null) forms.add(new Form.Removal(box, over));
     else forms.add(new Form.GuardedSolid(box, material, over));
   }
@@ -417,7 +418,7 @@ final class LayeredSolution {
     private static final int RESTORATION_BYTES = 20;
     // Pending cuts leave cells available to authored placements. V5 also records emitted cut
     // segments in occupancy so a restoration cannot claim any excavated cell.
-    private final TreeMap<Long, Box> remainingCuts = new TreeMap<>();
+    private final TreeMap<Long, @Nullable Box> remainingCuts = new TreeMap<>();
     private final TreeMap<Long, List<Box>> occupied = new TreeMap<>();
     private final LayeredSolution solution;
 
@@ -505,7 +506,7 @@ final class LayeredSolution {
       }
     }
 
-    private static boolean containsHeight(Box box, int y) {
+    private static boolean containsHeight(@Nullable Box box, int y) {
       return box != null && box.min().y() <= y && y <= box.max().y();
     }
 
@@ -556,7 +557,7 @@ final class LayeredSolution {
     /// A placement inside excavation consumes one cut cell. A redundant removal there is corrupt.
     private void splitCut(long columnKey, int x, int z, int y, int section) throws LoweringRefusal {
       Box cut = remainingCuts.get(columnKey);
-      if (!containsHeight(cut, y)) return;
+      if (cut == null || !containsHeight(cut, y)) return;
       if (section == CLEAR_SECTION) {
         throw Payload.corrupt(
             "a version 3 removal overlaps a ground cut" + atColumn(x, z) + ", y=" + y);
@@ -605,7 +606,7 @@ final class LayeredSolution {
 
     /// Returns the first declared local override covering both endpoints, or null for the base
     /// grade.
-    Rational between(int x, int z, long previousX, long previousZ) {
+    @Nullable Rational between(int x, int z, long previousX, long previousZ) {
       for (int i = 0; i < boxes.length; i++) {
         if (slopes[i] != null
             && WorkArea.coversColumn(boxes[i], x, z)

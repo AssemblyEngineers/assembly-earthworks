@@ -2,6 +2,7 @@ package earthworks;
 
 import org.assemblyengine.extension.api.Rational;
 import org.assemblyengine.extension.api.lowering.LoweringRefusal;
+import org.jspecify.annotations.Nullable;
 
 /// Checks height changes along one line of saved columns, retaining only the witnesses that most
 /// constrain the next rise and fall.
@@ -22,7 +23,7 @@ final class Profile {
   private long downwardWitnessPosition;
   private long downwardWitnessHeight;
   // The ratio of the current run, or null before its first edge.
-  private Rational runGrade;
+  private @Nullable Rational runGrade;
 
   /// A face separates the next sample from this run even when the coordinates are adjacent.
   void endRun() {
@@ -37,7 +38,7 @@ final class Profile {
       boolean kept,
       Rational baseGrade,
       String baseSlopeLabel,
-      Rational terraceGrade,
+      @Nullable Rational terraceGrade,
       String axis,
       int fixedCoordinate)
       throws LoweringRefusal {
@@ -50,12 +51,15 @@ final class Profile {
       reset(position, height);
       runGrade = null;
     } else {
-      boolean terrace = terraceGrade != null && !kept && !lastKept;
-      Rational slope = terrace ? terraceGrade : baseGrade;
+      Rational slope = baseGrade;
+      String slopeLabel = baseSlopeLabel;
+      if (terraceGrade != null && !kept && !lastKept) {
+        slope = terraceGrade;
+        slopeLabel = TERRACE_SLOPE_LABEL;
+      }
       if (runGrade == null || !sameRatio(slope, runGrade)) {
         reset(lastPosition, lastHeight);
       }
-      String slopeLabel = terrace ? TERRACE_SLOPE_LABEL : baseSlopeLabel;
       checkAndExtend(position, height, slope, slopeLabel, axis, fixedCoordinate);
       runGrade = slope;
     }

@@ -1,6 +1,7 @@
 plugins {
     id 'base'
     id 'com.diffplug.spotless' version '8.12.0'
+    id 'net.ltgt.errorprone' version '5.1.1' apply false
 }
 
 // The one version of both published packages.
@@ -77,6 +78,9 @@ ext.runtime = file(providers.environmentVariable('AE_RUNTIME').getOrElse(default
 ext.extensionApi = 'org.assemblyengine:extension-api:0.5.26'
 ext.authoringApi = 'org.assemblyengine:authoring-api:0.2.12'
 ext.junitVersion = '6.1.3'
+ext.errorProneCore = 'com.google.errorprone:error_prone_core:2.50.0'
+ext.nullAway = 'com.uber.nullaway:nullaway:0.14.2'
+ext.jspecify = 'org.jspecify:jspecify:1.0.1'
 
 // The standalone Java probes and formation sample sit outside the Gradle Java projects.
 spotless {
@@ -118,6 +122,33 @@ subprojects {
         preserveFileTimestamps = false
         reproducibleFileOrder = true
         entryCompression = ZipEntryCompression.STORED
+    }
+}
+
+// Main source of the three parts fails to build on a null mistake. Everything in these packages and
+// in the Engine APIs is non-null unless marked @Nullable. Tests and the road fixtures are exempt.
+configure([project(':engine')]) {
+    apply plugin: 'net.ltgt.errorprone'
+    dependencies {
+        errorprone rootProject.errorProneCore, rootProject.nullAway
+        // Compile time only: a JVM and a dependent's compiler do without the annotation classes.
+        compileOnly rootProject.jspecify
+    }
+    tasks.withType(JavaCompile).configureEach { compile ->
+        options.errorprone {
+            enabled = compile.name == 'compileJava'
+            // Error Prone only hosts NullAway here. With -Werror, each of its own default
+            // warnings would fail the build.
+            disableAllChecks = true
+            error('NullAway')
+            option('NullAway:AnnotatedPackages', 'earthworks,org.assemblyengine')
+            // The Studio API is not checked for nulls, so its contracts cannot be taken as given.
+            option('NullAway:UnannotatedSubPackages', 'org.assemblyengine.studio')
+            option('NullAway:JSpecifyMode', 'true')
+            option('NullAway:CheckOptionalEmptiness', 'true')
+            option('NullAway:CheckContracts', 'true')
+            option('NullAway:ExhaustiveOverride', 'true')
+        }
     }
 }
 
