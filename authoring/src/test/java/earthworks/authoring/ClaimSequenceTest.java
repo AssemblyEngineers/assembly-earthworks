@@ -59,7 +59,7 @@ final class ClaimSequenceTest {
       var next = new TreeMap<>(history);
       var structure = build(world, next, cells, block);
       if (structure == null) {
-        return; // The structure's own history stopped, which the README lists as a limit.
+        return; // The structure's own history stopped, which the reference lists as a limit.
       }
       String context =
           "seed " + seed + ", step " + step + ", top " + top + ", " + cells + ", " + next;

@@ -1,6 +1,6 @@
 # Straight grade profile cases shared by the authoring check, the saved-solution check in the
 # lowerer and the Studio level picker. Each module reads this file through its own input path and
-# runs every case along both the x and z axes. See "Grade profiles" in README.md for the rule.
+# runs every case along both the x and z axes. See "Grade profiles" in docs/reference.md for the rule.
 #
 # A case is one strip of columns numbered 0, 1, 2, ... along the axis.
 #   heights   final top Y of each column

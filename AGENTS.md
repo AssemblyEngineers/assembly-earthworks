@@ -9,9 +9,9 @@ Run the repository's pinned Gradle 9.8.1 wrapper from this checkout. Do not use 
 ## Working
 
 Work directly in this repository: make the change, run the checks it touches and show the result.
-Use the [published APIs to assemble](README.md#assemble-earthworks) with Java 25.
+Use the [published APIs to assemble](docs/reference.md#assemble-earthworks) with Java 25.
 For `fixtureSite`, `planTest` and `check`, follow the
-[offline integration setup](README.md#offline-integration-checks) to select or provision the
+[offline integration setup](docs/reference.md#offline-integration-checks) to select or provision the
 pinned Engine. A standalone fixture run needs both the installed runtime and the Maven APIs.
 
 ## Java
