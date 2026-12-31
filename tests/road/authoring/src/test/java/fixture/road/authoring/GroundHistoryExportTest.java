@@ -319,10 +319,10 @@ final class GroundHistoryExportTest {
     return history;
   }
 
-  /// What the README tells a structure that clears vegetation to do with its ground history.
+  /// What the reference tells a structure that clears vegetation to do with its ground history.
   @Nested
   class Clearing {
-    /// The README's test for a structure's own blocks, which counts every kind that clearing takes.
+    /// The reference's test for a structure's own blocks, counting every kind that clearing takes.
     @Test
     void vinesThatTheStructureHungAreNotReadAsATrees() {
       apply(accept(VINE, WEST), VINE);
@@ -346,7 +346,7 @@ final class GroundHistoryExportTest {
       return refused.stopped().stops().getFirst();
     }
 
-    /// The README's condition for writing air at a cell that has to stay clear, judged on every
+    /// The reference's condition for writing air at a cell that has to stay clear, judged on every
     /// solve. Once the air is applied the cell no longer holds a block of the structure's.
     @ParameterizedTest
     @ValueSource(strings = {"minecraft:oak_log", "minecraft:grass"})

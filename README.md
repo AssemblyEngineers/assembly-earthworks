@@ -20,7 +20,7 @@ and it works out the slopes, the soil and the plants in between. It is an extens
 
 | Before | Plan | After |
 | :---: | :---: | :---: |
-| <img src="docs/images/earth-before.svg" width="270" alt="A steep grass hillside"> | <img src="docs/images/earth-plan.svg" width="270" alt="The same hillside with the ground to change in ochre"> | <img src="docs/images/earth-after.svg" width="270" alt="The hillside with a level strip cut into it and stepped banks on both sides"> |
+| <img src="docs/images/earth-before.svg" width="270" alt="A steep grass hillside"> | <img src="docs/images/earth-plan.svg" width="270" alt="The same hillside with the ground to change in orange"> | <img src="docs/images/earth-after.svg" width="270" alt="The hillside with a level strip cut into it and stepped banks on both sides"> |
 | The ground as it is. | Each block that would change. | Banks that meet the hillside. |
 
 ## What it does

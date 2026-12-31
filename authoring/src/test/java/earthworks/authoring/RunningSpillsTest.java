@@ -252,7 +252,7 @@ final class RunningSpillsTest {
     return ground;
   }
 
-  /// Takes everything down in the README's order, from a site where the lock was built. The water
+  /// Takes everything down in the reference's order, from where the lock was built. The water
   /// bodies go first and the water over the spill runs out. Then the structure goes.
   private void takeDown(Lock lock) throws Exception {
     lock.hasUpperPool = false;
