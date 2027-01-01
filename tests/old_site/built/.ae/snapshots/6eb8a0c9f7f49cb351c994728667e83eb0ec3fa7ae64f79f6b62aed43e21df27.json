@@ -1,0 +1,1 @@
+{"box":{"count_x":1,"count_z":1,"cx":0,"cz":0},"chunks":[{"chunk":[0,0],"palette":[{"block":"minecraft:stone","properties":{}},{"block":"minecraft:dirt","properties":{}},{"block":"minecraft:air","properties":{}}],"runs":[0,256,1,768,2,97280],"status":"ok"}],"dimension":"minecraft:overworld","height":384,"min_y":-64,"tick":800}
