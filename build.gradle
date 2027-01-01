@@ -5,7 +5,7 @@ plugins {
 }
 
 // The one version of both published packages, and the only one that GitHub Packages takes.
-ext.releaseVersion = '0.1.8'
+ext.releaseVersion = '0.1.9'
 version = providers.gradleProperty('version').getOrElse(releaseVersion)
 
 def apiRepository = providers.gradleProperty('apiRepository')
