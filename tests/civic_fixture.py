@@ -101,10 +101,12 @@ def installation(reg,source,initial,e):
 
 def design():
     # Leave 15 columns for daylight and leave the villages as surveyed with space for their joins.
+    # The park stands on level ground in the outer shore blend, where its two blocks taper to one.
+    # Nearer the water they taper to none, and the blend would change nothing.
     pads=[(120,99,153,191),(154,127,203,150),(197,93,203,191)]
     def region(r):x,z,xx,zz=r;return box((x,54,z),(xx,78,zz))
     return ('earthwork grade { areas = [{ box = '+region(CIVIC)+' }] pads = ['+', '.join('{ box = '+region(r)+' level = 67 }' for r in pads)+'] keep = ['+', '.join('{ box = '+region(r)+' }' for r in VILLAGES)+'] fits = [park] cut_slope = 1/3 fill_slope = 1/3 bench_every = 1 bench_width = 2 replant = none }\n',
-            'settings earthworks { shore_hold = 12 shore_blend = 20 extra_natural = [{ block = "minecraft:end_stone" }] }\nlandform park { shape = ridge points = [[82,0,98],[82,0,100]] height = 2 width = 8 }\n')
+            'settings earthworks { shore_hold = 12 shore_blend = 20 extra_natural = [{ block = "minecraft:end_stone" }] }\nlandform park { shape = ridge points = [[97,0,190],[97,0,192]] height = 2 width = 8 }\n')
 
 def check(b,a,changes,surface):
     x,z,xx,zz=CIVIC;wet={p for p,h in surface.items() if h<62};distance={p:0 for p in wet};queue=deque(wet)
