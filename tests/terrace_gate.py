@@ -122,6 +122,7 @@ def run_case(case):
     carry_ledger(required=True)
     sitebox=bounds(city.SITE_BOX,41,78) if civic else bounds(region)
     dimension=city.DIM if civic else 'minecraft:overworld'
+    source=city.native_source() if civic else None
     create(SITE,'hills',['earthworks'],sitebox,dimension)
     ae('component','add','--file',str(physics_pack()),'--file',str(ROOT/'build/libs/earthworks.jar'))
     x,z,xx,zz=region;c=Case(case,(x-3,z-3,xx+3,zz+3));capture=city.capture if civic else lambda:snap(c)
@@ -129,7 +130,7 @@ def run_case(case):
     e={'case':case,'seed':SEED,'work_box':region,'initial_snapshot':b.path.stem,'registry':reg,'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes())}
     with ExitStack() as fixtures:
         if civic:
-            b,surface=fixtures.enter_context(city.installation(reg,initial,e));grade,forms=city.design()
+            b,surface=fixtures.enter_context(city.installation(reg,source,initial,e));grade,forms=city.design()
         else:grade,forms=hill_design(case)
         (assembly(SITE)/'grade.ae').write_text(grade);(assembly(SITE)/'forms.ae').write_text(forms);sel=selectors(reg,b);e['solve_snapshot']=b.path.stem
         stop={'too-steep':'Try a Terrace slope of 2','max-change':'Height change limit','crossing':'crosses another terrace edge'}.get(case,'')

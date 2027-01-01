@@ -9,7 +9,7 @@ from itertools import groupby
 from pathlib import Path
 import json
 from hills_gate import SITE,TARGET,ae,writes,snap,Capture
-from fixture_world import assembly
+from fixture_world import assembly,create
 from landscape_cases import Case,box
 from landscape_gate import selectors
 
@@ -75,9 +75,16 @@ def water(surface):
 def blueprint(name,boxes):
     return ''.join('cells '+name+str(n)+' { box = '+box(a,b)+' block = "minecraft:'+id+'" }\n' for n,(a,b,id) in enumerate(boxes))
 
+def native_source():
+    """The measured surface. It is in the overworld, and a world reads only its assembly's dimension,
+    so the assembly starts there. The caller declares it in the End afterwards."""
+    case=Case('native-source',(-829,-919,-809,-898));x,z,xx,zz=case.box
+    create(SITE,'hills',['earthworks'],box((x,54,z),(xx,99,zz)))
+    return snap(case)
+
 @contextmanager
-def installation(reg,initial,e):
-    source=snap(Case('native-source',(-829,-919,-809,-898)));surface=mesh(source)
+def installation(reg,source,initial,e):
+    surface=mesh(source)
     e.update(source_dimension='minecraft:overworld',source_snapshot=source.path.stem,source_origin=SOURCE,horizontal_scale=12,model_dimension=DIM,model_columns=len(surface),model_range=[min(surface.values()),max(surface.values())],fixture_receipts=[])
     b=initial
     try:
