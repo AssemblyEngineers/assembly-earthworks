@@ -164,6 +164,40 @@ A hills sandbox that is new has to be generated and still before either case run
 stops at a chunk that was never generated, and lava that is still running underground counts as a
 change after the rollback. Force load the case's area and wait a minute.
 
+### Run the gates with a folder of your own
+
+The gates and the scripts around them look for their servers under `~/.config/assembly-run`.
+[One module](../tests/sandbox_servers.py) holds that folder and the servers' names and ports,
+and these environment variables change them.
+
+| Variable | Meaning | Without it |
+| --- | --- | --- |
+| `EARTHWORKS_SERVERS` | Folder that holds the profiles and the server folders | `~/.config/assembly-run` |
+| `EARTHWORKS_SERVER_OFFSET` | Number added to every port and put into every name | Usual names and ports |
+| `EARTHWORKS_FLAT_SERVER` | Flat server that a new hills server is copied from | `earthworks-flat` in the folder |
+
+Another folder needs an offset, because a server with the usual names would take over the usual
+containers and volume. With offset 100 the hills server is `earthworks-100-hills`, on game port
+25676 and mod port 28856. The flat one is `earthworks-100-flat`, on 25674 and 28854. Each has a
+second container whose name ends in `-sync`. Give each folder its own offset, since Docker tells
+servers apart by name alone.
+
+[The hills start script](../tests/start_hills.py) copies the flat server's `compose.yaml`,
+`seed` and `forwarder`, so the new server runs the sync mod in the flat server's `seed/mods`.
+
+```sh
+export EARTHWORKS_SERVERS=/path/to/servers
+export EARTHWORKS_SERVER_OFFSET=100
+export EARTHWORKS_FLAT_SERVER="$HOME/.config/assembly-run/earthworks-flat"
+python3 tests/start_hills.py
+python3 tests/hills_gate.py
+```
+
+The start script never replaces a file. If the server's folder is there without its
+`servers.json`, it writes the profile again from the server's own settings. If the profile names
+another checkout or key, it says so and changes nothing. The gates only read profiles. The
+sandbox gate reads `servers.json` at the top of the folder, which no script writes.
+
 ## Packages
 
 Earthworks publishes two artifacts in the `org.assemblyengine` group to

@@ -15,6 +15,7 @@ from landscape_cases import Case,box
 from landscape_gate import canopy_delta,selectors
 from fixture import physics_pack,sha
 from fixture_world import assembly,create,solved_file
+from sandbox_servers import check_hills_profile
 
 OUT=ROOT/'build/terrace-records'
 HILL=(-824,-922,-782,-888)
@@ -153,7 +154,7 @@ def run_case(case):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('cases',nargs='*');names=p.parse_args().cases or NAMES;assert set(names)<=set(NAMES)
-    profile=json.loads(PROFILE.read_bytes());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['port']==28756
+    check_hills_profile(PROFILE,SITE)
     OUT.mkdir(parents=True,exist_ok=True);(ROOT/'build/terrace-results').mkdir(exist_ok=True)
     for name in names:
         try:dest,e=run_case(name)

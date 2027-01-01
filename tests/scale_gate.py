@@ -9,6 +9,7 @@ from fixture import sha
 from hills_gate import AE,ROOT,SITE,PROFILE,TARGET,ae,writes
 from scale_plots import plot
 from fixture_world import command, state
+from sandbox_servers import check_hills_profile
 
 RESULTS=ROOT/'build/scale-results'
 AIR={'block':'minecraft:air','properties':{}}
@@ -64,8 +65,7 @@ def events(label,*args):
 
 
 def exercise(manifest,plan):
-    profile=json.loads(PROFILE.read_bytes());settings=profile['earthworks-hills']
-    assert list(profile)==['earthworks-hills'] and settings['sandbox'] is True and settings['sites']==[str(SITE)] and settings['port']==28756
+    check_hills_profile(PROFILE,SITE)
     path=state(SITE)/'plans'/plan; m=json.loads((path/'manifest.json').read_bytes());assert not m['blocking']
     stages=json.loads((path/'stages.json').read_bytes());assert len(stages['stages'])>1
     delta=writes(path);expected={};surveyed=set()

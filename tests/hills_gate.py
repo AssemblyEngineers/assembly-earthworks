@@ -8,10 +8,11 @@ from fixture import ROOT, accept_fixture, hashes, run, physics_pack, waits_for
 from fixture_runtime import DEFAULT_RUNTIME
 from hills_capture import Capture
 from hills_cases import CASES, earth
-from start_hills import HILLS, SITE, SEED
+from sandbox_servers import HILLS, HILLS_NAME, check_hills_profile
+from start_hills import SITE, SEED
 from fixture_world import assembly, create, records, solved_file
 
-AE=Path(os.environ.get('AE_RUNTIME', DEFAULT_RUNTIME))/'ae'; PROFILE=HILLS/'servers.json'; TARGET=('--servers',str(PROFILE),'--server','earthworks-hills')
+AE=Path(os.environ.get('AE_RUNTIME', DEFAULT_RUNTIME))/'ae'; PROFILE=HILLS/'servers.json'; TARGET=('--servers',str(PROFILE),'--server',HILLS_NAME)
 
 LEDGER=ROOT/'build/hills-ledger'
 
@@ -132,7 +133,7 @@ def execute(case):
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('cases',nargs='*');opts=parser.parse_args(); selected=opts.cases or [case.name for case in CASES];assert set(selected)<={case.name for case in CASES}
-    profile=json.loads(PROFILE.read_text());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['port']==28756
+    check_hills_profile(PROFILE,SITE)
     for case in CASES:
         if case.name not in selected: continue
         dest=ROOT/'build/hills-results'/case.name;assert not dest.exists(),dest

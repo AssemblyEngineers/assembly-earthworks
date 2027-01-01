@@ -10,6 +10,7 @@ from hills_gate import AE, PROFILE, ROOT, SITE, TARGET, accept, ae, carry_ledger
 from scale_gate import RESULTS, exercise, snapshot
 from scale_plots import generate
 from fixture_world import assembly, command, create
+from sandbox_servers import check_hills_profile
 
 
 def measure(label, *args):
@@ -26,10 +27,7 @@ def measure(label, *args):
 
 
 def benchmark():
-    profile = json.loads(PROFILE.read_bytes())
-    assert list(profile) == ['earthworks-hills']
-    target = profile['earthworks-hills']
-    assert target['sandbox'] is True and target['sites'] == [str(SITE)] and target['port'] == 28756
+    check_hills_profile(PROFILE, SITE)
     assert not os.environ.get('AE_PLAN_MAX_HEAP'), 'measure the unmodified launcher default'
     assert not SITE.exists(), 'preserve the previous world and reconcile all receipts first'
     RESULTS.mkdir(exist_ok=True)

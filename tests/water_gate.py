@@ -16,6 +16,7 @@ from hills_gate import ROOT, SITE, PROFILE, TARGET, SEED, ae, accept, carry_ledg
 from hills_cases import Case, box
 from landscape_gate import selectors
 from fixture_world import assembly, create, full, solved_file
+from sandbox_servers import check_hills_profile
 
 OUT = ROOT/'build/water-records'
 REGION = (92,80,106,95)
@@ -340,7 +341,7 @@ def run_between(case):
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('cases',nargs='*');args=parser.parse_args()
     cases=['pond','canal','bank-gap','falling-bank','quay',*BETWEEN];names=args.cases or cases;assert set(names)<=set(cases)
-    profile=json.loads(PROFILE.read_bytes());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['port']==28756
+    check_hills_profile(PROFILE,SITE)
     OUT.mkdir(parents=True,exist_ok=True);(ROOT/'build/water-results').mkdir(exist_ok=True)
     for name in names:
         try:dest=run_between(name) if name in BETWEEN else run_quay() if name=='quay' else run_case(name)

@@ -12,6 +12,7 @@ from hills_gate import SITE, ROOT, PROFILE, TARGET, SEED, ae, accept, carry_ledg
 from landscape_gate import canopy_delta, selectors
 from terrace_gate import HILL, hill_design, bounds
 from fixture_world import assembly, create, full, state
+from sandbox_servers import HILLS_NAME, check_hills_profile
 
 OUT=ROOT/'build/history-records'
 ARCHIVE=ROOT/'build/history-results'
@@ -63,7 +64,7 @@ def prepare(case,offline):
         # Every plan of the site waits for an earthwork that was never solved, so the peer is solved first.
         peer={'peer_solution_sha256':accept(solve('peer','earthworks','earthwork',sel),'peer')}
     formation=accept(solve('road','roadfixture','stations',sel), 'road', 'formation', 'roadfixture')
-    e={'case':case,'sandbox':'earthworks-hills','seed':SEED,'registry':reg,'initial_snapshot':b.path.stem,'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'formation_sha256':formation,'initial_design':grade+forms+road_design,**peer}
+    e={'case':case,'sandbox':HILLS_NAME,'seed':SEED,'registry':reg,'initial_snapshot':b.path.stem,'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'formation_sha256':formation,'initial_design':grade+forms+road_design,**peer}
     return e,b,reg
 
 def refusal(sel,code):
@@ -180,7 +181,7 @@ def gate(case,offline):
 
 def main():
     cases=['move-road','combined'];p=argparse.ArgumentParser();p.add_argument('--offline',action='store_true');p.add_argument('cases',nargs='*');args=p.parse_args();names=args.cases or cases;assert set(names)<=set(cases)
-    profile=json.loads(PROFILE.read_bytes());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['port']==28756
+    check_hills_profile(PROFILE,SITE)
     OUT.mkdir(parents=True,exist_ok=True);ARCHIVE.mkdir(exist_ok=True)
     for case in names:
         label=case+('-offline' if args.offline else '-live')

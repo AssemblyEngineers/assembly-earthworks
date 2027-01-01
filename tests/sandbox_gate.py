@@ -5,12 +5,12 @@ from pathlib import Path
 import shutil
 from fixture import ROOT, canonical, hashes, restore_golden_design, run, sha, validate_runtime
 from fixture_runtime import DEFAULT_RUNTIME
+from sandbox_servers import FLAT_NAME, FLAT_PORT, FOLDER
 
-HOME = Path.home()
 SITE = ROOT / 'build/gate'
 RUNTIME = Path(os.environ.get('AE_RUNTIME', DEFAULT_RUNTIME))
-PROFILE = HOME / '.config/assembly-run/servers.json'
-SERVER = 'earthworks-flat'
+PROFILE = FOLDER / 'servers.json'
+SERVER = FLAT_NAME
 TARGET = ('--servers',str(PROFILE),'--server',SERVER)
 TARGETS = {(5,-60,5):('minecraft:air','minecraft:dirt'), (9,-61,9):('minecraft:grass_block','minecraft:air')}
 
@@ -36,7 +36,7 @@ def decoded(query):
 def main():
     revision = validate_runtime(RUNTIME)
     profile = json.loads(PROFILE.read_text())[SERVER]
-    if profile['sandbox'] is not True or profile['sites'] != [str(SITE)] or profile['port'] != 28754:
+    if profile['sandbox'] is not True or profile['sites'] != [str(SITE)] or profile['port'] != FLAT_PORT:
         raise ValueError('not the dedicated Earthworks sandbox profile')
     if SITE.exists(): raise ValueError(f'{SITE} already exists; preserve or move it before another gate')
     shutil.copytree(ROOT/'build/fixture',SITE,ignore=shutil.ignore_patterns('registry','snapshots','plans'))

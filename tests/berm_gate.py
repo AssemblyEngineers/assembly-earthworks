@@ -8,6 +8,7 @@ from fixture import sha
 from hills_gate import AE, CASES, SITE, ROOT, PROFILE, archive_ledger, execute, run, Capture
 from fixture_world import state
 from hills_cases import Case
+from sandbox_servers import check_hills_profile
 
 BEACH = replace(CASES[4],halo=4)
 GRASS = Case('grassy-berm', (70,86,79,95), BEACH.members,
@@ -25,7 +26,7 @@ def render(evidence,output):
         evidence['renders_sha256'][dest.name]=sha(dest.read_bytes())
 
 def main():
-    profile=json.loads(PROFILE.read_bytes());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['port']==28756
+    check_hills_profile(PROFILE,SITE)
     output=ROOT/'build/landscape-records';output.mkdir(parents=True,exist_ok=True)
     for case,surface,under in ((BEACH,'sand','sand'),(GRASS,'grass_block','dirt')):
         dest=ROOT/'build/landscape-results'/case.name;assert not SITE.exists() and not dest.exists()

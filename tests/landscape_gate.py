@@ -10,6 +10,7 @@ from fixture import canonical, physics_pack, PACK_DIGEST, sha
 from berm_gate import archive_ledger,render
 from landscape_cases import CASES,Case,area,box,design,knoll,house
 from fixture_world import assembly,binding_table,create,full,solved_file,state
+from sandbox_servers import check_hills_profile
 
 OUT=ROOT/'build/landscape-records'
 
@@ -226,7 +227,7 @@ def execute(c):
     (OUT/(c.name+'.json')).write_text(json.dumps(e,indent=2,sort_keys=True)+'\n');return dest,e
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('cases',nargs='*');names=p.parse_args().cases;assert set(names)<={c.name for c in CASES};profile=json.loads(PROFILE.read_bytes());assert list(profile)==['earthworks-hills'] and profile['earthworks-hills']['sites']==[str(SITE)] and profile['earthworks-hills']['sandbox'] is True and profile['earthworks-hills']['port']==28756
+    p=argparse.ArgumentParser();p.add_argument('cases',nargs='*');names=p.parse_args().cases;assert set(names)<={c.name for c in CASES};check_hills_profile(PROFILE,SITE)
     OUT.mkdir(parents=True,exist_ok=True)
     for c in CASES:
         if names and c.name not in names:continue
