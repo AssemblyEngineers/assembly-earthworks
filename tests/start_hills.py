@@ -12,32 +12,34 @@ from sandbox_servers import FLAT_SERVER, HILLS, HILLS_GAME_PORT, HILLS_NAME, HIL
 SITE = ROOT / 'build/hills-gate'
 SEED = 8675309
 
+LOOPBACK = '''
+// The mod listens on one loopback address, and which one depends on its version and the container.
+final class SyncLoopback {
+    static String host() {
+        int port = Integer.getInteger("sync.port", 28754);
+        try (var probe = new java.net.Socket("::1", port)) {
+            return "::1";
+        } catch (java.io.IOException silent) {
+            // Nothing answers on IPv6, so the mod is on IPv4 or not up yet.
+        }
+        return "127.0.0.1";
+    }
+}
+'''
+
 
 def prepare_forwarder(folder):
-    """Select loopback inside the container and report whether new classes were installed."""
+    """Make the forwarder find the mod inside the container and report whether new classes were installed."""
     source = folder / 'SyncForward.java'
     text = source.read_text()
     if 'SyncLoopback.host()' not in text:
         address = '"127.0.0.1"'
         if address not in text:
             raise ValueError('Expected the seed forwarder to use IPv4 loopback')
-        text = text.replace(address, 'SyncLoopback.host()')
-        text += '''
-// The mod binds to IPv6 loopback when the container has it, and to IPv4 otherwise.
-final class SyncLoopback {
-    static String host() {
-        try {
-            var ipv6 = java.net.InetAddress.getByName("::1");
-            if (java.net.NetworkInterface.getByInetAddress(ipv6) != null) {
-                return "::1";
-            }
-        } catch (java.io.IOException unavailable) {
-            // An IPv4-only JVM may reject the IPv6 address itself.
-        }
-        return "127.0.0.1";
-    }
-}
-'''
+        text = text.replace(address, 'SyncLoopback.host()') + LOOPBACK
+    elif not text.endswith(LOOPBACK):
+        # A server set up earlier keeps the choice it was given until the class is written again.
+        text = text[:text.index('\n// The mod')] + LOOPBACK
     elif (folder / 'SyncLoopback.class').is_file():
         return False
 

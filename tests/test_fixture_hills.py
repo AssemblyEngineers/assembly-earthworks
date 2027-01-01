@@ -30,19 +30,51 @@ class SyncForward {
             self.assertFalse(prepare_forwarder(folder))
             self.assertEqual(patched, source.read_bytes())
 
-            def host(*options):
+            # Each call names a port of this test, so no server on the usual one is asked.
+            def host(port, *options):
                 return subprocess.check_output(
-                    ['java', *options, '-cp', folder, 'SyncForward'], text=True
+                    ['java', f'-Dsync.port={port}', *options, '-cp', folder, 'SyncForward'], text=True
                 )
 
-            self.assertEqual('127.0.0.1', host('-Djava.net.preferIPv4Stack=true'))
+            with socket.create_server(('127.0.0.1', 0)) as listener:
+                self.assertEqual('127.0.0.1', host(listener.getsockname()[1]))
             try:
-                with socket.socket(socket.AF_INET6) as loopback:
-                    loopback.bind(('::1', 0))
+                listener = socket.create_server(('::1', 0), family=socket.AF_INET6)
             except OSError:
-                self.assertEqual('127.0.0.1', host())
-            else:
-                self.assertEqual('::1', host())
+                return
+            with listener:
+                port = listener.getsockname()[1]
+                self.assertEqual('::1', host(port))
+                self.assertEqual('127.0.0.1', host(port, '-Djava.net.preferIPv4Stack=true'))
+
+    def test_a_forwarder_with_an_earlier_choice_is_written_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source = folder / 'SyncForward.java'
+            source.write_text('''
+class SyncForward {
+    public static void main(String[] args) {
+        System.out.print(SyncLoopback.host());
+    }
+}
+
+// The mod binds to IPv6 loopback when the container has it, and to IPv4 otherwise.
+final class SyncLoopback {
+    static String host() {
+        return "::1";
+    }
+}
+''')
+            (folder / 'SyncLoopback.class').touch()
+            self.assertTrue(prepare_forwarder(folder))
+            self.assertEqual(1, source.read_text().count('final class SyncLoopback'))
+            self.assertFalse(prepare_forwarder(folder))
+            with socket.create_server(('127.0.0.1', 0)) as listener:
+                found = subprocess.check_output(
+                    ['java', f'-Dsync.port={listener.getsockname()[1]}', '-cp', folder, 'SyncForward'],
+                    text=True,
+                )
+            self.assertEqual('127.0.0.1', found)
 
     def test_only_a_running_forwarder_with_new_classes_restarts(self):
         for changed, running in ((True, True), (True, False), (False, True)):
