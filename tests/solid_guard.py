@@ -7,6 +7,7 @@ import shutil
 import tempfile
 from fixture import ROOT,canonical,restore_golden_design,run,sha,world
 from fixture_runtime import DEFAULT_RUNTIME
+from fixture_world import state
 from hills_gate import writes
 
 def probe():
@@ -16,7 +17,7 @@ def probe():
         restore_golden_design(site)
         registry, snapshot = world(site)
         def revise(folder,digest,change):
-            p=site/'.ae'/folder/(digest+'.json');obj=json.loads(p.read_bytes());change(obj);data=canonical(obj);digest=sha(data);p.with_name(digest+'.json').write_bytes(data);return digest
+            p=state(site)/folder/(digest+'.json');obj=json.loads(p.read_bytes());change(obj);data=canonical(obj);digest=sha(data);p.with_name(digest+'.json').write_bytes(data);return digest
         def add_brick(reg):reg['blocks']['minecraft:bricks']=dict(reg['blocks']['minecraft:dirt'])
         def built(snap):
             c=snap['chunks'][0];cells=[n for n,count in zip(c['runs'][::2],c['runs'][1::2]) for _ in range(count)];pos=(-60-snap['min_y'])*256+5*16+5;cells[pos]=len(c['palette']);c['palette'].append({'block':'minecraft:bricks','properties':{}})
