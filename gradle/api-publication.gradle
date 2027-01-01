@@ -35,3 +35,20 @@ publishing {
         }
     }
 }
+
+// A package under another version than the one asked for would be missed by those who stage it, or
+// pass for a release.
+def asked = providers.gradleProperty('version')
+def released = rootProject.releaseVersion
+tasks.withType(PublishToMavenRepository).configureEach {
+    doFirst {
+        if (asked.isPresent() && publication.version != asked.get()) {
+            throw new GradleException(
+                "${publication.artifactId} has version ${publication.version}, not ${asked.get()}")
+        }
+        if (repository.name == 'githubPackages' && publication.version != released) {
+            throw new GradleException(
+                "GitHub Packages takes only ${released}, the version in build.gradle")
+        }
+    }
+}

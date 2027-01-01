@@ -212,7 +212,7 @@ version set in [`build.gradle`](../build.gradle).
 
 ### Publish a release
 
-GitHub Packages accepts each version once, so set a new `version` in `build.gradle` and
+GitHub Packages accepts each version once, so set a new `releaseVersion` in `build.gradle` and
 merge it to `main` first. With the [pinned runtime](#offline-integration-checks) selected,
 run the full check on the commit you will release.
 

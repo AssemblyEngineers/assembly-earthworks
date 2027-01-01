@@ -4,8 +4,9 @@ plugins {
     id 'net.ltgt.errorprone' version '5.1.1' apply false
 }
 
-// The one version of both published packages.
-version = '0.1.8'
+// The one version of both published packages, and the only one that GitHub Packages takes.
+ext.releaseVersion = '0.1.8'
+version = providers.gradleProperty('version').getOrElse(releaseVersion)
 
 def apiRepository = providers.gradleProperty('apiRepository')
 if (apiRepository.isPresent()) {
