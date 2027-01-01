@@ -577,8 +577,8 @@ class PadPickerTest {
     host.select("grade", "grade.ae", Map.of("solved", Workspace.SolveState.STALE));
     host.boundSettings = bound;
     host.buffer("grade.ae", design);
-    host.binary.put(SOLVED, Files.readAllBytes(site.resolve(SOLVED)));
-    host.binary.put(GROUND, Files.readAllBytes(site.resolve(GROUND)));
+    host.binary.put(SOLVED, Files.readAllBytes(TestWorld.assembly(site).resolve(SOLVED)));
+    host.binary.put(GROUND, Files.readAllBytes(TestWorld.assembly(site).resolve(GROUND)));
     return host;
   }
 
@@ -731,7 +731,7 @@ class PadPickerTest {
   }
 
   private void write(String path, String text) throws IOException {
-    Path target = site.resolve(path);
+    Path target = TestWorld.assembly(site).resolve(path);
     Files.createDirectories(target.getParent());
     Files.writeString(target, text);
   }

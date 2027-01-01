@@ -9,6 +9,7 @@ from itertools import groupby
 from pathlib import Path
 import json
 from hills_gate import SITE,TARGET,ae,writes,snap,Capture
+from fixture_world import assembly
 from landscape_cases import Case,box
 from landscape_gate import selectors
 
@@ -82,7 +83,7 @@ def installation(reg,initial,e):
     try:
         assert initial.block(65,41,65)=='minecraft:end_stone'
         for name,boxes in [('land',layer_boxes(surface)),('settlements',list(settlements(surface))+list(water(surface)))]:
-            doc=SITE/(name+'.ae');doc.write_text(blueprint(name,boxes));p=ae('plan',*selectors(reg,b));path=SITE/p['path'];manifest=json.loads((path/'manifest.json').read_bytes());assert not manifest['blocking'],p['findings']
+            doc=assembly(SITE)/(name+'.ae');doc.write_text(blueprint(name,boxes));p=ae('plan',*selectors(reg,b));path=SITE/p['path'];manifest=json.loads((path/'manifest.json').read_bytes());assert not manifest['blocking'],p['findings']
             expected=writes(path);assert expected and all(SITE_BOX[0]<=x<=SITE_BOX[2] and SITE_BOX[1]<=z<=SITE_BOX[3] and 42<=y<=78 and old['block'] in ('minecraft:air','minecraft:end_stone') for (x,y,z),(old,new) in expected.items())
             receipt=ae('apply',p['plan_id'],*TARGET);e['fixture_receipts'].append(receipt);doc.rename(doc.with_suffix('.input'));a=capture();diff=b.diff(a);assert diff==expected,(len(diff),len(expected),[(k,v,expected.get(k)) for k,v in diff.items() if v!=expected.get(k)][:5]);b=a
         yield b,surface

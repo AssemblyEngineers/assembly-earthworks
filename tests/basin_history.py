@@ -25,6 +25,7 @@ from fixture import (
     run,
     solved_payload,
 )
+from fixture_world import assembly, declare, state, within
 
 DIRT = {"block": "minecraft:dirt", "properties": {}}
 GRASS = {"block": "minecraft:grass_block", "properties": {"snowy": "true"}}
@@ -35,8 +36,8 @@ BRICKS = {"block": "minecraft:bricks", "properties": {}}
 STONE = {"block": "minecraft:stone", "properties": {}}
 
 CHANNEL = {(x, y, z) for x in (4, 5) for y in (-62, -61) for z in range(4, 8)}
-SOLUTION = Path("data/solved/grade.solved")
-GROUND = Path("data/stores/earthworks/grade/ground.aeground")
+SOLUTION = Path(within("data/solved/grade.solved"))
+GROUND = Path(within("data/stores/earthworks/grade/ground.aeground"))
 
 
 class Basin:
@@ -45,14 +46,11 @@ class Basin:
     def __init__(self, ae, site, road_jar=None, *, opening_from=OPENING_FROM):
         self.ae = ae
         self.site = site
-        shutil.rmtree(site / "data")
+        shutil.rmtree(assembly(site) / "data")
         components = ["earthworks"] if road_jar is None else ["earthworks", "roadfixture"]
-        (site / "site.ae").write_text(
-            f"site basin_fixture {{ language = 1 uses = {json.dumps(components)}"
-            ' dimension = "minecraft:overworld" bounds = { min = [0,-64,0] max = [15,8,15] } }\n'
-        )
+        declare(site, "earthworks_gate", components)
         _, registry_id, _, seed = crossing_world(site)
-        registries = site / ".ae/registry"
+        registries = state(site) / "registry"
         registry = json.loads((registries / (registry_id + ".json")).read_bytes())
         blocks = registry["blocks"]
         blocks["minecraft:clay"] = blocks["minecraft:dirt"]
@@ -69,10 +67,10 @@ class Basin:
     def accept_road(self, road_jar, opening_from):
         run(self.ae, self.site, "component", "add", "--file", str(road_jar))
         # The road is solved by name, so no unsolved earthwork may wait beside it.
-        (self.site / "grade.ae").unlink()
+        (assembly(self.site) / "grade.ae").unlink()
         stations = [[x, -58, z] for x in range(2, 8) for z in (5, 6)]
         openings = [[x, opening_from, z] for x, z in CROSSING_COLUMNS]
-        (self.site / "road.ae").write_text(
+        (assembly(self.site) / "road.ae").write_text(
             f"fixture_road road {{ stations = {stations} openings = {openings} opening_to = {OPENING_TO} }}\n"
         )
         road = run(
@@ -96,7 +94,7 @@ class Basin:
         if keep is not None:
             corner = list(keep)
             protect = f" keep = [{{ box = {{ min = {corner} max = {corner} }} }}]"
-        (self.site / "grade.ae").write_text(
+        (assembly(self.site) / "grade.ae").write_text(
             "earthwork grade { areas = [{ box = { min = [1,-64,1] max = [10,-52,10] } }]"
             f" cut_slope = 3 fill_slope = 3 replant = none{fit}{protect} }}\n{water}"
         )
@@ -117,7 +115,7 @@ class Basin:
     def verify_repeated_solve(self, inputs):
         repeated = self.solve(inputs)
         assert repeated["outcome"] == "done", repeated
-        proposal = self.site / ".ae/jobs" / repeated["job"]
+        proposal = state(self.site) / "jobs" / repeated["job"]
         assert (proposal / "solution").read_bytes() == (self.site / SOLUTION).read_bytes()
         assert (proposal / "store/grade/ground.aeground").read_bytes() == (
             self.site / GROUND

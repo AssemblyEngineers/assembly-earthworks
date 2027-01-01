@@ -12,22 +12,19 @@ from fixture_runtime import ROOT
 from fixture_session import presentation_replies
 
 from fixture import run
+from fixture_world import LOCK, create, state, within
 
 
 def prepare(site, terrain="flat"):
-    with private_site(ROOT / "build/fixture") as seed:
-        shutil.copyfile(seed / "ae.lock", site / "ae.lock")
-        shutil.copytree(seed / ".ae/components", site / ".ae/components")
     edge, top = (111, 24) if terrain == "wide_step" else (15, 12)
-    (site / "site.ae").write_text(
-        'site pad_fixture { language = 1 uses = ["earthworks"]'
-        ' dimension = "minecraft:overworld" bounds = { min = [0,-64,0]'
-        f' max = [{edge},{top},{edge}] }} }}\n'
-    )
+    create(site, "pad_fixture", ["earthworks"], f"{{ min = [0, -64, 0] max = [{edge}, {top}, {edge}] }}")
+    with private_site(ROOT / "build/fixture") as seed:
+        shutil.copyfile(seed / LOCK, site / LOCK)
+        shutil.copytree(state(seed) / "components", state(site) / "components")
 
 
 def settings(ae, site):
-    replies, group = presentation_replies(ae, site, [("grade.ae", 0)])
+    replies, group = presentation_replies(ae, site, [(within("grade.ae"), 0)])
     members = {field["name"]: field for field in replies["earthwork"]["members"]}
     for name in ("cut_slope", "fill_slope", "bench_every", "bench_width"):
         field = members[name]
@@ -59,7 +56,7 @@ def ground(site, terrain):
 
 def tile_wide_survey(site, snapshot):
     """Cover the 100-by-100 work area with a step at X49, Z50."""
-    directory = site / ".ae/snapshots"
+    directory = state(site) / "snapshots"
     stepped = changed_capture(site, snapshot, {(1, 6, 2): AIR})
     flat = json.loads((directory / f"{snapshot}.json").read_bytes())
     regular_chunk, = flat["chunks"]

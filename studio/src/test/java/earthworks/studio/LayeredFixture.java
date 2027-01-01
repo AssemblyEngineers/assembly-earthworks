@@ -111,7 +111,7 @@ final class LayeredFixture {
 
   private static byte[] payload(int version, int[] guards, int[] restorations, int[]... rows)
       throws IOException {
-    byte[] uniform = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
+    byte[] uniform = Files.readAllBytes(Path.of("fixture/bay/data/solved/grade.solved"));
     int contextBytes = ByteBuffer.wrap(uniform).getInt(CONTEXT_LENGTH_OFFSET);
     byte[] envelope = Arrays.copyOf(uniform, CONTEXT_OFFSET + contextBytes);
     var writes =

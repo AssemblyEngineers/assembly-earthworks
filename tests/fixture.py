@@ -15,7 +15,7 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 
-from fixture_acceptance import accept_fixture
+from fixture_acceptance import accept_fixture, accept_review
 from fixture_capture import (
     canonical,
     changed_capture,
@@ -36,6 +36,18 @@ from fixture_runtime import (
     validate_runtime,
 )
 from fixture_session import presentation_replies
+from fixture_world import (
+    LOCK,
+    assembly,
+    binding_table,
+    command,
+    declaration,
+    declaration_files,
+    declare,
+    full,
+    state,
+    within,
+)
 from gate_offline import verify_combined_history, verify_house_in_the_way
 
 FIXTURE = ROOT / "fixture"
@@ -110,7 +122,7 @@ TIMEOUT = 600
 
 def run(ae, site, *args, expect=0):
     result = subprocess.run(
-        [str(ae), "--json", *args],
+        [str(ae), "--json", *command(args)],
         cwd=site,
         capture_output=True,
         text=True,
@@ -130,7 +142,7 @@ def waits_for(event, *names):
     return (
         event["event"] == "refused"
         and event["reason"] == "needs_solve"
-        and found == [("AE3005", "absent", name) for name in names]
+        and found == [("AE3005", "absent", full(name)) for name in names]
     )
 
 
@@ -147,7 +159,7 @@ def seed_example(ae, site):
     plan = run(ae, site, "plan", *inputs)[-1]
     assert plan["event"] == "finished" and not plan["findings"], plan
     shutil.rmtree(site / plan["path"])
-    shutil.rmtree(site / ".ae/jobs" / solved["job"])
+    shutil.rmtree(state(site) / "jobs" / solved["job"])
 
 
 def solve_example(ae, site, inputs):
@@ -160,7 +172,7 @@ def solve_example(ae, site, inputs):
 
 def verify_pad_stop(ae, site):
     """A pad at the area boundary stops with a builder sentence and exact heights."""
-    design = site / "grade.ae"
+    design = assembly(site) / "grade.ae"
     original = design.read_bytes()
     edited = original.replace(b"min = [6, -64, 6]", b"min = [4, -64, 6]")
     assert edited != original
@@ -185,7 +197,7 @@ def verify_pad_stop(ae, site):
         ), stop
         assert stop["box"] == {"min": [4, -60, 6], "max": [4, -60, 6]}, stop
         assert stop["subject"] == {
-            "element": "grade",
+            "element": full("grade"),
             "member": "pads",
             "row": 0,
             "field": "level",
@@ -197,7 +209,7 @@ def verify_pad_stop(ae, site):
 
 def verify_area_floor_stop(ae, site):
     """A write below the area's floor names its box and the heights involved."""
-    design = site / "grade.ae"
+    design = assembly(site) / "grade.ae"
     original = design.read_bytes()
     edited = original.replace(b"min = [4, -64, 4]", b"min = [4, -61, 4]")
     assert edited != original
@@ -223,7 +235,7 @@ def verify_area_floor_stop(ae, site):
         ), stop
         assert stop["box"] == {"min": [5, -63, 5], "max": [5, -63, 5]}, stop
         assert stop["subject"] == {
-            "element": "grade",
+            "element": full("grade"),
             "member": "areas",
             "row": 0,
             "field": "box",
@@ -235,7 +247,7 @@ def verify_area_floor_stop(ae, site):
 
 def verify_retired_write_floor_stop(ae, site):
     """An Area floor can block a pending restoration, but intact ground needs no restoration."""
-    design = site / "grade.ae"
+    design = assembly(site) / "grade.ae"
     original = design.read_bytes()
     repaired = (
         original.replace(b"min = [6, -64, 6]", b"min = [4, -64, 6]").replace(
@@ -274,7 +286,7 @@ def verify_retired_write_floor_stop(ae, site):
         ), stop
         assert stop["box"] == {"min": [5, -63, 5], "max": [5, -63, 5]}, stop
         assert stop["subject"] == {
-            "element": "grade",
+            "element": full("grade"),
             "member": "areas",
             "row": 0,
             "field": "box",
@@ -289,15 +301,16 @@ def verify_legacy_ground_recovery(ae, source):
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp) / "site"
         shutil.copytree(source, site)
-        ground = site / "data/stores/earthworks/grade/ground.aeground"
-        solution = site / "data/solved/grade.solved"
+        ground = assembly(site) / "data/stores/earthworks/grade/ground.aeground"
+        solution = assembly(site) / "data/solved/grade.solved"
         saved_ground = ground.read_bytes()
         saved_solution = solution.read_bytes()
         assert saved_ground.startswith(b"AEGS\4")
         body = b"AEGS\1\5grade" + saved_ground[5:-4]
         old_ground = body + struct.pack(">I", zlib.crc32(body))
 
-        legacy = site / ".ae/stores/earthworks/grade.aeground"
+        # `ae` looks for ground of the old format in the assembly, beside the designs that use it.
+        legacy = assembly(site) / ".ae/stores/earthworks/grade.aeground"
         legacy.parent.mkdir(parents=True)
         legacy.write_bytes(old_ground)
         ground.unlink()
@@ -320,17 +333,18 @@ def verify_legacy_ground_recovery(ae, source):
         )[-1]
         assert refused["event"] == "refused" and refused["result"] is None, refused
         assert any(finding["code"] == "AE8027" for finding in refused["findings"]), refused
-        archive = site / ".ae/earthworks-saved-ground-archive"
+        archive = assembly(site) / ".ae/earthworks-saved-ground-archive"
         command = (
             "test ! -e .ae/earthworks-saved-ground-archive && "
             "test ! -L .ae/earthworks-saved-ground-archive && "
             "mv .ae/stores/earthworks .ae/earthworks-saved-ground-archive"
         )
         archive.mkdir()
-        assert subprocess.run(["sh", "-c", command], cwd=site, check=False).returncode != 0
+        folder = assembly(site)
+        assert subprocess.run(["sh", "-c", command], cwd=folder, check=False).returncode != 0
         assert legacy.read_bytes() == old_ground
         archive.rmdir()
-        subprocess.run(["sh", "-c", command], cwd=site, check=True)
+        subprocess.run(["sh", "-c", command], cwd=folder, check=True)
         assert (archive / legacy.name).read_bytes() == old_ground and not legacy.exists()
 
         result = solve_example(ae, site, inputs)
@@ -354,12 +368,12 @@ def survey(store):
 
 def verify_survey(ae, source):
     """The saved ground records every column of every area, also those no write touches."""
-    seeded = survey((source / "data/stores/earthworks/grade/ground.aeground").read_bytes())
+    seeded = survey((assembly(source) / "data/stores/earthworks/grade/ground.aeground").read_bytes())
     assert seeded == {(x, z): -61 for x in range(4, 11) for z in range(4, 11)}, seeded
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp) / "site"
         shutil.copytree(source, site)
-        design = site / "grade.ae"
+        design = assembly(site) / "grade.ae"
         edited = (
             design.read_text()
             .replace(
@@ -375,7 +389,7 @@ def verify_survey(ae, source):
         design.write_text(edited)
         result = solve_example(ae, site, selectors(site, "stone"))
         accept_fixture(site, result, "grade", "solved", "earthworks")
-        surveyed = survey((site / "data/stores/earthworks/grade/ground.aeground").read_bytes())
+        surveyed = survey((assembly(site) / "data/stores/earthworks/grade/ground.aeground").read_bytes())
         area_two = {column: y for column, y in surveyed.items() if column[0] >= 11}
         assert area_two == {(11, 11): -61, (11, 12): -61, (12, 11): -61, (12, 12): -61}, surveyed
         assert len(surveyed) == 49 + 4, surveyed
@@ -383,14 +397,14 @@ def verify_survey(ae, source):
 
 
 def assert_stale_plan(ae, site, inputs):
-    plans = site / ".ae/plans"
+    plans = state(site) / "plans"
     before = set(plans.glob("p-*"))
     event = run(ae, site, "plan", *inputs, expect=1)[-1]
     assert event["event"] == "refused" and event["reason"] == "needs_solve", event
     assert any(
         f["code"] == "AE3005"
         and f["cause"] == "stale"
-        and f["name"] == "grade"
+        and f["name"] == full("grade")
         and f["standing"] == "pending"
         for f in event["findings"]
     ), event
@@ -398,8 +412,8 @@ def assert_stale_plan(ae, site, inputs):
 
 
 def verify_example(ae, site):
-    assert (site / "data/stores/earthworks/grade/ground.aeground").is_file()
-    design = site / "grade.ae"
+    assert (assembly(site) / "data/stores/earthworks/grade/ground.aeground").is_file()
+    design = assembly(site) / "grade.ae"
     original = design.read_text()
     edited = original.replace("max = [10, -56, 10]", "max = [10, -56, 12]")
     assert edited != original
@@ -436,11 +450,11 @@ def saved_for(ground, solution):
     return body + struct.pack(">I", zlib.crc32(body))
 
 
-def supersede(solution, store):
+def supersede(site, solution, store):
     """Leaves the pair that a later version would, as after a downgrade."""
     later = damaged_solution(solution.read_bytes(), "later version")
     store.write_bytes(saved_for(store.read_bytes(), later))
-    solution.write_bytes(later)
+    write_recorded(site, solution, later)
 
 
 def verify_unreadable_solution(ae, source):
@@ -454,15 +468,15 @@ def verify_unreadable_solution(ae, source):
     with tempfile.TemporaryDirectory() as tmp:
         site = Path(tmp) / "site"
         shutil.copytree(source, site)
-        (site / "yard.ae").write_text(
+        (assembly(site) / "yard.ae").write_text(
             "earthwork yard {\n"
             "  areas = [{ box = { min = [11, -64, 11] max = [15, -56, 15] } }]\n"
             "  pads = [{ box = { min = [13, -64, 13] max = [13, -56, 13] } level = -60 }]\n"
             "  replant = none\n}\n"
         )
         inputs = selectors(site, "stone")
-        solution = site / "data/solved/grade.solved"
-        store = site / "data/stores/earthworks/grade/ground.aeground"
+        solution = assembly(site) / "data/solved/grade.solved"
+        store = assembly(site) / "data/stores/earthworks/grade/ground.aeground"
 
         def solve(element, capture, expect=0):
             return run(
@@ -479,13 +493,13 @@ def verify_unreadable_solution(ae, source):
             """Solve what is out of date as one review set, and accept each proposal."""
             event = run(ae, site, "solve", "--stale", *inputs[:-1], capture)[-1]
             assert event["event"] == "finished", event
-            solved = []
+            offers = []
             for result in event["review"]:
                 name = Path(result["edit"]["documentChanges"][0]["newUri"]).stem
                 assert not result["report"]["stops"], result
-                accept_fixture(site, result, name, "solved", "earthworks")
-                solved.append(name)
-            return sorted(solved)
+                offers.append((result, name, "solved", "earthworks"))
+            accept_review(site, offers)
+            return sorted(name for _, name, _, _ in offers)
 
         def planned(capture):
             event = run(ae, site, "plan", *inputs[:-1], capture)[-1]
@@ -497,7 +511,7 @@ def verify_unreadable_solution(ae, source):
         solve_and_accept("grade", inputs[-1])
 
         first = store.read_bytes()
-        design = site / "grade.ae"
+        design = assembly(site) / "grade.ae"
         text = design.read_text()
         design.write_text(
             text.replace(
@@ -507,7 +521,8 @@ def verify_unreadable_solution(ae, source):
         )
         assert design.read_text() != text, text
         solve_and_accept("grade", inputs[-1])
-        solution.write_bytes(damaged_solution(solution.read_bytes(), "later version"))
+        later = damaged_solution(solution.read_bytes(), "later version")
+        write_recorded(site, solution, later)
         store.write_bytes(first)
         assert_stale_plan(ae, site, inputs)
         stopped = solve("grade", inputs[-1], expect=1)
@@ -534,9 +549,10 @@ def verify_unreadable_solution(ae, source):
             expected = planned(capture)
             for damage in ("later version", "changed byte"):
                 if damage == "later version":
-                    supersede(solution, store)
+                    supersede(site, solution, store)
                 else:
-                    solution.write_bytes(damaged_solution(solution.read_bytes(), damage))
+                    damaged = damaged_solution(solution.read_bytes(), damage)
+                    write_recorded(site, solution, damaged)
                 assert_stale_plan(ae, site, (*inputs[:-1], capture))
                 solve_and_accept("grade", capture)
                 solve_and_accept("yard", capture)
@@ -546,16 +562,17 @@ def verify_unreadable_solution(ae, source):
                     f" {len(expected[0])} changes, findings {expected[1]}"
                 )
 
-            supersede(solution, store)
+            supersede(site, solution, store)
             supersede(
-                site / "data/solved/yard.solved",
-                site / "data/stores/earthworks/yard/ground.aeground",
+                site,
+                assembly(site) / "data/solved/yard.solved",
+                assembly(site) / "data/stores/earthworks/yard/ground.aeground",
             )
             assert solve_stale(capture) == ["grade", "yard"]
             assert planned(capture) == expected
             print(f"unreadable solution: two of a later version {when} solve as the stale set")
 
-        supersede(solution, store)
+        supersede(site, solution, store)
         ground = store.read_bytes()
         store.write_bytes(ground[:-1] + bytes([ground[-1] ^ 1]))
         stopped = solve("grade", applied, expect=1)
@@ -571,11 +588,31 @@ def verify_unreadable_solution(ae, source):
         print("damaged saved ground: stops until both files are restored or deleted")
 
 
+def bind(site, entries):
+    """Record which element each solved file is for, as accepting a solve does."""
+    table = binding_table(site)
+    table.write_bytes(canonical({**json.loads(table.read_bytes()), **entries}))
+
+
+def write_recorded(site, path, content):
+    """Write a solved file with its digest in the table, as if accepting a solve had written it.
+
+    A world calls a file stale on any bytes that the table does not record, before anything reads
+    them. Recording them leaves the judgment of the content to what reads it.
+    """
+    path.write_bytes(content)
+    name = path.relative_to(assembly(site)).as_posix()
+    entry = json.loads(binding_table(site).read_bytes())[name]
+    bind(site, {name: {**entry, "file": "sha256:" + sha(content)}})
+
+
 def restore_golden_design(site):
     """The old hand-written payload is for lowerer tests, never a saved interactive solve."""
-    shutil.copyfile(FIXTURE / "grade.ae", site / "grade.ae")
-    shutil.copyfile(FIXTURE / "data/solved/grade.solved", site / "data/solved/grade.solved")
-    shutil.rmtree(site / "data/stores")
+    shutil.copyfile(assembly(FIXTURE) / "grade.ae", assembly(site) / "grade.ae")
+    golden_solution = assembly(FIXTURE) / "data/solved/grade.solved"
+    shutil.copyfile(golden_solution, assembly(site) / "data/solved/grade.solved")
+    shutil.rmtree(assembly(site) / "data/stores")
+    bind(site, json.loads(binding_table(FIXTURE).read_bytes()))
 
 
 def studio_part(component):
@@ -594,25 +631,28 @@ def studio_part(component):
 def install(runtime, jar, target):
     """Validate the local component and its solve before publishing the offline site."""
     validate_runtime(runtime)
-    if golden() != (FIXTURE / "data/solved/grade.solved").read_bytes():
+    if golden() != (assembly(FIXTURE) / "data/solved/grade.solved").read_bytes():
         raise ValueError("The hand-written golden fixture changed")
     component = jar.read_bytes()
     digest = sha(component)
     pack = physics_pack(runtime)
-    site_text = (FIXTURE / "site.ae").read_bytes()
-    with staging_site(target, ROOT / "build/fixture", site_text) as staging:
-        (staging / "site.ae").write_bytes(site_text)
-        shutil.copyfile(FIXTURE / "example/grade.ae", staging / "grade.ae")
+    declared = declaration(FIXTURE)
+    with staging_site(target, ROOT / "build/fixture", declared) as staging:
+        for source in (*declaration_files(FIXTURE), state(FIXTURE) / "format.json"):
+            copy = staging / source.relative_to(FIXTURE)
+            copy.parent.mkdir(exist_ok=True)
+            shutil.copyfile(source, copy)
+        shutil.copyfile(FIXTURE / "example/grade.ae", assembly(staging) / "grade.ae")
         run(runtime / "ae", staging, "component", "add", "--file", str(pack), "--file", str(jar))
         expected = {
             "earthworks": "sha256:" + digest,
             "vanilla_1_20_1": "sha256:" + PACK_DIGEST,
         }
-        if json.loads((staging / "ae.lock").read_text()).get("components") != expected:
+        if json.loads((staging / LOCK).read_text()).get("components") != expected:
             raise ValueError("The component lock does not match the requested jars")
         for name, fingerprint in expected.items():
             expected_hash = fingerprint.removeprefix("sha256:")
-            installed = staging / ".ae/components" / (expected_hash + ".jar")
+            installed = state(staging) / "components" / (expected_hash + ".jar")
             if sha(installed.read_bytes()) != expected_hash:
                 raise ValueError(f"The installed {name} component differs from the requested jar")
         studio_part(component)
@@ -635,7 +675,7 @@ CROSSING_INTACT_TOP = -61
 
 def solved_payload(site, element, member):
     """The payload of an accepted solution, after the job data prefix."""
-    encoded = (site / "data/solved" / (element + "." + member)).read_bytes()
+    encoded = (assembly(site) / "data/solved" / (element + "." + member)).read_bytes()
     assert encoded.startswith(b"AEJOBDAT\1"), encoded[:9]
     return encoded[13 + struct.unpack_from(">I", encoded, 9)[0] :]
 
@@ -653,9 +693,9 @@ def build_formation_example(
     kind_source = sample / "engine/src/main/java/markers/MarkerKind.java"
     author_source = sample / "authoring/src/main/java/markers/authoring/MarkerAuthor.java"
 
-    lock = json.loads((site / "ae.lock").read_text())
+    lock = json.loads((site / LOCK).read_text())
     digest = lock["components"]["earthworks"].removeprefix("sha256:")
-    with ZipFile(site / ".ae/components" / (digest + ".jar")) as component:
+    with ZipFile(state(site) / "components" / (digest + ".jar")) as component:
         shipped = component.read("META-INF/assembly/authoring.jar")
     if earthworks_authoring.read_bytes() != shipped:
         raise ValueError(
@@ -695,8 +735,8 @@ def verify_formation_example(
     """Fit only accepted marker heights and plan the station at the documented elevation."""
     with private_site(target) as site:
         scratch = site.parent
-        shutil.rmtree(site / "data")
-        config = site / "site.ae"
+        shutil.rmtree(assembly(site) / "data")
+        config = site / "world.ae"
         config.write_text(
             config.read_text().replace('["earthworks"]', '["earthworks", "grade_markers"]')
         )
@@ -711,14 +751,14 @@ def verify_formation_example(
         )
         digest = sha(component.read_bytes())
         run(ae, site, "component", "add", "--file", str(component))
-        lock = json.loads((site / "ae.lock").read_bytes())
+        lock = json.loads((site / LOCK).read_bytes())
         assert lock["components"]["grade_markers"] == f"sha256:{digest}", lock
-        installed = site / ".ae/components" / f"{digest}.jar"
+        installed = state(site) / "components" / f"{digest}.jar"
         assert sha(installed.read_bytes()) == digest, installed
-        marker = site / "marker.ae"
+        marker = assembly(site) / "marker.ae"
         marker_design = "grade_marker marker { stations = [[7, -60, 7]] }\n"
         marker.write_text(marker_design)
-        (site / "grade.ae").write_text(
+        (assembly(site) / "grade.ae").write_text(
             "earthwork grade {\n"
             "  areas = [{ box = { min = [4, -64, 4] max = [10, -56, 10] } }]\n"
             "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [marker]\n}\n"
@@ -728,10 +768,10 @@ def verify_formation_example(
             ae, site, "solve", "marker", "--component", "grade_markers", "--solver", "publish", *inputs
         )[-1]["result"]
         assert offer["outcome"] == "done" and offer["refused"] is None, offer
-        assert not (site / "data/solved/marker.formation").exists(), offer
+        assert not (assembly(site) / "data/solved/marker.formation").exists(), offer
 
         verify_formation_stop(ae, site, inputs, "accept the proposal")
-        assert not (site / "data").exists()
+        assert not (assembly(site) / "data").exists()
 
         accept_fixture(site, offer, "marker", "formation", "grade_markers")
         assert marker.read_text() == marker_design
@@ -739,7 +779,7 @@ def verify_formation_example(
         assert payload.startswith(b"AEFM\1"), payload[:5]
 
         grade = solve_example(ae, site, inputs)
-        assert not (site / "data/solved/grade.solved").exists(), grade
+        assert not (assembly(site) / "data/solved/grade.solved").exists(), grade
         accept_fixture(site, grade, "grade", "solved", "earthworks")
         event = run(ae, site, "plan", *inputs)[-1]
         assert event["event"] == "finished" and not event["findings"], event
@@ -755,10 +795,10 @@ def verify_formation_example(
         print("Accepted formation planned:", raises[0])
 
         # Preserve the host's file header so only the formation decoder sees the corruption.
-        accepted_grade = site / "data/solved/grade.solved"
-        accepted_ground = site / "data/stores/earthworks/grade/ground.aeground"
+        accepted_grade = assembly(site) / "data/solved/grade.solved"
+        accepted_ground = assembly(site) / "data/stores/earthworks/grade/ground.aeground"
         grade_before, ground_before = accepted_grade.read_bytes(), accepted_ground.read_bytes()
-        accepted_marker = site / "data/solved/marker.formation"
+        accepted_marker = assembly(site) / "data/solved/marker.formation"
         accepted_marker.write_bytes(accepted_marker.read_bytes()[:-len(payload)] + b"corrupt")
         verify_formation_stop(ae, site, inputs, "cannot be read")
         assert accepted_grade.read_bytes() == grade_before
@@ -773,16 +813,16 @@ def verify_formation_stop(ae, site, inputs, reason):
     assert result["outcome"] == "stopped" and not result["edit"] and not result["files"], result
     (stop,) = result["report"]["stops"]
     print("Formation stop:", json.dumps(stop, sort_keys=True))
-    assert stop["subject"] == {"element": "grade", "member": "fits", "row": 0}, stop
+    assert stop["subject"] == {"element": full("grade"), "member": "fits", "row": 0}, stop
     assert "marker" in stop["reason"] and reason in stop["reason"], stop
 
 
 def run_studio_preview(runtime, site, scratch, probe, *arguments):
     """Run a preview probe against the Studio part shipped in the site's locked component."""
-    lock = json.loads((site / "ae.lock").read_text())
+    lock = json.loads((site / LOCK).read_text())
     digest = lock["components"]["earthworks"].removeprefix("sha256:")
     studio_jar = scratch / "studio.jar"
-    component = site / ".ae/components" / (digest + ".jar")
+    component = state(site) / "components" / (digest + ".jar")
     studio_jar.write_bytes(studio_part(component.read_bytes()))
     jdk = runtime / "jdk/bin"
     subprocess.run(
@@ -791,7 +831,7 @@ def run_studio_preview(runtime, site, scratch, probe, *arguments):
         timeout=TIMEOUT,
     )
     classpath = os.pathsep.join((str(scratch), str(studio_jar)))
-    solved = site / "data/solved/grade.solved"
+    solved = assembly(site) / "data/solved/grade.solved"
     return subprocess.check_output(
         [jdk / "java", "-cp", classpath, f"earthworks.studio.{probe}", solved, *arguments],
         text=True,
@@ -804,12 +844,9 @@ def road_site(ae, target, directory, road_jar):
     site = directory / "site"
     shutil.copytree(target, site)
     for stale in ("grade.ae", "data"):
-        path = site / stale
+        path = assembly(site) / stale
         shutil.rmtree(path) if path.is_dir() else path.unlink()
-    (site / "site.ae").write_text(
-        'site earthworks_gate {\n  language = 1\n  uses = ["earthworks", "roadfixture"]\n'
-        '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n'
-    )
+    declare(site, "earthworks_gate", ["earthworks", "roadfixture"])
     run(ae, site, "component", "add", "--file", str(road_jar))
     return site
 
@@ -838,14 +875,14 @@ def verify_older_levels(runtime, target, road_jar):
         ae = runtime / "ae"
         older = declared_at(road_jar, Path(tmp) / "older.jar", "0.5.11", "0.2.0")
         site = road_site(ae, target, Path(tmp), older)
-        locked = json.loads((site / "ae.lock").read_text())["components"]["roadfixture"]
-        installed = site / ".ae/components" / (locked.removeprefix("sha256:") + ".jar")
+        locked = json.loads((site / LOCK).read_text())["components"]["roadfixture"]
+        installed = state(site) / "components" / (locked.removeprefix("sha256:") + ".jar")
         with ZipFile(installed) as jar:
             descriptor = json.loads(jar.read("component.json"))
         levels = (descriptor["api"], descriptor["authoring"]["api"])
         assert levels == ("0.5.11", "0.2.0"), levels
         inputs = selectors(site, "stone")
-        (site / "road.ae").write_text("fixture_road road { stations = [[7, -60, 7]] }\n")
+        (assembly(site) / "road.ae").write_text("fixture_road road { stations = [[7, -60, 7]] }\n")
         result = run(
             ae, site, "solve", "road", "--component", "roadfixture", "--solver", "stations", *inputs
         )[-1]["result"]
@@ -855,7 +892,7 @@ def verify_older_levels(runtime, target, road_jar):
         # The fixture road lowers no forms, so its only finding is that it wrote nothing.
         event = run(ae, site, "plan", *inputs)[-1]
         assert event["event"] == "finished", event
-        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", full("road"))], event
         print("older API levels: solved and planned at extension {} and authoring {}".format(*levels))
 
 
@@ -871,7 +908,7 @@ def verify_dependent_exports(runtime, target, road_jar):
         inputs = selectors(site, "stone")
 
         def solve(members, settings="", expect=0):
-            (site / "gate.ae").write_text(f"fixture_structure gate {{ {members} }}\n{settings}")
+            (assembly(site) / "gate.ae").write_text(f"fixture_structure gate {{ {members} }}\n{settings}")
             return run(
                 ae, site, "solve", "gate", "--component", "roadfixture", "--solver", "structure",
                 *inputs, expect=expect,
@@ -894,13 +931,13 @@ def verify_dependent_exports(runtime, target, road_jar):
                 "Corner radius 1 for gate is -3 blocks. Use 0 for a sharp corner or a positive"
                 " radius.",
                 {"min": [0, -64, 0], "max": [15, 8, 15]},
-                {"element": "gate", "member": "radius", "row": 0},
+                {"element": full("gate"), "member": "radius", "row": 0},
             ),
             (
                 crossing,
                 "The structure's line crosses itself.",
                 {"min": [6, -61, 4], "max": [6, -61, 4]},
-                {"element": "gate", "member": "points"},
+                {"element": full("gate"), "member": "points"},
             ),
         ):
             result = solve(members, expect=1)
@@ -927,7 +964,7 @@ def verify_opening_crossing(runtime, target, road_jar):
 
         stations = [[x, -58, z] for x in range(2, 8) for z in (5, 6)]
         openings = [[x, OPENING_FROM, z] for x, z in CROSSING_COLUMNS]
-        (site / "road.ae").write_text(
+        (assembly(site) / "road.ae").write_text(
             f"fixture_road road {{ stations = {stations} openings = {openings} opening_to = {OPENING_TO} }}\n"
         )
         road = run(
@@ -938,7 +975,7 @@ def verify_opening_crossing(runtime, target, road_jar):
         formation = solved_payload(site, "road", "formation")
         assert formation[:5] == b"AEFM\2", formation[:5]
 
-        (site / "grade.ae").write_text(
+        (assembly(site) / "grade.ae").write_text(
             "earthwork grade {\n"
             "  areas = [{ box = { min = [1, -64, 1] max = [9, -52, 10] } }]\n"
             "  cut_slope = 3\n  fill_slope = 3\n  replant = none\n  fits = [road, canal]\n}\n"
@@ -966,7 +1003,7 @@ def verify_opening_crossing(runtime, target, road_jar):
         event = run(ae, site, "plan", *inputs)[-1]
         # The fixture road lowers no forms, so its only finding is that it wrote nothing.
         assert event["event"] == "finished", event
-        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", full("road"))], event
         manifest = json.loads((site / event["path"] / "manifest.json").read_text())
         assert not manifest["blocking"], manifest
         cells = [
@@ -1044,7 +1081,7 @@ def verify_dependent_history(runtime, target, road_jar):
 
         def solve(east, capture, expect=0):
             cells = json.dumps([list(cell) for cell in moved_pier(east)])
-            (site / "pier.ae").write_text(f"fixture_pier pier {{ cells = {cells} }}\n")
+            (assembly(site) / "pier.ae").write_text(f"fixture_pier pier {{ cells = {cells} }}\n")
             return run(
                 ae, site, "solve", "pier", "--component", "roadfixture", "--solver", "pier",
                 *inputs(capture), expect=expect,
@@ -1061,7 +1098,7 @@ def verify_dependent_history(runtime, target, road_jar):
         assert first["report"]["summary"] == "Pier of 8 cells; restores 0.", first
         built = apply(first, snapshot)
         assert built == {cell: BRICKS for cell in moved_pier(0)}, built
-        store = site / "data/stores/roadfixture/pier/ground.aeground"
+        store = assembly(site) / "data/stores/roadfixture/pier/ground.aeground"
         assert store.read_bytes().startswith(b"AEGS"), store
         applied = changed_capture(site, snapshot, built)
 
@@ -1079,7 +1116,7 @@ def verify_dependent_history(runtime, target, road_jar):
 
         blocked = (8, -60, 6)
         obstructed = changed_capture(site, moved, {blocked: PLANKS})
-        saved = hashes(site / "data")
+        saved = hashes(assembly(site) / "data")
         stopped = solve(2, obstructed, expect=1)
         assert stopped["outcome"] == "stopped" and not stopped["edit"] and not stopped["files"], (
             stopped
@@ -1089,9 +1126,9 @@ def verify_dependent_history(runtime, target, road_jar):
             "reason": "The planned change cannot replace minecraft:oak_planks with"
             " minecraft:stone_bricks.",
             "box": {"min": list(blocked), "max": list(blocked)},
-            "subject": {"element": "pier", "member": "solved"},
+            "subject": {"element": full("pier"), "member": "solved"},
         }, stop
-        assert hashes(site / "data") == saved, "a stopped solve changed the accepted pair"
+        assert hashes(assembly(site) / "data") == saved, "a stopped solve changed the accepted pair"
         print("dependent history stop:", json.dumps(stop, sort_keys=True))
 
 
@@ -1109,7 +1146,7 @@ def verify_staged_pier(runtime, target, road_jar):
         def plan(bottom, capture, *arguments):
             """Solves and accepts a pier whose lowest cell is at bottom, then plans it."""
             cells = [] if bottom is None else [[7, y, 6] for y in range(bottom, bottom + 4)]
-            (site / "pier.ae").write_text(f"fixture_pier pier {{ cells = {json.dumps(cells)} }}\n")
+            (assembly(site) / "pier.ae").write_text(f"fixture_pier pier {{ cells = {json.dumps(cells)} }}\n")
             inputs = "--registry", registry, "--snapshot", capture
             result = run(
                 ae, site, "solve", "pier", "--component", "roadfixture", "--solver", "pier", *inputs
@@ -1167,7 +1204,7 @@ def abutment_cells(z):
 
 # A plan over blocks that already stand writes nothing. The Earthwork's guarded fill also skips the
 # structure's block at a held cell.
-STANDING = [("AE5007", "abutment"), ("AE5007", "grade"), ("AE5008", "grade")]
+STANDING = [("AE5007", full("abutment")), ("AE5007", full("grade")), ("AE5008", full("grade"))]
 
 
 def answer(payload):
@@ -1198,7 +1235,7 @@ class AbutmentSite:
         self.grade()
 
     def grade(self, fits="[abutment]"):
-        (self.site / "grade.ae").write_text(
+        (assembly(self.site) / "grade.ae").write_text(
             "earthwork grade {\n"
             "  areas = [{ box = { min = [2,-64,2] max = [13,-52,10] } }]\n"
             f"  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = {fits}\n}}\n"
@@ -1212,7 +1249,7 @@ class AbutmentSite:
             opened += f" open = {json.dumps([list(c) for c in emptied])}"
         if clears:
             opened += f" clears = {json.dumps([list(c) for c in clears])}"
-        (self.site / "abutment.ae").write_text(
+        (assembly(self.site) / "abutment.ae").write_text(
             f"fixture_abutment abutment {{ cells = {json.dumps([list(c) for c in cells])}"
             f" stations = {stations}{opened} }}\n"
         )
@@ -1342,7 +1379,7 @@ def verify_plant_owed_past_cut_ground(runtime, target, road_jar):
         again = fixture.solve("abutment", "abutment", "roadfixture", cut)
         assert again["report"]["summary"].endswith("restores 0."), again["report"]
         fixture.solve_both(cut)
-        fixture.plan(cut, findings=[("AE5007", "abutment"), ("AE5007", "grade")])
+        fixture.plan(cut, findings=[("AE5007", full("abutment")), ("AE5007", full("grade"))])
 
         fixture.design([], stations=[])
         fixture.solve_both(cut)
@@ -1376,7 +1413,7 @@ class SpillSite(AbutmentSite):
         """Writes the design, and returns the capture with the spill cells open."""
         bodies = [("upper", 2, 4, -58)] + ([("lower", 6, 9, -60)] if lower else [])
         self.fits = ["abutment"] + [name for name, *_ in bodies]
-        (self.site / "water.ae").write_text(
+        (assembly(self.site) / "water.ae").write_text(
             "settings earthworks { shore_hold = 0 shore_blend = 0 }\n"
             + "".join(
                 f"water_body {name} {{ shape = channel points = [[{west},0,7],[{east},0,7]]"
@@ -1388,14 +1425,14 @@ class SpillSite(AbutmentSite):
         return changed_capture(self.site, self.plain, {tuple(at): AIR for at in spills})
 
     def dig(self, cells, stations, spills):
-        (self.site / "grade.ae").write_text(
+        (assembly(self.site) / "grade.ae").write_text(
             "earthwork grade {\n"
             "  areas = [{ box = { min = [1,-63,4] max = [11,-52,10] } }]\n"
             f"  cut_slope = 12\n  fill_slope = 12\n  replant = none\n"
             f"  fits = [{', '.join(self.fits)}]\n}}\n"
         )
         sealed = f" seals = {json.dumps(cells)}" if cells else ""
-        (self.site / "abutment.ae").write_text(
+        (assembly(self.site) / "abutment.ae").write_text(
             f"fixture_abutment abutment {{ cells = {json.dumps(list(cells))}"
             f" stations = {json.dumps(list(stations))} spills = {json.dumps(spills)}{sealed} }}\n"
         )
@@ -1496,7 +1533,7 @@ def verify_cleared_plant_bears_nothing(runtime, target, road_jar):
             runtime / "ae", target, Path(tmp), road_jar, {TALL_GRASS: TALL_PLANT_FAMILY}
         )
         start = changed_capture(fixture.site, fixture.pristine, plant)
-        (fixture.site / "road.ae").write_text(
+        (assembly(fixture.site) / "road.ae").write_text(
             f"fixture_road road {{ stations = {HIGH_STATIONS} }}\n"
         )
         fixture.design([], stations=[], clears=[lower, upper])
@@ -1506,7 +1543,7 @@ def verify_cleared_plant_bears_nothing(runtime, target, road_jar):
         fixture.solve_both(start)
         formation = solved_payload(fixture.site, "abutment", "formation")
         assert formation[:5] == b"AEFM\4", formation[:5]
-        changes, built = fixture.plan(start, findings=[("AE5007", "road")])
+        changes, built = fixture.plan(start, findings=[("AE5007", full("road"))])
         assert changes[lower] == DIRT and changes[upper] == DIRT, changes
         assert {cell: changes.get(cell) for cell in under} == {c: STONE for c in under}, changes
 
@@ -1514,7 +1551,7 @@ def verify_cleared_plant_bears_nothing(runtime, target, road_jar):
             shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
         fixture.grade(fits="[road]")
         fixture.solve_earthwork(built)
-        changes, unchanged = fixture.plan(built, findings=[("AE5007", "grade"), ("AE5007", "road")])
+        changes, unchanged = fixture.plan(built, findings=[("AE5007", full("grade")), ("AE5007", full("road"))])
         assert unchanged == built, changes
     print("claimed cells: a cleared plant leaves the ground under it to the profile")
 
@@ -1534,12 +1571,12 @@ def verify_floor_lowered_and_raised(runtime, target, road_jar):
 
         fixture.design([*deep, floor], stations=HIGH_STATIONS)
         fixture.solve_both(built)
-        changes, lowered = fixture.plan(built, findings=[("AE5008", "grade")])
+        changes, lowered = fixture.plan(built, findings=[("AE5008", full("grade"))])
         assert {cell: changes[cell] for cell in deep} == {c: BRICKS for c in deep}, changes
 
         fixture.design([floor], stations=HIGH_STATIONS)
         fixture.solve_both(lowered)
-        changes, raised = fixture.plan(lowered, findings=[("AE5008", "grade")])
+        changes, raised = fixture.plan(lowered, findings=[("AE5008", full("grade"))])
         assert raised == built, changes
         solve_again_without_changes(fixture, raised, findings=STANDING)
     print("claimed cells: a floor lowered and raised again has its first ground under it")
@@ -1602,7 +1639,7 @@ def verify_built_and_moved_abutment(runtime, target, road_jar):
         assert stop == {
             "reason": "The survey found a built or unknown block in Area 1: minecraft:oak_planks.",
             "box": {"min": list(blocked), "max": list(blocked)},
-            "subject": {"element": "grade", "member": "areas", "row": 0, "field": "box"},
+            "subject": {"element": full("grade"), "member": "areas", "row": 0, "field": "box"},
         }, stop
         print("unclaimed block stop:", json.dumps(stop, sort_keys=True))
 
@@ -1687,11 +1724,11 @@ SOILS = (
 
 
 def square_of_chunks(site, snapshot, side):
-    """The one-chunk capture repeated over `side` chunks each way, with the site's bounds around it."""
-    design = site / "site.ae"
+    """The one-chunk capture repeated over `side` chunks each way, with the assembly's bounds around it."""
+    design = assembly(site) / "assembly.ae"
     last = side * 16 - 1
     design.write_text(design.read_text().replace("max = [15, 8, 15]", f"max = [{last}, 8, {last}]"))
-    captures = site / ".ae/snapshots"
+    captures = state(site) / "snapshots"
     seed = json.loads((captures / (snapshot + ".json")).read_bytes())
     (chunk,) = seed["chunks"]
     seed["box"]["count_x"] = seed["box"]["count_z"] = side
@@ -1727,18 +1764,18 @@ class TunnelSite:
         fits = list(self.water)
         if road is None:
             # A road that is taken out takes its published formation with it.
-            (self.site / "road.ae").unlink(missing_ok=True)
-            (self.site / "data/solved/road.formation").unlink(missing_ok=True)
+            (assembly(self.site) / "road.ae").unlink(missing_ok=True)
+            (assembly(self.site) / "data/solved/road.formation").unlink(missing_ok=True)
         else:
             stations = [[x, road, z] for x in xs for z in self.soil.road_z]
-            (self.site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
+            (assembly(self.site) / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
             fits.append("road")
         for name, members in tunnels.items():
             text = " ".join(f"{m} = {[list(c) for c in cells]}" for m, cells in members.items())
-            (self.site / f"{name}.ae").write_text(f"fixture_tunnel {name} {{ {text} }}\n")
+            (assembly(self.site) / f"{name}.ae").write_text(f"fixture_tunnel {name} {{ {text} }}\n")
             fits.append(name)
         (west, north), (east, south) = self.soil.area
-        (self.site / "grade.ae").write_text(
+        (assembly(self.site) / "grade.ae").write_text(
             "earthwork grade {\n"
             f"  areas = [{{ box = {{ min = [{west},-64,{north}] max = [{east},-50,{south}] }} }}]\n"
             f"  cut_slope = {self.soil.cut_slope}\n  fill_slope = {self.soil.fill_slope}\n"
@@ -1972,7 +2009,7 @@ def verify_passage_stops(runtime, target, road_jar):
             )
             if case["water"]:
                 fixture.water = ["pool"]
-                (fixture.site / "water.ae").write_text(
+                (assembly(fixture.site) / "water.ae").write_text(
                     "settings earthworks { shore_hold = 0 shore_blend = 0 }\n"
                     "water_body pool { shape = channel points = [[4,0,7],[6,0,7]] width = 3"
                     ' level = -57 depth = 2 shore = "minecraft:sand" }\n'
@@ -1999,7 +2036,7 @@ def verify_changed_cell_stops(fixture, capture, cell, design):
     """The abutment stops at a block that someone else put where its accepted solve wrote."""
     fixture.design(*design)
     obstructed = changed_capture(fixture.site, capture, {cell: PLANKS})
-    saved = hashes(fixture.site / "data")
+    saved = hashes(assembly(fixture.site) / "data")
     stopped = fixture.solve("abutment", "abutment", "roadfixture", obstructed, expect=1)
     assert stopped["outcome"] == "stopped" and not stopped["edit"] and not stopped["files"], stopped
     (stop,) = stopped["report"]["stops"]
@@ -2007,8 +2044,8 @@ def verify_changed_cell_stops(fixture, capture, cell, design):
         "This block changed since the Saved solution was accepted."
     ), stop
     assert stop["box"] == {"min": list(cell), "max": list(cell)}, stop
-    assert stop["subject"] == {"element": "abutment", "member": "solved"}, stop
-    assert hashes(fixture.site / "data") == saved, "a stopped solve changed the accepted files"
+    assert stop["subject"] == {"element": full("abutment"), "member": "solved"}, stop
+    assert hashes(assembly(fixture.site) / "data") == saved, "a stopped solve changed the accepted files"
     print("changed cell stop:", json.dumps(stop, sort_keys=True))
 
 
@@ -2019,7 +2056,7 @@ def earthwork_alone(runtime, directory, target, road_jar):
     fixture.design([])
     fixture.solve_both(fixture.pristine)
     # An abutment with no cells writes nothing, which the plan reports.
-    changes, _ = fixture.plan(fixture.pristine, findings=[("AE5007", "abutment")])
+    changes, _ = fixture.plan(fixture.pristine, findings=[("AE5007", full("abutment"))])
     return changes
 
 
@@ -2073,8 +2110,8 @@ PLANTS_UNDER_PLATFORM = {
 def verify_tree_at_capture_edge(runtime, site):
     """Only the site's chunk is captured. The oak's trunk stands on the western edge."""
     ae = runtime / "ae"
-    shutil.rmtree(site / "data")
-    (site / "grade.ae").write_text(
+    shutil.rmtree(assembly(site) / "data")
+    (assembly(site) / "grade.ae").write_text(
         "earthwork grade {\n"
         "  areas = [{ box = { min = [0,-64,0] max = [15,-49,15] } }]\n"
         "  pads = [{ box = { min = [8,-64,7] max = [9,-49,8] } level = -59 }]\n"
@@ -2114,7 +2151,7 @@ def verify_platform_moved_down(runtime, target):
         site = Path(tmp) / "site"
         shutil.copytree(target, site)
         for stale in ("grade.ae", "data"):
-            path = site / stale
+            path = assembly(site) / stale
             shutil.rmtree(path) if path.is_dir() else path.unlink()
         registry, untouched = world(
             site,
@@ -2130,7 +2167,7 @@ def verify_platform_moved_down(runtime, target):
         pristine = changed_capture(site, untouched, PLANTS_UNDER_PLATFORM)
 
         def solve(level, capture, expect=0):
-            (site / "grade.ae").write_text(
+            (assembly(site) / "grade.ae").write_text(
                 "earthwork grade {\n"
                 "  areas = [{ box = { min = [1,-64,1] max = [12,-49,12] } }]\n"
                 f"  pads = [{{ box = {{ min = [5,-64,5] max = [8,-49,8] }} level = {level} }}]\n"
@@ -2161,7 +2198,7 @@ def verify_platform_moved_down(runtime, target):
 
         built = (6, -57, 6)
         obstructed = changed_capture(site, filled, {built: PLANKS})
-        saved = hashes(site / "data")
+        saved = hashes(assembly(site) / "data")
         stopped = solve(-59, obstructed, expect=1)
         assert stopped["outcome"] == "stopped" and not stopped["edit"] and not stopped["files"], (
             stopped
@@ -2170,7 +2207,7 @@ def verify_platform_moved_down(runtime, target):
         assert stop["reason"].startswith("This block changed since"), stop
         assert "captured minecraft:oak_planks" in stop["reason"], stop
         assert stop["box"] == {"min": list(built), "max": list(built)}, stop
-        assert hashes(site / "data") == saved, "a stopped solve changed the accepted pair"
+        assert hashes(assembly(site) / "data") == saved, "a stopped solve changed the accepted pair"
         print("built block in the fill:", json.dumps(stop, sort_keys=True))
 
         cut, lowered, under_cut = apply(-59, filled)
@@ -2234,7 +2271,7 @@ def verify_cover_on_raised_pad(runtime, target):
         site = Path(tmp) / "site"
         shutil.copytree(target, site)
         for stale in ("grade.ae", "data"):
-            path = site / stale
+            path = assembly(site) / stale
             shutil.rmtree(path) if path.is_dir() else path.unlink()
         registry, untouched = world(
             site,
@@ -2257,7 +2294,7 @@ def verify_cover_on_raised_pad(runtime, target):
                 if level is not None
                 else ""
             )
-            (site / "grade.ae").write_text(
+            (assembly(site) / "grade.ae").write_text(
                 "earthwork grade {\n"
                 "  areas = [{ box = { min = [1,-64,1] max = [12,-49,12] } }]\n"
                 f"{pads}  cut_slope = 1\n  fill_slope = 1\n  replant = none\n}}\n"
@@ -2356,7 +2393,7 @@ class RaisedRoad:
             },
         )
         self.pristine = changed_capture(self.site, untouched, plants)
-        (self.site / "grade.ae").write_text(
+        (assembly(self.site) / "grade.ae").write_text(
             "earthwork grade {\n"
             "  areas = [{ box = { min = [0,-64,0] max = [15,-44,15] } }]\n"
             "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
@@ -2368,7 +2405,7 @@ class RaisedRoad:
         opened = ""
         if openings:
             opened = f" openings = {json.dumps(openings)} opening_to = {opening_to}"
-        (self.site / "road.ae").write_text(f"fixture_road road {{ stations = {stations}{opened} }}\n")
+        (assembly(self.site) / "road.ae").write_text(f"fixture_road road {{ stations = {stations}{opened} }}\n")
         self._accept(capture, "road", "stations", "roadfixture", "formation")
 
     def earthwork(self, capture, *silent):
@@ -2382,7 +2419,7 @@ class RaisedRoad:
         event = run(self.ae, self.site, "plan", *inputs)[-1]
         found = [(f["code"], f["name"]) for f in event["findings"]]
         assert event["event"] == "finished", event
-        assert found == [("AE5007", name) for name in (*silent, "road")], event
+        assert found == [("AE5007", full(name)) for name in (*silent, "road")], event
         return self.site / event["path"]
 
     def _accept(self, capture, element, solver, component, member):
@@ -2500,11 +2537,11 @@ def verify_structure_where_a_plant_was_cleared(runtime, target, road_jar):
             road.publish(road.pristine, level, culvert, -60)
             opened = road.earthwork(road.pristine)
             cleared = changed_capture(road.site, road.pristine, planned_changes(opened))
-            grade = road.site / "grade.ae"
+            grade = assembly(road.site) / "grade.ae"
             grade.write_text(grade.read_text().replace("fits = [road]", "fits = [road, abutment]"))
 
             def build(capture, cells):
-                (road.site / "abutment.ae").write_text(
+                (assembly(road.site) / "abutment.ae").write_text(
                     f"fixture_abutment abutment {{ cells = {cells} stations = [] }}\n"
                 )
                 for solver, member in (("abutment", "solved"), ("abutment_formation", "formation")):
@@ -2566,14 +2603,14 @@ def _plan_split_plant(road, cells, emptied, narrowed):
 
     Where `narrowed` is set, the Area also leaves the plant for a while before the structure goes.
     """
-    grade = road.site / "grade.ae"
+    grade = assembly(road.site) / "grade.ae"
     structure = [list(cell) for cell in cells]
 
     def fit(names):
         grade.write_text(re.sub(r"fits = \[.*?\]", f"fits = [{names}]", grade.read_text()))
 
     def build(capture, wanted):
-        (road.site / "abutment.ae").write_text(
+        (assembly(road.site) / "abutment.ae").write_text(
             f"fixture_abutment abutment {{ cells = {wanted} stations = [] }}\n"
         )
         for solver, member in (("abutment", "solved"), ("abutment_formation", "formation")):
@@ -2652,7 +2689,7 @@ def verify_structure_moved_over_a_plant(way, plant, runtime, target, road_jar):
         fixture.design([*moved, *leg], stations=platform)
         fixture.solve_both(built)
         # AE5008 names the structure's cell that the earthwork leaves to the structure.
-        changes, filled = fixture.plan(built, findings=[("AE5008", "grade")])
+        changes, filled = fixture.plan(built, findings=[("AE5008", full("grade"))])
         assert changes[freed] == DIRT, changes
         fixture.solve_both(filled)
         again, unchanged = fixture.plan(filled, findings=STANDING)
@@ -2705,7 +2742,7 @@ def verify_plant_grown_in_a_saved_column(runtime, target, road_jar):
                     else f"  pads = [{{ box = {{ min = [{box[0][0]},-64,{box[0][1]}]"
                     f" max = [{box[1][0]},-52,{box[1][1]}] }} level = {top} }}]\n"
                 )
-                (fixture.site / "grade.ae").write_text(
+                (assembly(fixture.site) / "grade.ae").write_text(
                     "earthwork grade {\n"
                     "  areas = [{ box = { min = [1,-64,1] max = [14,-52,11] } }]\n"
                     f"{pads}  cut_slope = 1\n  fill_slope = 1\n  replant = none\n"
@@ -2765,7 +2802,7 @@ def assert_both_ends_stale(ae, site, inputs):
     stale = sorted(
         f["name"] for f in event["findings"] if f["code"] == "AE3005" and f["cause"] == "stale"
     )
-    assert stale == sorted(LONG_ROAD_ENDS), event
+    assert stale == sorted(full(end) for end in LONG_ROAD_ENDS), event
 
 
 def verify_long_road(runtime, target, road_jar):
@@ -2782,7 +2819,7 @@ def verify_long_road(runtime, target, road_jar):
 
         def road(rows):
             stations = [[x, y, z] for (x, z), y in sorted(rows.items())]
-            (site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
+            (assembly(site) / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
             result = run(
                 ae, site, "solve", "road", "--component", "roadfixture", "--solver", "stations",
                 *inputs,
@@ -2790,31 +2827,28 @@ def verify_long_road(runtime, target, road_jar):
             assert result["outcome"] == "done", result
             accept_fixture(site, result, "road", "formation", "roadfixture")
 
-        def accept_end(end, result, box):
-            assert result["outcome"] == "done" and not result["report"]["stops"], result
-            report = f" Fit 1, road: 27 of 42 rows are outside the Areas, {box}."
-            assert result["report"]["summary"].endswith(report), result["report"]
-            accept_fixture(site, result, end, "solved", "earthworks")
-            return solved_payload(site, end, "solved")
-
         def solve_ends(boxes):
             """Solve the two earthworks as one review set, and give each payload by its end."""
-            payloads = {}
+            offers = []
             for result in run(ae, site, "solve", "--stale", *inputs)[-1]["review"]:
                 solved = result["edit"]["documentChanges"][0]
                 end = solved["designUri"].rsplit("/", 1)[-1].removesuffix(".ae")
-                payloads[end] = accept_end(end, result, boxes[end])
-            return payloads
+                assert result["outcome"] == "done" and not result["report"]["stops"], result
+                report = f" Fit 1, road: 27 of 42 rows are outside the Areas, {boxes[end]}."
+                assert result["report"]["summary"].endswith(report), result["report"]
+                offers.append((result, end, "solved", "earthworks"))
+            accept_review(site, offers)
+            return {end: solved_payload(site, end, "solved") for _, end, _, _ in offers}
 
         def planned():
             event = run(ae, site, "plan", *inputs)[-1]
             assert event["event"] == "finished", event
             # The fixture road lowers no forms, so its only finding is that it wrote nothing.
-            assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+            assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", full("road"))], event
             return planned_changes(site / event["path"])
 
         for end, ((west, east), _, _) in LONG_ROAD_ENDS.items():
-            (site / f"{end}.ae").write_text(
+            (assembly(site) / f"{end}.ae").write_text(
                 f"earthwork {end} {{\n"
                 f"  areas = [{{ box = {{ min = [{west},-64,5] max = [{east},-52,11] }} }}]\n"
                 "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [road]\n}\n"
@@ -2830,14 +2864,14 @@ def verify_long_road(runtime, target, road_jar):
         print("long road: an earthwork at each end solves and plans", len(changes), "cells")
 
         # One byte of the Y of a row that neither earthwork covers, in the accepted formation alone.
-        formation = site / "data/solved/road.formation"
+        formation = assembly(site) / "data/solved/road.formation"
         accepted = formation.read_bytes()
         low_byte = accepted.index(b"AEFM\1") + 9 + 20 * sorted(LONG_ROAD).index((8, 8)) + 11
         edited = bytearray(accepted)
         edited[low_byte] ^= 1
-        formation.write_bytes(edited)
+        write_recorded(site, formation, bytes(edited))
         assert_both_ends_stale(ae, site, inputs)
-        formation.write_bytes(accepted)
+        write_recorded(site, formation, accepted)
         assert planned() == changes
 
         # The road moves over the middle and at one column of the east end, far from the west one.
@@ -2880,9 +2914,9 @@ def verify_given_up_end(runtime, target, road_jar):
     """
     with tempfile.TemporaryDirectory() as tmp:
         fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar)
-        (fixture.site / "grade.ae").unlink()
+        (assembly(fixture.site) / "grade.ae").unlink()
         for end, (low, high) in (("west", (0, 5)), ("east", (10, 15))):
-            (fixture.site / f"{end}.ae").write_text(
+            (assembly(fixture.site) / f"{end}.ae").write_text(
                 f"earthwork {end} {{\n"
                 f"  areas = [{{ box = {{ min = [{low},-64,4] max = [{high},-52,10] }} }}]\n"
                 "  cut_slope = 1\n  fill_slope = 1\n  replant = none\n  fits = [abutment]\n}\n"
@@ -2893,18 +2927,16 @@ def verify_given_up_end(runtime, target, road_jar):
             fixture.design(cells, stations=[row for end in ends for row in END_STATIONS[end]])
             fixture.publish(capture)
 
-        def accept_end(end, result):
-            assert result["outcome"] == "done" and not result["report"]["stops"], result
-            accept_fixture(fixture.site, result, end, "solved", "earthworks")
-            return result["report"]["summary"]
-
         def solve_review(capture):
             """Solve the two stale earthworks as one review set and return their summaries."""
             review = run(fixture.ae, fixture.site, "solve", "--stale", *fixture.inputs(capture))
-            summaries = {}
+            offers, summaries = [], {}
             for result in review[-1]["review"]:
+                assert result["outcome"] == "done" and not result["report"]["stops"], result
                 end = result["edit"]["documentChanges"][0]["designUri"].rsplit("/", 1)[-1][:-3]
-                summaries[end] = accept_end(end, result)
+                offers.append((result, end, "solved", "earthworks"))
+                summaries[end] = result["report"]["summary"]
+            accept_review(fixture.site, offers)
             assert sorted(summaries) == ["east", "west"], review
             return summaries
 
@@ -2960,14 +2992,10 @@ def curved_channel_site(target, tmp, radius):
     site = Path(tmp) / "site"
     shutil.copytree(target, site)
     for stale in ("grade.ae", "data"):
-        path = site / stale
+        path = assembly(site) / stale
         shutil.rmtree(path) if path.is_dir() else path.unlink()
-    (site / "site.ae").write_text(
-        'site earthworks_gate {\n  language = 1\n  uses = ["earthworks"]\n'
-        '  dimension = "minecraft:overworld"\n  bounds = { min = [0, -64, 0] max = [15, 8, 15] }\n}\n'
-    )
     points = ", ".join(f"[{x}, 0, {z}]" for x, z, _ in CURVED_CHANNEL)
-    (site / "grade.ae").write_text(
+    (assembly(site) / "grade.ae").write_text(
         "earthwork grade {\n"
         "  areas = [{ box = { min = [0, -64, 0] max = [12, -52, 12] } }]\n"
         "  cut_slope = 3\n  fill_slope = 3\n  replant = none\n  fits = [canal]\n}\n"
@@ -3047,10 +3075,10 @@ def verify_curved_channel(runtime, target):
     for radius, subject, reason in (
         (
             "[-4, 2]",
-            {"element": "canal", "member": "radius", "row": 0},
+            {"element": full("canal"), "member": "radius", "row": 0},
             "Corner radius 1 for canal is -4 blocks.",
         ),
-        ("[4]", {"element": "canal", "member": "radius"}, "Corner radii for canal hold 1 entry,"),
+        ("[4]", {"element": full("canal"), "member": "radius"}, "Corner radii for canal hold 1 entry,"),
     ):
         with tempfile.TemporaryDirectory() as tmp:
             site, inputs = curved_channel_site(target, tmp, radius)
@@ -3158,7 +3186,7 @@ def verify_clearing_stops_at_a_vine(runtime, target, road_jar):
             )
             site = road.site
             inputs = "--registry", road.registry, "--snapshot", road.pristine
-            grade = (site / "grade.ae").read_text()
+            grade = (assembly(site) / "grade.ae").read_text()
 
             def stop(element, component, solver):
                 result = run(
@@ -3170,11 +3198,11 @@ def verify_clearing_stops_at_a_vine(runtime, target, road_jar):
                 assert found["box"] == {"min": [10, -57, 7], "max": [10, -57, 7]}, found
                 return found["reason"]
 
-            (site / "grade.ae").unlink()
-            (site / "room.ae").write_text(ROOM)
+            (assembly(site) / "grade.ae").unlink()
+            (assembly(site) / "room.ae").write_text(ROOM)
             assert "with no log to hold them up" in stop("room", "roadfixture", "clearance")
-            (site / "room.ae").unlink()
-            (site / "grade.ae").write_text(grade)
+            (assembly(site) / "room.ae").unlink()
+            (assembly(site) / "grade.ae").write_text(grade)
             road.publish(road.pristine, -61)
             assert "without support" in stop("grade", "earthworks", "earthwork")
     print("dependent clearing: stops at a leaf that a vine gives a neighbor, as the earthwork does")
@@ -3271,7 +3299,7 @@ def verify_leaf_of_a_felled_tree(runtime, target, road_jar):
             result = fixture.solve("grade", "earthwork", "earthworks", removed)
             assert result["outcome"] == "done" and not result["report"]["stops"], result
             accept_fixture(fixture.site, result, "grade", "solved", "earthworks")
-            changes, restored = fixture.plan(removed, findings=[("AE5007", "abutment")])
+            changes, restored = fixture.plan(removed, findings=[("AE5007", full("abutment"))])
             assert restored == first, changes
             print(f"claimed cells: a leaf {label} goes with its tree and comes back with it")
 
@@ -3291,12 +3319,12 @@ def verify_leaf_of_a_lone_structure(runtime, target, road_jar):
     cases = (
         ("comes back while its tree stands", vined, {}, crown_leaf(1), ()),
         ("is air once its tree is felled", plain, felled, AIR, ()),
-        ("goes back under a vine", vined, felled, crown_leaf(7), (("AE4161", "abutment"),)),
+        ("goes back under a vine", vined, felled, crown_leaf(7), (("AE4161", full("abutment")),)),
     )
     for label, tree, felling, left, findings in cases:
         with tempfile.TemporaryDirectory() as tmp:
             fixture = AbutmentSite(runtime / "ae", target, Path(tmp), road_jar, tree_families())
-            (fixture.site / "grade.ae").unlink()
+            (assembly(fixture.site) / "grade.ae").unlink()
 
             def build(cells, capture):
                 fixture.design(cells)
@@ -3327,7 +3355,7 @@ def verify_planting_into_a_room(runtime, target, road_jar):
     for way in ("replant = none", "a formation over the room"):
         with tempfile.TemporaryDirectory() as tmp:
             site = road_site(ae, target, Path(tmp), road_jar)
-            (site / "data").mkdir()
+            (assembly(site) / "data").mkdir()
             grove = Grove(ae, site, cut=False, water=False)
             grove.design(plant=True)
             untouched = grove.capture({})
@@ -3339,7 +3367,7 @@ def verify_planting_into_a_room(runtime, target, road_jar):
             assert trees <= set(planted), planted
 
             def solve_room(capture):
-                (site / "room.ae").write_text(room)
+                (assembly(site) / "room.ae").write_text(room)
                 result = run(
                     ae, site, "solve", "room", "--component", "roadfixture",
                     "--solver", "clearance", *capture,
@@ -3357,23 +3385,23 @@ def verify_planting_into_a_room(runtime, target, road_jar):
             assert solve_room(done).startswith("Clears 8 blocks."), "the room holds the trees"
             changes, silent = planned(done)
             assert changes == {}, changes
-            assert silent == [("AE5007", "grade"), ("AE5007", "room")], silent
+            assert silent == [("AE5007", full("grade")), ("AE5007", full("room"))], silent
 
-            (site / "room.ae").unlink()
-            (site / "data/solved/room.solved").unlink()
-            grade = (site / "grade.ae").read_text()
+            (assembly(site) / "room.ae").unlink()
+            (assembly(site) / "data/solved/room.solved").unlink()
+            grade = (assembly(site) / "grade.ae").read_text()
             assert planting in grade and "fits = [crest]" in grade, grade
             if way == "replant = none":
-                (site / "grade.ae").write_text(grade.replace(planting, "replant = none"))
+                (assembly(site) / "grade.ae").write_text(grade.replace(planting, "replant = none"))
             else:
                 stations = [[x, -59, z] for x in range(1, 7) for z in range(4, 8)]
-                (site / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
+                (assembly(site) / "road.ae").write_text(f"fixture_road road {{ stations = {stations} }}\n")
                 result = run(
                     ae, site, "solve", "road", "--component", "roadfixture", "--solver", "stations",
                     *done,
                 )[-1]["result"]
                 accept_fixture(site, result, "road", "formation", "roadfixture")
-                (site / "grade.ae").write_text(grade.replace("fits = [crest]", "fits = [crest, road]"))
+                (assembly(site) / "grade.ae").write_text(grade.replace("fits = [crest]", "fits = [crest, road]"))
             grove.accept(done)
             changes, _ = planned(done)
             assert {cell: changes.get(cell) for cell in trees} == dict.fromkeys(trees, AIR), changes
@@ -3397,8 +3425,8 @@ def verify_clearing_under_snow(runtime, target, road_jar):
             plants={**PLANTS_ABOUT_A_ROOM, (7, -55, 7): SNOW},
             families={SNOW["block"]: tree_block({"layers": layers}, SNOW["properties"])},
         )
-        (road.site / "grade.ae").unlink()
-        (road.site / "room.ae").write_text(ROOM)
+        (assembly(road.site) / "grade.ae").unlink()
+        (assembly(road.site) / "room.ae").write_text(ROOM)
         inputs = "--registry", road.registry, "--snapshot", road.pristine
         result = run(
             ae, road.site, "solve", "room", "--component", "roadfixture", "--solver", "clearance",
@@ -3425,7 +3453,7 @@ def verify_dependent_clearing(runtime, target, road_jar):
         ae = runtime / "ae"
         road = RaisedRoad(ae, target, Path(tmp), road_jar, plants=PLANTS_ABOUT_A_ROOM)
         site, pristine = road.site, road.pristine
-        grade = (site / "grade.ae").read_text()
+        grade = (assembly(site) / "grade.ae").read_text()
 
         def inputs(capture):
             return "--registry", road.registry, "--snapshot", capture
@@ -3434,23 +3462,24 @@ def verify_dependent_clearing(runtime, target, road_jar):
             event = run(ae, site, "plan", *inputs(capture))[-1]
             assert event["event"] == "finished", event
             found = sorted((f["code"], f["name"]) for f in event["findings"])
-            assert found == sorted(("AE5007", name) for name in silent), event
+            assert found == sorted(("AE5007", full(name)) for name in silent), event
             return planned_changes(site / event["path"])
 
         def solve_stale(capture):
-            summaries = {}
+            offers, summaries = [], {}
             for result in run(ae, site, "solve", "--stale", *inputs(capture))[-1]["review"]:
                 assert not result["report"]["stops"], result
                 uri = result["edit"]["documentChanges"][0]
                 uri = uri.get("designUri", uri.get("newUri"))
                 name = uri.rsplit("/", 1)[-1].split(".")[0]
                 component = "roadfixture" if name == "room" else "earthworks"
-                accept_fixture(site, result, name, "solved", component)
+                offers.append((result, name, "solved", component))
                 summaries[name] = result["report"]["summary"]
+            accept_review(site, offers)
             return summaries
 
-        (site / "grade.ae").unlink()
-        (site / "room.ae").write_text(ROOM)
+        (assembly(site) / "grade.ae").unlink()
+        (assembly(site) / "room.ae").write_text(ROOM)
         result = run(
             ae, site, "solve", "room", "--component", "roadfixture", "--solver", "clearance",
             *inputs(pristine),
@@ -3462,29 +3491,32 @@ def verify_dependent_clearing(runtime, target, road_jar):
         alone = planned(pristine)
         assert alone == dict.fromkeys(TAKEN_FROM_THE_ROOM, AIR), alone
 
-        solved_room = site / "data/solved/room.solved"
+        solved_room = assembly(site) / "data/solved/room.solved"
+        # Accepting the earthwork alone writes a table without the room, which comes back below.
+        owner = json.loads(binding_table(site).read_bytes())["data/solved/room.solved"]
         aside = Path(tmp) / "room.solved"
         solved_room.rename(aside)
-        (site / "room.ae").unlink()
-        (site / "grade.ae").write_text(grade)
+        (assembly(site) / "room.ae").unlink()
+        (assembly(site) / "grade.ae").write_text(grade)
         road.publish(pristine, -61)
         earthwork = planned_changes(road.earthwork(pristine))
         assert earthwork == alone, sorted(set(earthwork) ^ set(alone))
 
         aside.rename(solved_room)
-        (site / "room.ae").write_text(ROOM)
+        (assembly(site) / "room.ae").write_text(ROOM)
+        bind(site, {"data/solved/room.solved": owner})
         assert planned(pristine, "road") == alone
         print("dependent clearing:", len(alone), "cells, as the earthwork over the same box")
 
         cleared = changed_capture(site, pristine, alone)
         refused = run(ae, site, "plan", *inputs(cleared), expect=1)[-1]
         stale = sorted(f["name"] for f in refused["findings"] if f["code"] == "AE3005")
-        assert refused["event"] == "refused" and stale == ["grade", "room"], refused
+        assert refused["event"] == "refused" and stale == [full("grade"), full("room")], refused
         summaries = solve_stale(cleared)
         assert summaries["room"] == "Clears 0 blocks. 0 of 12 columns stand on rock.", summaries
         assert planned(cleared, "grade", "road", "room") == {}
 
-        (site / "grade.ae").write_text(grade.replace("fits = [road]", "fits = []"))
+        (assembly(site) / "grade.ae").write_text(grade.replace("fits = [road]", "fits = []"))
         assert sorted(solve_stale(cleared)) == ["grade"]
         returned = planned(cleared, "road", "room")
         assert set(returned) == TAKEN_FROM_THE_ROOM, sorted(returned)
@@ -3507,7 +3539,7 @@ def verify_new_earthworks(runtime, target, road_jar):
         inputs = crossing_world(site)
 
         def earthwork(name, low, high, member):
-            (site / f"{name}.ae").write_text(
+            (assembly(site) / f"{name}.ae").write_text(
                 f"earthwork {name} {{\n"
                 f"  areas = [{{ box = {{ min = [{low[0]},-64,{low[1]}]"
                 f" max = [{high[0]},-52,{high[1]}] }} }}]\n"
@@ -3528,19 +3560,20 @@ def verify_new_earthworks(runtime, target, road_jar):
             accept_fixture(site, result, element, member, component)
 
         def solve_road(name, station):
-            (site / f"{name}.ae").write_text(
+            (assembly(site) / f"{name}.ae").write_text(
                 f"fixture_road {name} {{ stations = [{station}] }}\n"
             )
             result = solve(name, "stations", "roadfixture")["result"]
             accept(name, result, "formation", "roadfixture")
 
         def solve_stale():
-            names = []
+            offers = []
             for result in run(ae, site, "solve", "--stale", *inputs)[-1]["review"]:
                 name = Path(result["edit"]["documentChanges"][0]["newUri"]).stem
-                accept(name, result)
-                names.append(name)
-            return sorted(names)
+                assert not result["report"]["stops"], result
+                offers.append((result, name, "solved", "earthworks"))
+            accept_review(site, offers)
+            return sorted(name for _, name, _, _ in offers)
 
         def refused_plan():
             """The refused plan, without the note that a fixture road writes nothing."""
@@ -3548,7 +3581,7 @@ def verify_new_earthworks(runtime, target, road_jar):
             event["findings"] = [f for f in event["findings"] if f["code"] != "AE5007"]
             return event
 
-        (site / "pond.ae").write_text(
+        (assembly(site) / "pond.ae").write_text(
             "water_body pond { shape = lake points = [[3, 0, 3], [6, 0, 3], [6, 0, 6], [3, 0, 6]]"
             ' level = -61 depth = 2 shore = "minecraft:sand" }\n'
         )
@@ -3578,10 +3611,10 @@ def verify_new_earthworks(runtime, target, road_jar):
         event = run(ae, site, "plan", *inputs)[-1]
         assert event["event"] == "finished", event
         # The fixture road lowers no forms, so its only finding is that it wrote nothing.
-        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", "road")], event
+        assert [(f["code"], f["name"]) for f in event["findings"]] == [("AE5007", full("road"))], event
         print("new earthwork: each of two is solved by name while the other waits")
 
-        (site / "lane.ae").write_text("fixture_road lane { stations = [[7, -60, 13]] }\n")
+        (assembly(site) / "lane.ae").write_text("fixture_road lane { stations = [[7, -60, 13]] }\n")
         earthwork("verge", (5, 11), (9, 15), "fits = [lane]")
         stopped = solve("verge", "earthwork", "earthworks", expect=1)["result"]
         (stop,) = stopped["report"]["stops"]
@@ -3617,13 +3650,13 @@ def verify_channel_through_tall_plants(runtime, target):
         site = Path(tmp) / "site"
         shutil.copytree(target, site)
         for stale in ("grade.ae", "data"):
-            path = site / stale
+            path = assembly(site) / stale
             shutil.rmtree(path) if path.is_dir() else path.unlink()
         registry, flat = world(site, "stone", water=True, extra=families)
         planted = changed_capture(site, flat, plants)
 
         def solve_and_plan(capture, fits):
-            (site / "grade.ae").write_text(
+            (assembly(site) / "grade.ae").write_text(
                 "earthwork grade {\n"
                 "  areas = [{ box = { min = [1, -64, 1] max = [12, -52, 13] } }]\n"
                 f"  cut_slope = 3\n  fill_slope = 3\n  replant = none\n{fits}}}\n"
@@ -3640,7 +3673,7 @@ def verify_channel_through_tall_plants(runtime, target):
             assert not json.loads((site / event["path"] / "manifest.json").read_text())["blocking"]
             return planned_changes(site / event["path"])
 
-        (site / "canal.ae").write_text(
+        (assembly(site) / "canal.ae").write_text(
             "water_body canal { shape = channel points = [[5, 0, 3], [5, 0, 10]] width = 2"
             ' level = -61 depth = 2 shore = "minecraft:sand" }\n'
         )
@@ -3649,7 +3682,7 @@ def verify_channel_through_tall_plants(runtime, target):
         assert not left, left
         assert all(dug[cell]["block"] != plants[cell]["block"] for cell in plants), dug
 
-        (site / "canal.ae").unlink()
+        (assembly(site) / "canal.ae").unlink()
         built = changed_capture(site, planted, dug)
         restored = solve_and_plan(built, "")
         assert changed_capture(site, built, restored) == planted
@@ -3756,9 +3789,9 @@ def verify_edits_of_the_example(ae, target):
         verify_example(ae, site)
         restore_golden_design(site)
         plan = ("plan", *selectors(site, "bedrock"))
-        docs = site / "grade.ae"
+        docs = assembly(site) / "grade.ae"
         design = docs.read_text()
-        solved = site / "data/solved/grade.solved"
+        solved = assembly(site) / "data/solved/grade.solved"
         data = solved.read_bytes()
 
         def good():
@@ -3805,9 +3838,9 @@ def verify_edits_of_the_example(ae, target):
         docs.write_text(design + "\nsettings earthworks { bench_width = 4 }\n")
         assert_stale_plan(ae, site, plan[1:])
         docs.write_text(design)
-        solved.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        write_recorded(site, solved, data[:-1] + bytes([data[-1] ^ 1]))
         assert_stale_plan(ae, site, plan[1:])
-        solved.write_bytes(with_extra_byte(data))
+        write_recorded(site, solved, with_extra_byte(data))
         rejected("AE3003", "Restore both files of the last applied plan, or delete both and solve again.")
         solved.unlink()
         verify_terrace(ae, site, plan[1:])
@@ -3824,7 +3857,7 @@ def verify_terrace(ae, site, selectors):
     )
 
     def solve(fields):
-        docs = site / "grade.ae"
+        docs = assembly(site) / "grade.ae"
         source = design % fields
         docs.write_text(source)
         result = run(
@@ -3847,15 +3880,15 @@ def verify_terrace(ae, site, selectors):
 
         accept_fixture(site, result, "grade", "solved", "earthworks")
         assert docs.read_text() == source
-        assert (site / "data/solved/grade.solved").read_bytes() == encoded
-        assert (site / "data/stores/earthworks/grade/ground.aeground").is_file()
+        assert (assembly(site) / "data/solved/grade.solved").read_bytes() == encoded
+        assert (assembly(site) / "data/stores/earthworks/grade/ground.aeground").is_file()
         event = run(ae, site, "plan", *selectors)[-1]
         manifest = (site / event["path"] / "manifest.json").read_bytes()
         assert not json.loads(manifest)["blocking"], event
         # The directory owns the history. Moving the pair must admit a re-solve under the new name.
         docs.write_text(source.replace("earthwork grade {", "earthwork bank {"))
-        moved = (site / "data/solved/grade.solved").rename(site / "data/solved/bank.solved")
-        owner = (site / "data/stores/earthworks/grade").rename(site / "data/stores/earthworks/bank")
+        moved = (assembly(site) / "data/solved/grade.solved").rename(assembly(site) / "data/solved/bank.solved")
+        owner = (assembly(site) / "data/stores/earthworks/grade").rename(assembly(site) / "data/stores/earthworks/bank")
         renamed = run(
             ae,
             site,
@@ -3886,8 +3919,8 @@ def verify_terrace(ae, site, selectors):
 def verify_landform_point_elevations(ae, source):
     """A ridge's written Y binds the source while its X/Z line determines the edits."""
     with private_site(source) as site:
-        shutil.rmtree(site / "data")
-        design = site / "grade.ae"
+        shutil.rmtree(assembly(site) / "data")
+        design = assembly(site) / "grade.ae"
         inputs = selectors(site, "stone")
         level_line = """
 earthwork grade {
@@ -3933,12 +3966,18 @@ landform berm {
 
 def verify_presentation(ae, site):
     """Compare expected Inspector facts with default and written values from the real server."""
-    geometry = site / "inspector.ae"
+    geometry = assembly(site) / "inspector.ae"
     geometry.write_text(
         "water_body pond { shape = lake points = [[5,0,5],[8,0,5],[5,0,8]] level = -60 depth = 1 }\n"
         "terrace_edge crest { points = [[5,0,5],[8,0,5]] level = -60 }\n"
     )
-    targets = [("grade.ae", 0), ("grade.ae", 11), (geometry.name, 0), (geometry.name, 1)]
+    design = within("grade.ae")
+    targets = [
+        (design, 0),
+        (design, 11),
+        (within(geometry.name), 0),
+        (within(geometry.name), 1),
+    ]
     results, settings = presentation_replies(ae, site, targets)
     geometry.unlink()
 
@@ -4052,16 +4091,16 @@ def verify_presentation(ae, site):
 
 def verify_written_settings(ae, site):
     """A real settings block changes the inherited value without hiding an element override."""
-    settings_file = site / "settings.ae"
-    design_file = site / "grade.ae"
+    settings_file = assembly(site) / "settings.ae"
+    design_file = assembly(site) / "grade.ae"
     design = design_file.read_bytes()
     settings_file.write_text("settings earthworks { cut_slope = 1/2 clear = all }\n")
     design_file.write_bytes(
         design.replace(b"earthwork grade {", b"earthwork grade { cut_slope = 3/4")
     )
     try:
-        results, settings = presentation_replies(ae, site, [(design_file.name, 0)])
-        assert settings["block"]["path"] == settings_file.name, settings
+        results, settings = presentation_replies(ae, site, [(within(design_file.name), 0)])
+        assert settings["block"]["path"] == within(settings_file.name), settings
         expected = {"cut_slope": "1/2", "clear": "all"}
         written = {
             member["name"]: member
@@ -4104,14 +4143,14 @@ def print_presentation(grade, settings):
 
 
 if __name__ == "__main__":
-    command, *args = sys.argv[1:]
-    if command == "golden":
-        path = FIXTURE / "data/solved/grade.solved"
+    action, *args = sys.argv[1:]
+    if action == "golden":
+        path = assembly(FIXTURE) / "data/solved/grade.solved"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(golden())
-    elif command == "install":
+    elif action == "install":
         install(*map(Path, args))
-    elif command == "verify":
+    elif action == "verify":
         runtime, *files = map(Path, args)
         with light_runtime(runtime) as light:
             verify(light, *files)

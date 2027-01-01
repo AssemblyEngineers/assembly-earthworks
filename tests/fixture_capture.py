@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from fixture_runtime import sha
+from fixture_world import state as world_state
 
 MIN_Y = -64
 HEIGHT = 384
@@ -46,7 +47,7 @@ def replaced_states(plan):
 
 def changed_capture(site, snapshot, changes):
     """Replace cells in a synthetic snapshot of whole chunks and save it under its content digest."""
-    captures = site / ".ae/snapshots"
+    captures = world_state(site) / "snapshots"
     seed = json.loads((captures / (snapshot + ".json")).read_bytes())
     by_chunk = {}
     for (x, y, z), state in changes.items():
@@ -146,8 +147,8 @@ def world(
         "chunks": [chunk],
     }
     return (
-        save_capture(site / ".ae/registry", registry),
-        save_capture(site / ".ae/snapshots", snapshot),
+        save_capture(world_state(site) / "registry", registry),
+        save_capture(world_state(site) / "snapshots", snapshot),
     )
 
 

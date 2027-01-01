@@ -9,12 +9,13 @@ from fixture import accept_fixture, assert_stale_plan, run, solve_example
 from fixture_capture import AIR, changed_capture, family, planned_changes, save_capture, world
 from fixture_java import light_runtime
 from fixture_publication import private_site
+from fixture_world import assembly, state, within
 
 
 CELL = (5, -61, 5)
 NATURAL = {"block": "minecraft:end_stone", "properties": {}}
-SOLUTION = Path("data/solved/grade.solved")
-GROUND = Path("data/stores/earthworks/grade/ground.aeground")
+SOLUTION = Path(within("data/solved/grade.solved"))
+GROUND = Path(within("data/stores/earthworks/grade/ground.aeground"))
 
 
 def plan(ae, site, inputs):
@@ -27,14 +28,14 @@ def plan(ae, site, inputs):
 
 def cut_natural_block(ae, site):
     """Accept a cut and recapture its single clear, then retire the pad."""
-    shutil.rmtree(site / "data")
+    shutil.rmtree(assembly(site) / "data")
     registry_id, seed = world(site, "stone", soil_depth=2)
-    registries = site / ".ae/registry"
+    registries = state(site) / "registry"
     registry = json.loads((registries / (registry_id + ".json")).read_bytes())
     registry["blocks"][NATURAL["block"]] = family(True)
     original_registry = save_capture(registries, registry)
 
-    design = site / "grade.ae"
+    design = assembly(site) / "grade.ae"
     settings = f'settings earthworks {{ extra_natural = [{{ block = "{NATURAL["block"]}" }}] }}\n'
     area = (
         "earthwork grade { areas = [{ box = { min = [1,-64,1] max = [10,-52,10] } }]"

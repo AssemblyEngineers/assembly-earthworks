@@ -8,9 +8,10 @@ from hills_capture import Capture
 from berm_gate import archive_ledger, render
 from fixture import physics_pack, sha
 from hills_cases import Case
-from hills_gate import SITE, ROOT, PROFILE, TARGET, SEED, ae, accept, plans, solve, snap, writes
+from hills_gate import SITE, ROOT, PROFILE, TARGET, SEED, ae, accept, carry_ledger, plans, solve, snap, writes
 from landscape_gate import canopy_delta, selectors
 from terrace_gate import HILL, hill_design, bounds
+from fixture_world import assembly, create, full, state
 
 OUT=ROOT/'build/history-records'
 ARCHIVE=ROOT/'build/history-results'
@@ -18,25 +19,26 @@ CAPTURE=Case('history',HILL,halo=3)
 
 def stations(x):return [[x,73,z] for z in range(-913,-908)]
 def road(x):return 'fixture_road road { stations = '+json.dumps(stations(x))+' }\n'
+def archived_state():
+    """Where the retained road keeps its captures: the one first recorded is a site."""
+    root=ARCHIVE/'original-road'
+    return state(root) if state(root).is_dir() else root/'.ae'
 def archived_capture(key):
     evidence=json.loads((ARCHIVE/'original-road/record.json').read_bytes())
-    digest=evidence[key]; source=ARCHIVE/'original-road/.ae/snapshots'/(digest+'.json')
-    target=SITE/'.ae/snapshots'/source.name; target.parent.mkdir(parents=True,exist_ok=True)
+    digest=evidence[key]; source=archived_state()/'snapshots'/(digest+'.json')
+    target=state(SITE)/'snapshots'/source.name; target.parent.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(source,target);return Capture(target)
 
 def prepare(case,offline):
     assert not SITE.exists(),'preserve unfinished evidence and its receipts'
-    SITE.mkdir();(SITE/'data').mkdir()
-    if not offline:
-        for name in ('index','receipts'):
-            saved=ROOT/'build/hills-ledger'/name
-            if saved.exists():shutil.copytree(saved,SITE/name)
+    SITE.mkdir();(assembly(SITE)/'data').mkdir(parents=True)
+    if not offline:carry_ledger()
     site_bounds = (HILL[0], HILL[1], HILL[2]+1, HILL[3]) if case=='combined' else HILL
-    (SITE/'site.ae').write_text('site hills { language = 1 uses = ["earthworks", "roadfixture"] dimension = "minecraft:overworld" bounds = '+bounds(site_bounds)+' }\n')
+    create(SITE,'hills',['earthworks','roadfixture'],bounds(site_bounds))
     ae('component','add','--file',str(physics_pack()),'--file',str(ROOT/'build/libs/earthworks.jar'),'--file',str(ROOT/'build/libs/roadfixture.jar'))
     if offline:
-        source=ARCHIVE/'original-road/.ae/registry'
-        shutil.copytree(source,SITE/'.ae/registry',dirs_exist_ok=True)
+        source=archived_state()/'registry'
+        shutil.copytree(source,state(SITE)/'registry',dirs_exist_ok=True)
         reg=next(source.glob('*.json')).stem;b=archived_capture('initial_snapshot')
     else:
         reg=Path(ae('fetch','registry',*TARGET)['path']).stem;b=snap(CAPTURE)
@@ -48,14 +50,14 @@ def prepare(case,offline):
         # The peer owns the next column. Its donor, unlike its work box, lies inside grade.
         peer_box = bounds((HILL[2]+1,HILL[3],HILL[2]+1,HILL[3]),72,72)
         donor = bounds((HILL[2],HILL[3],HILL[2],HILL[3]),72,72)
-        (SITE/'peer.ae').write_text(f'earthwork peer {{ areas = [{{ box = {peer_box} }}] replant_from = {donor} }}\n')
+        (assembly(SITE)/'peer.ae').write_text(f'earthwork peer {{ areas = [{{ box = {peer_box} }}] replant_from = {donor} }}\n')
         grade,forms=hill_design('terraced-hillside')
         grade=grade.replace('replant = none','fits = [road, berm, pond] replant = match replant_from = '+bounds((-802,-910,-801,-909),65,77)+
                             ' pads = [{ box = '+bounds((-788,-899,-786,-898))+' level = 70 }] smooth = [{ box = '+bounds((-785,-908,-785,-908))+' radius = 2 }]')
         forms+='landform berm { shape = ridge points = [[-797,0,-892],[-793,0,-892]] height = 1 width = 2 }\n'
         forms+='water_body pond { shape = lake points = [[-807,0,-920],[-805,0,-920],[-805,0,-918],[-807,0,-918]] level = 68 depth = 1 }\n'
-    (SITE/'grade.ae').write_text(grade);(SITE/'forms.ae').write_text(forms)
-    road_design=road(-788);(SITE/'road.ae').write_text(road_design)
+    (assembly(SITE)/'grade.ae').write_text(grade);(assembly(SITE)/'forms.ae').write_text(forms)
+    road_design=road(-788);(assembly(SITE)/'road.ae').write_text(road_design)
     peer={}
     if case=='combined':
         # Every plan of the site waits for an earthwork that was never solved, so the peer is solved first.
@@ -69,7 +71,7 @@ def refusal(sel,code):
     assert event['event']=='refused' and event['reason']=='needs_solve' and findings,event
     assert all(f['cause']=='stale' for f in findings),findings
     # The peer can be stale too, which says nothing about the earthwork under test.
-    grade,=[f for f in findings if f['name']=='grade']
+    grade,=[f for f in findings if f['name']==full('grade')]
     return {'code':code,'message':grade['message'],'written_cells':0}
 
 def stale_inputs(sel):
@@ -77,16 +79,16 @@ def stale_inputs(sel):
            ('smooth','grade.ae','radius = 2','radius = 1'),('replant','grade.ae','replant = match','replant = none'),
            ('landform','forms.ae','height = 1','height = 2'),('road member','road.ae','-788','-789'),
            ('pond','forms.ae','depth = 1','depth = 2'),
-           ('settings','forms.ae','shore_hold = 0','shore_hold = 1'),('bounds','site.ae','-824','-825')]
+           ('settings','forms.ae','shore_hold = 0','shore_hold = 1'),('bounds','assembly.ae','-824','-825')]
     result={}
     for name,file,old,new in cases:
-        doc=SITE/file;text=doc.read_text();assert old in text;text2=text.replace(old,new);doc.write_text(text2)
+        doc=assembly(SITE)/file;text=doc.read_text();assert old in text;text2=text.replace(old,new);doc.write_text(text2)
         try:result[name]=refusal(sel,'AE3005')
         finally:doc.write_text(text)
     return result
 
 def peer_exclusion(sel):
-    doc=SITE/'peer.ae'; original=doc.read_text()
+    doc=assembly(SITE)/'peer.ae'; original=doc.read_text()
     x,z=HILL[2],HILL[3]
     # The second box shares just its minimum corner with the solved earthwork.
     crossing=bounds((x,z,x+1,z),72,72)
@@ -102,17 +104,22 @@ def peer_exclusion(sel):
 
 def solve_twice(sel):
     first=solve('grade','earthworks','earthwork',sel);repeat=solve('grade','earthworks','earthwork',sel)
-    def files(result):return {Path(f).name:sha((SITE/f).read_bytes()) for f in result['files']}
-    assert first['report']==repeat['report'] and files(first)==files(repeat)
+    def files(result):return {Path(f).name:sha((SITE/f).read_bytes()) for f in result['files'] if Path(f).name!='evidence.json'}
+    def evidence(result):
+        # The record of one job names that job, and its set digest covers the name.
+        name,=[f for f in result['files'] if Path(f).name=='evidence.json']
+        record=json.loads((SITE/name).read_bytes().replace(result['job'].encode(),b'job'));del record['set']
+        return record
+    assert first['report']==repeat['report'] and files(first)==files(repeat) and evidence(first)==evidence(repeat)
     return {'report':first['report'],'solution_sha256':accept(first),'proposals':files(first)}
 
 def move(e,b,a,reg,offline):
-    post=selectors(reg,a); store=SITE/'data/stores/earthworks/grade/ground.aeground'; original=store.read_bytes()
+    post=selectors(reg,a); store=assembly(SITE)/'data/stores/earthworks/grade/ground.aeground'; original=store.read_bytes()
     # A reviewed solution without accepted history must not silently adopt the applied ground.
     store.unlink()
     try:e['without_store']=solve('grade','earthworks','earthwork',post,'matching accepted intact-ground store unavailable')['report']
     finally:store.write_bytes(original)
-    doc=SITE/'road.ae';doc.write_text(doc.read_text().replace('-788','-796'))
+    doc=assembly(SITE)/'road.ae';doc.write_text(doc.read_text().replace('-788','-796'))
     e['stale_after_move']=refusal(selectors(reg,b),'AE3005')
     e['moved_formation_sha256']=accept(solve('road','roadfixture','stations',post), 'road', 'formation', 'roadfixture')
     assert e['moved_formation_sha256']!=e['formation_sha256']

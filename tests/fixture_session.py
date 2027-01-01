@@ -4,6 +4,8 @@ import json
 import subprocess
 from threading import Event, Timer
 
+from fixture_world import handshake
+
 
 class Session:
     """Each call finishes before the next one starts. Notifications can arrive at any time."""
@@ -77,7 +79,14 @@ def presentation_replies(ae, site, targets):
         deadline.start()
         try:
             session = Session(process.stdout, process.stdin)
-            session.call("initialize", {"rootUri": site.resolve().as_uri(), "capabilities": {}})
+            session.call(
+                "initialize",
+                {
+                    "rootUri": site.resolve().as_uri(),
+                    "capabilities": {},
+                    "initializationOptions": handshake(site),
+                },
+            )
             session.send("initialized", {})
             results = inspect_members(session, targets)
             session.call("shutdown")

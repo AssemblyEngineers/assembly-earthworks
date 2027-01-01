@@ -9,8 +9,25 @@ from fixture_runtime import DEFAULT_RUNTIME
 from hills_capture import Capture
 from hills_cases import CASES, earth
 from start_hills import HILLS, SITE, SEED
+from fixture_world import assembly, create, records, solved_file
 
 AE=Path(os.environ.get('AE_RUNTIME', DEFAULT_RUNTIME))/'ae'; PROFILE=HILLS/'servers.json'; TARGET=('--servers',str(PROFILE),'--server','earthworks-hills')
+
+LEDGER=ROOT/'build/hills-ledger'
+
+def carry_ledger(required=False):
+    """Continue the receipt numbers of earlier gate worlds, which the server has already seen."""
+    assert not (LEDGER/'index').exists(),f'{LEDGER} is the ledger of a site; use the converted one of that site'
+    for name,path in records(SITE).items():
+        if required or (LEDGER/name).exists(): shutil.copytree(LEDGER/name,path)
+
+def archive_ledger():
+    # `ae` writes the manifest with the first receipt.
+    if not (records(SITE)['ownership']/'manifest.json').exists(): return
+    LEDGER.mkdir(exist_ok=True)
+    for name,path in records(SITE).items():
+        if (LEDGER/name).exists(): shutil.rmtree(LEDGER/name)
+        shutil.copytree(path,LEDGER/name)
 
 def ae(*args,expect=0): return run(AE,SITE,*args,expect=expect)[-1]
 
@@ -68,12 +85,10 @@ def case_assert(case,survey,before,after):
         assert survey.top(3924,1560)==after.top(3924,1560)==69 and after.top(3924,1560)-after.top(3926,1560)==7
 
 def execute(case):
-    ledger=ROOT/'build/hills-ledger'
-    assert not SITE.exists(),'preserve the previous gate directory first';SITE.mkdir();(SITE/'data').mkdir()
-    if ledger.exists():
-        for name in ('index','receipts'): shutil.copytree(ledger/name,SITE/name)
+    assert not SITE.exists(),'preserve the previous gate directory first';SITE.mkdir();(assembly(SITE)/'data').mkdir(parents=True)
+    carry_ledger()
     x1,z1,x2,z2=case.box
-    (SITE/'site.ae').write_text('site hills { language = 1 uses = ["earthworks", "roadfixture"] dimension = "minecraft:overworld" bounds = { min = ['+f'{x1}, 50, {z1}'+'] max = ['+f'{x2}, 99, {z2}'+'] } }\n')
+    create(SITE,'hills',['earthworks','roadfixture'],f'{{ min = [{x1}, 50, {z1}] max = [{x2}, 99, {z2}] }}')
     ae('component','add','--file',str(physics_pack()))
     for jar in ['earthworks','roadfixture']: ae('component','add','--file',str(ROOT/f'build/libs/{jar}.jar'))
     registry=Path(ae('fetch','registry',*TARGET)['path']).stem; initial=snap(case);before=initial
@@ -81,23 +96,23 @@ def execute(case):
     setupReceipt=None
     try:
         if case.setup:
-            prep=SITE/'defects.ae';prep.write_text(''.join(f'cells defect_{n} {{ box = {{ min = [{x},{y},{z}] max = [{xx},{yy},{zz}] }} block = "minecraft:stone" }}\n' for n,(x,y,z,xx,yy,zz) in enumerate(case.setup)))
+            prep=assembly(SITE)/'defects.ae';prep.write_text(''.join(f'cells defect_{n} {{ box = {{ min = [{x},{y},{z}] max = [{xx},{yy},{zz}] }} block = "minecraft:stone" }}\n' for n,(x,y,z,xx,yy,zz) in enumerate(case.setup)))
             pid,path,_=plans(('--registry',registry,'--snapshot',initial.path.stem));desired=writes(path)
             permitted={(x,y,z) for x1,y1,z1,x2,y2,z2 in case.setup for x in range(x1,x2+1) for y in range(y1,y2+1) for z in range(z1,z2+1)}
             assert desired and desired.keys()<=permitted
             setupReceipt=ae('apply',pid,*TARGET)['receipt_id'];before=snap(case);assert initial.diff(before)==desired
             prep.rename(SITE/'defects.input');result['setup_receipt']=setupReceipt
         selectors=('--registry',registry,'--snapshot',before.path.stem);result['solve_snapshot']=before.path.stem
-        (SITE/'grade.ae').write_text(earth(case));
-        if case.fits: (SITE/'forms.ae').write_text(case.fits+'\n')
+        (assembly(SITE)/'grade.ae').write_text(earth(case));
+        if case.fits: (assembly(SITE)/'forms.ae').write_text(case.fits+'\n')
         if case.road:
-            (SITE/'road.ae').write_text('fixture_road road { stations = '+json.dumps(case.road)+' }\n')
+            (assembly(SITE)/'road.ae').write_text('fixture_road road { stations = '+json.dumps(case.road)+' }\n')
             result['formation_sha256']=accept(solve('road','roadfixture','stations',selectors), 'road', 'formation', 'roadfixture')
         first=solve('grade','earthworks','earthwork',selectors,case.stop);second=solve('grade','earthworks','earthwork',selectors,case.stop)
         assert first['report']==second['report'];result['report']=first['report'];result['outcome']=first['outcome']
         if not case.stop:
             assert 'Independent terrain checks passed' in first['report']['summary']
-            f=(SITE/first['files'][0]).read_bytes();s=(SITE/second['files'][0]).read_bytes();assert f==s
+            f=(SITE/solved_file(first)).read_bytes();s=(SITE/solved_file(second)).read_bytes();assert f==s
             result['solution_sha256']=accept(first)
         if case.stop:
             waits(selectors);return result
@@ -125,12 +140,8 @@ def main():
         try: evidence=execute(case)
         finally:
             # Transaction keys include the receipt number. Keep actual receipt history
-            # across sites and reruns rather than attempting to reuse an accepted key.
-            if (SITE/'index').exists():
-                ledger=ROOT/'build/hills-ledger';ledger.mkdir(exist_ok=True)
-                for name in ('index','receipts'):
-                    if (ledger/name).exists(): shutil.rmtree(ledger/name)
-                    shutil.copytree(SITE/name,ledger/name)
+            # across worlds and reruns rather than attempting to reuse an accepted key.
+            archive_ledger()
         (SITE/'evidence.json').write_text(json.dumps(evidence,indent=2,sort_keys=True)+'\n');dest.parent.mkdir(exist_ok=True);shutil.move(SITE,dest);print(case.name,evidence['report'],flush=True)
 
 if __name__=='__main__': main()

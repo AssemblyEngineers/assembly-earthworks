@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -82,10 +81,9 @@ class DesignLayoutTest {
 
   /// `ae fmt --check` is the engine's own judgement of canonical form.
   private void assertCanonical(String text) throws Exception {
-    Files.copy(
-        Path.of("fixture/site.ae"), site.resolve("site.ae"), StandardCopyOption.REPLACE_EXISTING);
+    TestWorld.declare(Path.of("fixture"), site);
     run("fmt");
-    Files.writeString(site.resolve("edited.ae"), text, StandardCharsets.UTF_8);
+    Files.writeString(TestWorld.assembly(site).resolve("edited.ae"), text, StandardCharsets.UTF_8);
     var result = run("--json", "fmt", "--check");
     assertEquals(0, result.status(), result.output());
   }

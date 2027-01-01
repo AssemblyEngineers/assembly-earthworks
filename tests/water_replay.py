@@ -6,6 +6,7 @@ import tempfile
 from time import monotonic
 import hills_gate as gate
 from fixture import physics_pack, sha
+from fixture_world import assembly, declaration_files, state
 from water_gate import OUT, SOURCE, footprint, location, contains_water, grade_design
 
 
@@ -18,20 +19,22 @@ def replay(name):
         previous = gate.SITE
         gate.SITE = site
         try:
-            for f in ('site.ae', 'forms.ae'):
-                shutil.copyfile(archive / f, site / f)
-            (site / 'grade.ae').write_text(grade_design(name, record['work_box']))
-            (site / 'data').mkdir()
+            state(site).mkdir()
+            assembly(site).mkdir()
+            for f in (*declaration_files(archive), state(archive) / 'format.json', assembly(archive) / 'forms.ae'):
+                shutil.copyfile(f, site / f.relative_to(archive))
+            (assembly(site) / 'grade.ae').write_text(grade_design(name, record['work_box']))
+            (assembly(site) / 'data').mkdir()
             gate.ae('component','add','--file',str(physics_pack()),'--file',str(gate.ROOT/'build/libs/earthworks.jar'))
             for folder, digest in [('registry',record['registry']),('snapshots',record['initial_snapshot'])]:
-                source = archive / '.ae' / folder / (digest + '.json')
-                dest = site / '.ae' / folder / source.name
+                source = state(archive) / folder / (digest + '.json')
+                dest = state(site) / folder / source.name
                 dest.parent.mkdir(exist_ok=True)
                 shutil.copyfile(source,dest)
             sel = ('--registry',record['registry'],'--snapshot',record['initial_snapshot'])
             first, second = [gate.solve('grade','earthworks','earthwork',sel) for _ in range(2)]
             assert first['report'] == second['report']
-            def digests(job):return {Path(f).name:sha((site/f).read_bytes()) for f in job['files']}
+            def digests(job):return {Path(f).name:sha((site/f).read_bytes()) for f in job['files'] if Path(f).name!='evidence.json'}  # it names its job
             assert digests(first) == digests(second)
             solution = gate.accept(first)
             plan, path, files = gate.plans(sel)

@@ -3,13 +3,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 
 from fixture import hashes, physics_pack
-from hills_gate import AE, PROFILE, ROOT, SITE, TARGET, accept, ae
+from hills_gate import AE, PROFILE, ROOT, SITE, TARGET, accept, ae, carry_ledger
 from scale_gate import RESULTS, exercise, snapshot
 from scale_plots import generate
+from fixture_world import assembly, command, create
 
 
 def measure(label, *args):
@@ -17,7 +17,7 @@ def measure(label, *args):
     timing = RESULTS / (label + '.time')
     output = RESULTS / (label + '.ndjson')
     with output.open('x') as out:
-        subprocess.run(['/usr/bin/time', '-l', '-o', timing, AE, '--json', *args],
+        subprocess.run(['/usr/bin/time', '-l', '-o', timing, AE, '--json', *command(args)],
                        cwd=SITE, stdout=out, check=True)
     text = timing.read_text()
     seconds = float(re.search(r'([\d.]+) real\b', text)[1])
@@ -31,19 +31,17 @@ def benchmark():
     target = profile['earthworks-hills']
     assert target['sandbox'] is True and target['sites'] == [str(SITE)] and target['port'] == 28756
     assert not os.environ.get('AE_PLAN_MAX_HEAP'), 'measure the unmodified launcher default'
-    assert not SITE.exists(), 'preserve the previous site and reconcile all receipts first'
+    assert not SITE.exists(), 'preserve the previous world and reconcile all receipts first'
     RESULTS.mkdir(exist_ok=True)
     assert not any(RESULTS.iterdir()), 'archive previous measurements first'
     SITE.mkdir()
-    (SITE/'data').mkdir()
-    for name in ('index', 'receipts'):
-        shutil.copytree(ROOT/'build/hills-ledger'/name, SITE/name)
-    (SITE/'site.ae').write_text('site hills { language = 1 uses = ["earthworks"] dimension = "minecraft:overworld" '
-                                'bounds = { min = [2048,-64,2048] max = [3647,319,3647] } }\n')
+    (assembly(SITE)/'data').mkdir(parents=True)
+    carry_ledger(required=True)
+    create(SITE, 'hills', ['earthworks'], '{ min = [2048,-64,2048] max = [3647,319,3647] }')
     ae('component', 'add', '--file', str(physics_pack()), '--file', str(ROOT/'build/libs/earthworks.jar'))
     registry = Path(ae('fetch', 'registry', *TARGET)['path']).stem
     manifest = snapshot()
-    survey = generate(SITE, manifest, SITE/'grade.ae')
+    survey = generate(SITE, manifest, assembly(SITE)/'grade.ae')
     selectors = ('--registry', registry, '--snapshot', manifest)
     solved, solve_time = measure('solve', 'solve', 'grade', '--component', 'earthworks', '--solver', 'earthwork', *selectors)
     solution = accept(solved['result'])

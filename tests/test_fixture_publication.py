@@ -1,4 +1,4 @@
-"""Exercise interrupted fixture installs with disposable sites and a controlled loader."""
+"""Exercise interrupted fixture installs with disposable worlds and a controlled loader."""
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -17,7 +17,7 @@ import fixture
 import fixture_publication
 
 
-# Keep the last unmarked public template independent of the current fixture source.
+# The last unmarked public template, a site from before worlds, independent of the fixture source.
 LEGACY_TEMPLATE = b'''site earthworks_gate {
   language = 1
   uses = ["earthworks"]
@@ -41,7 +41,7 @@ class FixturePublicationTest(unittest.TestCase):
         self.marker = self.target / fixture_publication.OWNERSHIP_MARKER
         self.templates = self.root / "templates"
         shutil.copytree(fixture.FIXTURE, self.templates)
-        self.template = self.templates / "site.ae"
+        self.template = self.templates / "world.ae"
         stack.enter_context(patch.object(fixture, "FIXTURE", self.templates))
         self.pack = b"pinned test pack"
         stack.enter_context(patch.object(fixture, "PACK_DIGEST", fixture.sha(self.pack)))
@@ -70,8 +70,8 @@ class FixturePublicationTest(unittest.TestCase):
             component.writestr("META-INF/assembly/studio.jar", nested.getvalue())
 
     def load(self, ae, site, *args):
-        (site / "ae.lock").write_text(json.dumps({"components": self.components}))
-        jars = site / ".ae/components"
+        (site / "world.lock").write_text(json.dumps({"components": self.components}))
+        jars = site / ".ae-world/components"
         jars.mkdir(parents=True)
         (jars / (fixture.PACK_DIGEST + ".jar")).write_bytes(self.pack)
         (jars / (fixture.sha(self.jar.read_bytes()) + ".jar")).write_bytes(self.jar.read_bytes())
@@ -86,6 +86,21 @@ class FixturePublicationTest(unittest.TestCase):
     def previous(self):
         self.install()
         (self.target / "solution").write_text("previous")
+
+    def previous_site(self, header=LEGACY_TEMPLATE, marked=False):
+        """A fixture as it was published before worlds."""
+        self.target.mkdir()
+        (self.target / "site.ae").write_bytes(header)
+        (self.target / "ae.lock").write_text(json.dumps({"components": self.components}))
+        (self.target / "solution").write_text("previous")
+        if marked:
+            self.marker.write_text(f"earthworks-fixture-v1 {fixture.sha(header)}\n")
+
+    def assert_replaced_by_a_world(self):
+        self.assertEqual((self.target / "world.ae").read_bytes(), self.template.read_bytes())
+        self.assertFalse((self.target / "site.ae").exists())
+        self.assertTrue(self.marker.is_file())
+        self.assertFalse(self.backup.exists())
 
     def test_replaces_only_after_verification_and_on_the_same_filesystem(self):
         self.previous()
@@ -124,7 +139,7 @@ class FixturePublicationTest(unittest.TestCase):
         def read_site():
             with fixture_publication.private_site(self.target) as site:
                 self.assertNotEqual(site, self.target)
-                self.assertTrue((site / "ae.lock").is_file())
+                self.assertTrue((site / "world.lock").is_file())
                 return (site / "solution").read_text()
 
         with patch.object(Path, "rename", pause_writer), patch.object(fcntl, "flock", observe_lock):
@@ -182,37 +197,29 @@ class FixturePublicationTest(unittest.TestCase):
         self.assertEqual((self.target / "solution").read_text(), "previous")
 
     def test_replaces_a_marked_fixture_after_the_template_changes(self):
-        self.template.write_bytes(LEGACY_TEMPLATE + b"\n")
         self.previous()
         updated = self.template.read_bytes() + b"\n"
         self.template.write_bytes(updated)
 
         self.install()
 
-        self.assertEqual((self.target / "site.ae").read_bytes(), updated)
+        self.assertEqual((self.target / "world.ae").read_bytes(), updated)
         self.assertEqual((self.target / "solution").read_text(), "verified")
         self.assertFalse(self.backup.exists())
 
-    def test_replaces_an_unmarked_fixture_from_the_public_template(self):
-        self.template.write_bytes(LEGACY_TEMPLATE)
-        self.previous()
-        self.marker.unlink()
-        updated = LEGACY_TEMPLATE + b"\n"
-        self.template.write_bytes(updated)
-
+    def test_replaces_a_marked_site_with_a_world(self):
+        self.previous_site(LEGACY_TEMPLATE + b"\n", marked=True)
         self.install()
+        self.assert_replaced_by_a_world()
 
-        self.assertEqual((self.target / "site.ae").read_bytes(), updated)
-        self.assertTrue(self.marker.is_file())
-        self.assertFalse(self.backup.exists())
+    def test_replaces_an_unmarked_fixture_from_the_public_template(self):
+        self.previous_site()
+        self.install()
+        self.assert_replaced_by_a_world()
 
     def test_recovers_an_unmarked_backup_before_installing_a_new_template(self):
-        self.template.write_bytes(LEGACY_TEMPLATE)
-        self.previous()
-        self.marker.unlink()
+        self.previous_site()
         self.target.rename(self.backup)
-        updated = LEGACY_TEMPLATE + b"\n"
-        self.template.write_bytes(updated)
         self.seed.side_effect = RuntimeError("solver stopped")
 
         with self.assertRaisesRegex(RuntimeError, "solver stopped"):
@@ -224,20 +231,23 @@ class FixturePublicationTest(unittest.TestCase):
 
         self.seed.side_effect = self.solve
         self.install()
-        self.assertEqual((self.target / "site.ae").read_bytes(), updated)
+        self.assert_replaced_by_a_world()
 
-    def test_refuses_a_staged_site_that_differs_from_the_requested_template(self):
+    def test_refuses_a_staged_world_that_differs_from_the_requested_template(self):
         self.previous()
-        previous = (self.target / "site.ae").read_bytes()
 
-        def change_site(ae, site):
-            (site / "site.ae").write_bytes(self.template.read_bytes() + b"\n")
+        for name in ("world.ae", "bay/assembly.ae"):
+            with self.subTest(name=name):
+                previous = (self.target / name).read_bytes()
 
-        self.seed.side_effect = change_site
-        with self.assertRaisesRegex(ValueError, "requested template"):
-            self.install()
-        self.assertEqual((self.target / "site.ae").read_bytes(), previous)
-        self.assertEqual((self.target / "solution").read_text(), "previous")
+                def change_world(ae, site, name=name):
+                    (site / name).write_bytes((self.templates / name).read_bytes() + b"\n")
+
+                self.seed.side_effect = change_world
+                with self.assertRaisesRegex(ValueError, "requested template"):
+                    self.install()
+                self.assertEqual((self.target / name).read_bytes(), previous)
+                self.assertEqual((self.target / "solution").read_text(), "previous")
 
     def test_unrelated_directories_and_links_are_not_replaced(self):
         outside = self.root / "outside"
@@ -257,7 +267,13 @@ class FixturePublicationTest(unittest.TestCase):
         self.assertEqual((outside / "important").read_text(), "keep")
 
     def test_an_unmarked_site_with_a_different_header_does_not_prove_ownership(self):
-        self.template.write_bytes(LEGACY_TEMPLATE + b"\n")
+        self.previous_site(LEGACY_TEMPLATE + b"\n")
+
+        with self.assertRaisesRegex(ValueError, "unrelated directory"):
+            self.install()
+        self.assertEqual((self.target / "solution").read_text(), "previous")
+
+    def test_an_unmarked_world_does_not_prove_ownership(self):
         self.previous()
         self.marker.unlink()
 
@@ -265,19 +281,29 @@ class FixturePublicationTest(unittest.TestCase):
             self.install()
         self.assertEqual((self.target / "solution").read_text(), "previous")
 
-    def test_a_marker_cannot_authorize_a_modified_site_header(self):
+    def test_a_marker_cannot_authorize_a_modified_world_header(self):
         self.previous()
-        edited = self.template.read_bytes() + b"\n"
-        self.template.write_bytes(edited)
-        (self.target / "site.ae").write_bytes(edited)
+
+        for name in ("world.ae", "bay/assembly.ae"):
+            with self.subTest(name=name):
+                original = (self.target / name).read_bytes()
+                (self.target / name).write_bytes(original + b"\n")
+                with self.assertRaisesRegex(ValueError, "unrelated directory"):
+                    self.install()
+                self.assertEqual((self.target / name).read_bytes(), original + b"\n")
+                (self.target / name).write_bytes(original)
+
+    def test_a_linked_assembly_folder_is_not_part_of_the_fixture(self):
+        self.previous()
+        outside = (self.target / "bay").rename(self.root / "outside")
+        (self.target / "bay").symlink_to(outside, target_is_directory=True)
 
         with self.assertRaisesRegex(ValueError, "unrelated directory"):
             self.install()
-        self.assertEqual((self.target / "site.ae").read_bytes(), edited)
+        self.assertEqual((self.target / "solution").read_text(), "previous")
 
     def test_a_symbolic_link_cannot_supply_the_ownership_record(self):
-        self.template.write_bytes(LEGACY_TEMPLATE)
-        self.previous()
+        self.previous_site(marked=True)
         outside = self.marker.rename(self.root / "publication-record")
         self.marker.symlink_to(outside)
 
@@ -286,8 +312,7 @@ class FixturePublicationTest(unittest.TestCase):
         self.assertEqual(self.marker.resolve(), outside)
 
     def test_an_unsupported_marker_cannot_fall_back_to_the_public_template(self):
-        self.template.write_bytes(LEGACY_TEMPLATE)
-        self.previous()
+        self.previous_site()
         self.marker.write_text(f"earthworks-fixture-v2 {fixture.sha(LEGACY_TEMPLATE)}\n")
 
         with self.assertRaisesRegex(ValueError, "unrelated directory"):
@@ -343,7 +368,7 @@ class FixturePublicationTest(unittest.TestCase):
 
         def corrupt_pack(ae, site, *args):
             load(ae, site, *args)
-            (site / ".ae/components" / (fixture.PACK_DIGEST + ".jar")).write_bytes(b"wrong pack")
+            (site / ".ae-world/components" / (fixture.PACK_DIGEST + ".jar")).write_bytes(b"wrong pack")
 
         with patch.object(fixture, "run", corrupt_pack):
             with self.assertRaisesRegex(ValueError, "vanilla_1_20_1"):

@@ -1,6 +1,4 @@
-site earthworks_gate {
-  language = 1
-  uses = ["earthworks"]
+assembly bay {
   dimension = "minecraft:overworld"
   bounds = { min = [0, -64, 0] max = [15, 8, 15] }
 }

@@ -32,7 +32,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class SurfaceReviewTest {
   @Test
   void handSpecifiedFixtureHasOneCutAndOneFillWithoutCountingVegetation() throws Exception {
-    byte[] file = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
+    byte[] file = Files.readAllBytes(Path.of("fixture/bay/data/solved/grade.solved"));
     var surface = FrozenSurface.read(file);
     var overlay =
         EarthworkOverlay.displacement(surface, EarthworkOverlay.Terrain.CURRENT)
@@ -148,7 +148,7 @@ class SurfaceReviewTest {
 
   @Test
   void damagedChecksumRefusesAllShading() throws Exception {
-    byte[] file = Files.readAllBytes(Path.of("fixture/data/solved/grade.solved"));
+    byte[] file = Files.readAllBytes(Path.of("fixture/bay/data/solved/grade.solved"));
     file[file.length - 1] ^= 1;
 
     assertThrows(IOException.class, () -> FrozenSurface.read(file));

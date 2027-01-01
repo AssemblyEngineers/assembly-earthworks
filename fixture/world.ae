@@ -1,0 +1,5 @@
+world earthworks_gate {
+  format = 2
+  language = 1
+  uses = ["earthworks"]
+}

@@ -1,4 +1,4 @@
-"""Publish a verified site while retaining a usable fixture if replacement fails."""
+"""Publish a verified fixture while retaining a usable fixture if replacement fails."""
 
 from contextlib import contextmanager
 import fcntl
@@ -9,6 +9,7 @@ import shutil
 import tempfile
 
 from fixture_runtime import sha
+from fixture_world import ASSEMBLY, LOCK, declaration_files
 
 
 OWNERSHIP_MARKER = ".earthworks-fixture"
@@ -18,36 +19,45 @@ LEGACY_SITE_DIGESTS = frozenset({
 })
 
 
-def _site_header(directory):
+def _layout(directory):
+    """A fixture is a world. One published before worlds is a site and may still be replaced."""
+    world = declaration_files(directory)
+    if os.path.lexists(world[0]):
+        return world, directory / LOCK
+    return (directory / "site.ae",), directory / "ae.lock"
+
+
+def _header(directory):
     """Recognize the fixture layout without requiring the previous component versions."""
     if directory.is_symlink():
         raise ValueError(f"Refusing to replace a symbolic link: {directory}")
-    site = directory / "site.ae"
-    lock = directory / "ae.lock"
+    declared, lock = _layout(directory)
     try:
-        if directory.is_dir() and all(
-            path.is_file() and not path.is_symlink() for path in (site, lock)
+        if (
+            directory.is_dir()
+            and not (directory / ASSEMBLY).is_symlink()
+            and all(path.is_file() and not path.is_symlink() for path in (*declared, lock))
         ):
             components = json.loads(lock.read_text())["components"]
             if (
                 isinstance(components, dict)
                 and set(components) == {"earthworks", "vanilla_1_20_1"}
             ):
-                return site.read_bytes()
+                return b"".join(path.read_bytes() for path in declared)
     except (OSError, ValueError, TypeError, KeyError) as error:
         raise ValueError(f"Cannot identify the fixture at {directory}") from error
     raise ValueError(f"Refusing to replace an unrelated directory: {directory}")
 
 
-def _ownership_record(site_digest):
-    return f"earthworks-fixture-v1 {site_digest}\n".encode("ascii")
+def _ownership_record(header_digest):
+    return f"earthworks-fixture-v1 {header_digest}\n".encode("ascii")
 
 
 def _fixture_identity(directory):
     """Only a recognized generation may be retired or recovered, regardless of the next template."""
     if not directory.exists() and not directory.is_symlink():
         return None
-    digest = sha(_site_header(directory))
+    digest = sha(_header(directory))
     marker = directory / OWNERSHIP_MARKER
     if marker.is_symlink():
         raise ValueError(f"Refusing a symbolic link for fixture ownership: {marker}")
@@ -96,7 +106,7 @@ def private_site(target):
 
 
 @contextmanager
-def staging_site(target, generated, site_text):
+def staging_site(target, generated, header):
     """Build on the target filesystem and hold a per-site lock through both renames.
 
     Callers may name a new output directory. Only the build's own fixture supports
@@ -116,11 +126,11 @@ def staging_site(target, generated, site_text):
             site = Path(folder) / "site"
             site.mkdir()
             yield site
-            if _site_header(site) != site_text:
+            if _header(site) != header:
                 raise ValueError("The prepared fixture does not match the requested template")
             # The record travels with the verified directory through either publication rename.
             with (site / OWNERSHIP_MARKER).open("xb") as marker:
-                marker.write(_ownership_record(sha(site_text)))
+                marker.write(_ownership_record(sha(header)))
             if _fixture_identity(target) != current:
                 raise ValueError("The fixture directory changed during installation")
             if current is None:

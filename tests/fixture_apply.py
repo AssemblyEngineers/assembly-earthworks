@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fixture import run
+from fixture_world import state
 
 SERVER = "sandbox"
 INFO = (
@@ -47,6 +48,7 @@ class Mod(BaseHTTPRequestHandler):
 
     def do_POST(self):
         sent = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.sent.append(sent)
         asked = json.loads(sent)
         cells = sum(len(unit) for unit in asked["units"])
         key = asked["key"]
@@ -65,6 +67,8 @@ class Mod(BaseHTTPRequestHandler):
 @contextmanager
 def scripted_mod():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Mod)
+    # What each apply or rollback sent, for a check that holds one to another.
+    server.sent = []
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:
@@ -81,8 +85,8 @@ def apply(ae, site, registry, snapshot, plan_id):
     """
     site = site.resolve()
     with scripted_mod() as mod:
-        mod.registry = site / ".ae/registry" / (registry + ".json")
-        mod.snapshot = site / ".ae/snapshots" / (snapshot + ".json")
+        mod.registry = state(site) / "registry" / (registry + ".json")
+        mod.snapshot = state(site) / "snapshots" / (snapshot + ".json")
         servers = {
             SERVER: {
                 "key": "sandbox-key",

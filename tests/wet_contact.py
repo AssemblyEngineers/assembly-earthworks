@@ -9,13 +9,14 @@ from fixture import accept_fixture, assert_stale_plan, run, solve_example, solve
 from fixture_capture import PLANE, save_capture, world
 from fixture_java import light_runtime
 from fixture_publication import private_site
+from fixture_world import assembly, declare, state
 
 GRADE_SOLVE = ("solve", "grade", "--component", "earthworks", "--solver", "earthwork")
 
 
 def add_source(site, inputs, face):
     """Replace only the face being tested and retain the same registry and biome evidence."""
-    snapshots = site / ".ae/snapshots"
+    snapshots = state(site) / "snapshots"
     snapshot = json.loads((snapshots / (inputs[-1] + ".json")).read_bytes())
     (chunk,) = snapshot["chunks"]
     x, y, z = face
@@ -44,7 +45,7 @@ def add_source(site, inputs, face):
 def write_opening(ae, site, inputs, road_jar):
     run(ae, site, "component", "add", "--file", str(road_jar))
     stations = [[x, -58, 5] for x in (4, 5, 6)]
-    (site / "road.ae").write_text(
+    (assembly(site) / "road.ae").write_text(
         f"fixture_road road {{ stations = {stations} openings = [[5,-63,5]] opening_to = -62 }}\n"
     )
     formation = run(
@@ -64,23 +65,20 @@ def assert_solve_stop(ae, site, inputs, cell, reason):
 
 
 def verify_excavation(ae, site, road_jar=None):
-    shutil.rmtree(site / "data")
-    uses = '["earthworks", "roadfixture"]' if road_jar else '["earthworks"]'
-    (site / "site.ae").write_text(
-        f"site wet_contact {{ language = 1 uses = {uses}"
-        ' dimension = "minecraft:overworld" bounds = { min = [0,-64,0] max = [15,8,15] } }\n'
-    )
+    shutil.rmtree(assembly(site) / "data")
+    uses = ["earthworks", "roadfixture"] if road_jar else ["earthworks"]
+    declare(site, "earthworks_gate", uses)
     registry, snapshot = world(site, "stone", soil_depth=2, water=True)
     dry = ("--registry", registry, "--snapshot", snapshot)
     if road_jar:
         # The road is solved by name, so no unsolved earthwork may wait beside it.
-        (site / "grade.ae").unlink()
+        (assembly(site) / "grade.ae").unlink()
         write_opening(ae, site, dry, road_jar)
         design, excavation, face, operation = "fits = [road]", (5, -63, 5), (6, -63, 5), "opening"
     else:
         design = "pads = [{ box = { min = [5,-64,5] max = [5,-52,5] } level = -62 }]"
         excavation, face, operation = (5, -61, 5), (5, -60, 5), "cut"
-    (site / "grade.ae").write_text(
+    (assembly(site) / "grade.ae").write_text(
         "earthwork grade { areas = [{ box = { min = [1,-64,1] max = [10,-52,10] } }]"
         f" cut_slope = 3 fill_slope = 3 shoreline = change replant = none {design} }}\n"
     )

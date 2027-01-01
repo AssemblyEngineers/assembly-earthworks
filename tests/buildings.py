@@ -10,11 +10,12 @@ import sys
 import tempfile
 
 from fixture import OAK_LEAF, road_site, run, solved_payload, tree_families
-from fixture_acceptance import accept_fixture
+from fixture_acceptance import accept_fixture, accept_review
 from fixture_apply import apply
 from fixture_capture import changed_capture, planned_changes, replaced_states, save_capture, world
 from fixture_java import light_runtime
 from fixture_publication import private_site
+from fixture_world import assembly, local, state
 
 AIR = {"block": "minecraft:air", "properties": {}}
 GRASS = {"block": "minecraft:grass_block", "properties": {"snowy": "false"}}
@@ -56,7 +57,7 @@ class Site:
         self.ae = ae
         self.site = road_site(ae, target, directory, road_jar)
         edge = chunks * 16 - 1
-        design = self.site / "site.ae"
+        design = assembly(self.site) / "assembly.ae"
         design.write_text(
             design.read_text().replace("max = [15, 8, 15]", f"max = [{edge}, 95, {edge}]")
         )
@@ -74,7 +75,7 @@ class Site:
             extra=extra,
         )
         turf = {(x, SURFACE, z): GRASS for x in range(16) for z in range(16)}
-        captures = self.site / ".ae/snapshots"
+        captures = state(self.site) / "snapshots"
         grassed = changed_capture(self.site, plain, turf)
         seed = json.loads((captures / (grassed + ".json")).read_bytes())
         (chunk,) = seed["chunks"]
@@ -98,7 +99,7 @@ class Site:
 
     def solve_grade(self, capture):
         self.accept("grade", "earthwork", "earthworks", "solved", capture)
-        return (self.site / "data/solved/grade.solved").read_bytes()
+        return (assembly(self.site) / "data/solved/grade.solved").read_bytes()
 
     def stop(self, capture):
         """The one stop of a solve of the earthwork."""
@@ -125,9 +126,11 @@ class Site:
         """`ae solve --stale`, and the acceptance of what it offers."""
         events = run(self.ae, self.site, "solve", "--stale", *self.inputs(capture))
         jobs = [event for event in events if event["event"] == "job"]
+        offers = []
         for job, result in zip(jobs, events[-1]["review"], strict=True):
             assert result["outcome"] == "done" and not result["report"]["stops"], result
-            accept_fixture(self.site, result, job["element"], "solved", job["component"])
+            offers.append((result, local(job["element"]), "solved", job["component"]))
+        accept_review(self.site, offers)
 
     def writes_nothing(self, capture):
         changes, _ = self.plan(capture)
@@ -146,7 +149,7 @@ def cabin(site, base=65, roof=None, roofing=PLANKS):
         "roof": ((5, top, 5), (10, top, 10), roofing),
     }
     for name, (low, high, block) in boxes.items():
-        (site / f"{name}.ae").write_text(
+        (assembly(site) / f"{name}.ae").write_text(
             f"cells {name} {{ box = {{ min = {list(low)} max = {list(high)} }}"
             f' block = "{block}" }}\n'
         )
@@ -154,7 +157,7 @@ def cabin(site, base=65, roof=None, roofing=PLANKS):
 
 def yard_design(site, level=64, yard=64):
     """A pad for the cabin and a yard beside it."""
-    (site / "grade.ae").write_text(
+    (assembly(site) / "grade.ae").write_text(
         "earthwork grade {\n"
         "  areas = [{ box = { min = [1,48,1] max = [14,84,14] } }]\n"
         "  pads = [\n"
@@ -209,7 +212,7 @@ def check_cabin(ae, target, road_jar):
 
 
 def single_pad(site, level):
-    (site / "grade.ae").write_text(
+    (assembly(site) / "grade.ae").write_text(
         "earthwork grade {\n"
         "  areas = [{ box = { min = [1,48,1] max = [14,84,14] } }]\n"
         f"  pads = [{{ box = {{ min = [4,48,4] max = [11,84,11] }} level = {level} }}]\n"
@@ -225,9 +228,9 @@ def check_covered_cabin(ae, target, road_jar, turned, *, fitted=False):
         single_pad(site, 66)
         cabin(site, base=67)
         if fitted:
-            grade = site / "grade.ae"
+            grade = assembly(site) / "grade.ae"
             grade.write_text(grade.read_text().replace("  cut_slope", "  fits = [lane]\n  cut_slope"))
-            (site / "lane.ae").write_text(
+            (assembly(site) / "lane.ae").write_text(
                 "fixture_abutment lane { cells = [[4,67,5]] stations = [[4,66,5]] }\n"
             )
             publish_lane(fixture, True, fixture.pristine)
@@ -264,7 +267,7 @@ def check_covered_cabin(ae, target, road_jar, turned, *, fitted=False):
             assert changed_capture(site, restored, first_before) == fixture.pristine
 
         for name in CABIN_PARTS:
-            (site / f"{name}.ae").unlink()
+            (assembly(site) / f"{name}.ae").unlink()
         removed = {cell: AIR for cell, state in first.items() if state == solid(PLANKS)}
         gone = changed_capture(site, settled, removed)
         fixture.solve_grade(gone)
@@ -289,7 +292,7 @@ def check_isolated_building(ae, target, road_jar, part, remove):
         changes, pad = fixture.build(capture)
         if part == "floor":
             assert changes[foot] == AIR, changes
-        element = fixture.site / f"{part}.ae"
+        element = assembly(fixture.site) / f"{part}.ae"
         element.write_text(
             f"cells {part} {{ box = {{ min = {list(foot)} max = [6,{level + height},6] }}"
             f' block = "{block}" }}\n'
@@ -312,7 +315,7 @@ def check_isolated_building(ae, target, road_jar, part, remove):
             fixture.writes_nothing(built)
         if part == "post" and remove:
             single_pad(fixture.site, level + 2)
-            grade = fixture.site / "grade.ae"
+            grade = assembly(fixture.site) / "grade.ae"
             grade.write_text(grade.read_text().replace("min = [4,48,4]", "min = [7,48,4]"))
             stop = fixture.stop(built)
             assert "would change the ground where" in stop["reason"], stop
@@ -321,7 +324,7 @@ def check_isolated_building(ae, target, road_jar, part, remove):
         assert stop["box"] == {"min": list(foot), "max": list(foot)}, stop
         assert "would change the ground where" in stop["reason"], stop
         if part == "post":
-            store = fixture.site / "data/stores/earthworks/grade/ground.aeground"
+            store = assembly(fixture.site) / "data/stores/earthworks/grade/ground.aeground"
             assert block.encode() not in store.read_bytes()
         print(f"isolated {part}: raise stops at {foot}, declaration removed={remove}")
 
@@ -341,7 +344,7 @@ def check_ambiguous_cut(ae, target, road_jar):
         fixture.writes_nothing(changed)
         fixture.solve_grade(changed)
         fixture.writes_nothing(changed)
-        grade = fixture.site / "grade.ae"
+        grade = assembly(fixture.site) / "grade.ae"
         grade.write_text(grade.read_text().replace("min = [4,48,4]", "min = [7,48,4]"))
         stop = fixture.stop(changed)
         assert "minecraft:stone" in stop["reason"], stop
@@ -370,7 +373,7 @@ def check_stone_off_pad(ae, target, road_jar):
         single_pad(fixture.site, SURFACE)
         fixture.solve_grade(fixture.pristine)
         payload = solved_payload(fixture.site, "grade", "solved")
-        store = fixture.site / "data/stores/earthworks/grade/ground.aeground"
+        store = assembly(fixture.site) / "data/stores/earthworks/grade/ground.aeground"
         fixture.writes_nothing(fixture.pristine)
         changed = changed_capture(fixture.site, fixture.pristine, {(2, 65, 2): solid("minecraft:stone")})
         changed_solution = fixture.solve_grade(changed)
@@ -388,7 +391,7 @@ def check_mixed_cabin(ae, target, road_jar, level, wall):
     """The posts and wall stand on the pad, the chimney on the floor. All are plain cells."""
     with tempfile.TemporaryDirectory() as folder:
         fixture = Site(ae, target, Path(folder), road_jar, 1, mixed=True)
-        grade = fixture.site / "grade.ae"
+        grade = assembly(fixture.site) / "grade.ae"
         single_pad(fixture.site, level)
         fixture.solve_grade(fixture.pristine)
         _, pad = fixture.build(fixture.pristine)
@@ -402,7 +405,7 @@ def check_mixed_cabin(ae, target, road_jar, level, wall):
             "roof": ((5, base + 3, 10), (10, base + 3, 10), PLANKS),
         }
         for name, (low, high, block) in boxes.items():
-            (fixture.site / f"{name}.ae").write_text(
+            (assembly(fixture.site) / f"{name}.ae").write_text(
                 f"cells {name} {{ box = {{ min = {list(low)} max = {list(high)} }}"
                 f' block = "{block}" }}\n'
             )
@@ -417,7 +420,7 @@ def check_mixed_cabin(ae, target, road_jar, level, wall):
             fixture.solve_grade(built)
             fixture.writes_nothing(built)
 
-        roof = fixture.site / "roof.ae"
+        roof = assembly(fixture.site) / "roof.ae"
         roof.write_text(roof.read_text().replace(PLANKS, ROOFING).replace(str(base + 3), str(base + 4)))
         fixture.solve_grade(built)
         roof_changes, roofed = fixture.build(built)
@@ -473,7 +476,7 @@ def check_cabin_in_a_cut(ae, target, road_jar):
         assert "stands" in stop["reason"], stop
 
         for name in CABIN_PARTS:
-            (fixture.site / f"{name}.ae").unlink()
+            (assembly(fixture.site) / f"{name}.ae").unlink()
         gone = changed_capture(
             fixture.site, built, {cell: AIR for cell, state in changes.items()}
         )
@@ -496,11 +499,11 @@ def lane(site, deck, fits):
     pins = json.dumps(road_cells(deck - 1))
     body = f"cells = {cells} stations = {pins}" if fits else f"cells = {cells}"
     kind = "fixture_abutment" if fits else "fixture_pier"
-    (site / "lane.ae").write_text(f"{kind} lane {{ {body} }}\n")
+    (assembly(site) / "lane.ae").write_text(f"{kind} lane {{ {body} }}\n")
 
 
 def beside_a_pad(site, fits):
-    (site / "grade.ae").write_text(
+    (assembly(site) / "grade.ae").write_text(
         "earthwork grade {\n"
         "  areas = [{ box = { min = [5,48,5] max = [86,84,66] } }]\n"
         "  pads = [\n"
@@ -536,7 +539,7 @@ def check_road(ae, target, road_jar, deck, fits):
             fixture.solve_grade(built)
         else:
             fixture.settle(built)
-        again = (fixture.site / "data/solved/grade.solved").read_bytes()
+        again = (assembly(fixture.site) / "data/solved/grade.solved").read_bytes()
         fixture.writes_nothing(built)
         assert fixture.solve_grade(built) == again, "a later solve differs"
         fixture.writes_nothing(built)

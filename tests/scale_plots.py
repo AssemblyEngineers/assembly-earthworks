@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from fixture import sha
 from hills_capture import GROUND
+from fixture_world import state
 
 # Single-block native plants only: removing one cannot detach an upper half or displace a fluid.
 PLANTS = {'minecraft:'+id for id in ('grass','short_grass','fern','dead_bush','dandelion','poppy',
@@ -46,10 +47,10 @@ def column_range(chunk, min_y, x, z):
     return ground,top
 
 def generate(site, manifest, target):
-    data=json.loads((site/'.ae/manifests'/(manifest+'.json')).read_bytes()); plots={}; histogram=Counter()
+    data=json.loads((state(site)/'manifests'/(manifest+'.json')).read_bytes()); plots={}; histogram=Counter()
     low=320;high=-65
     for tile in data['tiles']:
-        payload=(site/'.ae/snapshots'/(tile['digest']+'.json')).read_bytes();assert sha(payload)==tile['digest']
+        payload=(state(site)/'snapshots'/(tile['digest']+'.json')).read_bytes();assert sha(payload)==tile['digest']
         obj=json.loads(payload)
         for chunk in obj['chunks']:
             key=tuple(chunk['chunk']);assert key not in plots and chunk['status']=='ok'

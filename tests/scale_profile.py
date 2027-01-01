@@ -7,32 +7,36 @@ import shutil
 import subprocess
 import time
 from hills_gate import AE, SITE
+from fixture_world import LOCK, assembly, declaration_files, records, state
+from fixture_world import command as selecting
 
 
 def clone(source,dest):
     # Use the registry, tiled snapshot and receipt ledger of this exact offline witness.
-    plan_file,=(source/'.ae/plans').glob('*/manifest.json')
+    plan_file,=(state(source)/'plans').glob('*/manifest.json')
     plan=json.loads(plan_file.read_bytes())
     registry=plan['files']['registry.json'].removeprefix('sha256:')
     snapshot=plan['info']['snapshot'].removeprefix('sha256:')
-    dest.mkdir();(dest/'.ae').mkdir()
-    for name in ('ae.lock','site.ae','grade.ae'):shutil.copyfile(source/name,dest/name)
-    for folder in ('data','.ae/components'):
-        shutil.copytree(source/folder,dest/folder,copy_function=os.link)
+    dest.mkdir();state(dest).mkdir();assembly(dest).mkdir()
+    for file in (source/LOCK,*declaration_files(source),state(source)/'format.json',assembly(source)/'grade.ae'):
+        shutil.copyfile(file,dest/file.relative_to(source))
+    # The bindings say which solved files were accepted.
+    for folder in (assembly(source)/'data',state(source)/'components',state(source)/'bindings'):
+        shutil.copytree(folder,dest/folder.relative_to(source),copy_function=os.link)
     for sub,n in [('registry',registry),('manifests',snapshot)]:
-        (dest/'.ae'/sub).mkdir();os.link(source/'.ae'/sub/(n+'.json'),dest/'.ae'/sub/(n+'.json'))
-    (dest/'.ae/snapshots').mkdir();manifest=json.loads((dest/'.ae/manifests'/(snapshot+'.json')).read_bytes())
+        (state(dest)/sub).mkdir();os.link(state(source)/sub/(n+'.json'),state(dest)/sub/(n+'.json'))
+    (state(dest)/'snapshots').mkdir();manifest=json.loads((state(dest)/'manifests'/(snapshot+'.json')).read_bytes())
     for tile in manifest['tiles']:
-        f=tile['digest']+'.json';os.link(source/'.ae/snapshots'/f,dest/'.ae/snapshots'/f)
-    shutil.copyfile(source/'.ae/protections.json',dest/'.ae/protections.json')
-    shutil.copytree(source/'receipts',dest/'receipts',copy_function=os.link)
-    shutil.copytree(source/'index',dest/'index')
+        f=tile['digest']+'.json';os.link(state(source)/'snapshots'/f,state(dest)/'snapshots'/f)
+    shutil.copyfile(state(source)/'protections.json',state(dest)/'protections.json')
+    shutil.copytree(records(source)['receipts'],records(dest)['receipts'],copy_function=os.link)
+    shutil.copytree(records(source)['ownership'],records(dest)['ownership'])
     return registry,snapshot
 
 
 def profile(source,dest,threshold,histogram):
     registry,snapshot=clone(source,dest); evidence=dest/'profile';evidence.mkdir();jcmd=AE.parent/'jdk/bin/jcmd'
-    command=[str(AE),'--json','plan','--registry',registry,'--snapshot',snapshot,'--stage','256']
+    command=[str(AE),'--json',*selecting(('plan','--registry',registry,'--snapshot',snapshot,'--stage','256'))]
     (evidence/'command.json').write_text(json.dumps(command))
     def diagnostic(pid,label,*args):
         with (evidence/(label+'.txt')).open('w') as out:

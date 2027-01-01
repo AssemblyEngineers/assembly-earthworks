@@ -9,11 +9,12 @@ import shutil
 import struct
 import tempfile
 import zlib
-from hills_gate import ROOT,SITE,PROFILE,TARGET,SEED,ae,accept,plans,solve,snap,waits,writes
+from hills_gate import ROOT,SITE,PROFILE,TARGET,SEED,ae,accept,carry_ledger,plans,solve,snap,waits,writes
 from berm_gate import archive_ledger,render
 from landscape_cases import Case,box
 from landscape_gate import canopy_delta,selectors
 from fixture import physics_pack,sha
+from fixture_world import assembly,create,solved_file
 
 OUT=ROOT/'build/terrace-records'
 HILL=(-824,-922,-782,-888)
@@ -83,13 +84,13 @@ def resolve_applied(sel,after):
     """Treat the landed surface as hand-stepped ground, without assuming an accepted intact store."""
     with tempfile.TemporaryDirectory(dir=SITE) as scratch:
         saved = Path(scratch)
-        pair = (SITE/'data/solved/grade.solved', SITE/'data/stores/earthworks/grade/ground.aeground')
+        pair = (assembly(SITE)/'data/solved/grade.solved', assembly(SITE)/'data/stores/earthworks/grade/ground.aeground')
         with ExitStack() as restore:
             for p in pair:
                 backup = p.rename(saved/p.name)
                 restore.callback(backup.rename, p)
             result=solve('grade','earthworks','earthwork',sel)
-    data=(SITE/result['files'][0]).read_bytes();assert data[:9]==b'AEJOBDAT\x01'
+    data=(SITE/solved_file(result)).read_bytes();assert data[:9]==b'AEJOBDAT\x01'
     payload=data[13+int.from_bytes(data[9:13],'big'):]
     assert payload[:5]==b'AEWS\x03' and zlib.crc32(payload[:-4])==int.from_bytes(payload[-4:],'big')
     offset=37
@@ -116,11 +117,11 @@ def resolve_applied(sel,after):
 def run_case(case):
     civic=case=='civic-ground';region=city.CIVIC if civic else HILL
     dest=ROOT/'build/terrace-results'/case;assert not SITE.exists() and not dest.exists(),(SITE,dest)
-    SITE.mkdir();(SITE/'data').mkdir();
-    for name in ('index','receipts'):shutil.copytree(ROOT/'build/hills-ledger'/name,SITE/name)
+    SITE.mkdir();(assembly(SITE)/'data').mkdir(parents=True);
+    carry_ledger(required=True)
     sitebox=bounds(city.SITE_BOX,41,78) if civic else bounds(region)
     dimension=city.DIM if civic else 'minecraft:overworld'
-    (SITE/'site.ae').write_text(f'site hills {{ language = 1 uses = ["earthworks"] dimension = "{dimension}" bounds = '+sitebox+' }\n')
+    create(SITE,'hills',['earthworks'],sitebox,dimension)
     ae('component','add','--file',str(physics_pack()),'--file',str(ROOT/'build/libs/earthworks.jar'))
     x,z,xx,zz=region;c=Case(case,(x-3,z-3,xx+3,zz+3));capture=city.capture if civic else lambda:snap(c)
     reg=Path(ae('fetch','registry',*TARGET)['path']).stem;initial=capture();b=initial
@@ -129,11 +130,11 @@ def run_case(case):
         if civic:
             b,surface=fixtures.enter_context(city.installation(reg,initial,e));grade,forms=city.design()
         else:grade,forms=hill_design(case)
-        (SITE/'grade.ae').write_text(grade);(SITE/'forms.ae').write_text(forms);sel=selectors(reg,b);e['solve_snapshot']=b.path.stem
+        (assembly(SITE)/'grade.ae').write_text(grade);(assembly(SITE)/'forms.ae').write_text(forms);sel=selectors(reg,b);e['solve_snapshot']=b.path.stem
         stop={'too-steep':'Try a Terrace slope of 2','max-change':'Height change limit','crossing':'crosses another terrace edge'}.get(case,'')
         result=solve('grade','earthworks','earthwork',sel,stop);repeat=solve('grade','earthworks','earthwork',sel,stop);assert result['report']==repeat['report'];e.update(report=result['report'],outcome=result['outcome'])
         if not stop:
-            assert 'Independent terrain checks passed' in result['report']['summary'] and (SITE/result['files'][0]).read_bytes()==(SITE/repeat['files'][0]).read_bytes();e['solution_sha256']=accept(result)
+            assert 'Independent terrain checks passed' in result['report']['summary'] and (SITE/solved_file(result)).read_bytes()==(SITE/solved_file(repeat)).read_bytes();e['solution_sha256']=accept(result)
         if stop:
             waits(sel);assert not b.diff(capture());e['writes']=0;e['unchanged_content_sha256']=b.digest()
         else:

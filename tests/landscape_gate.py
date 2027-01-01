@@ -5,10 +5,11 @@ import itertools
 import json
 from pathlib import Path
 import shutil
-from hills_gate import SITE,ROOT,TARGET,PROFILE,SEED,ae,accept,solve,plans,waits,writes,snap,Capture
+from hills_gate import SITE,ROOT,TARGET,PROFILE,SEED,ae,accept,carry_ledger,solve,plans,waits,writes,snap,Capture
 from fixture import canonical, physics_pack, PACK_DIGEST, sha
 from berm_gate import archive_ledger,render
 from landscape_cases import CASES,Case,area,box,design,knoll,house
+from fixture_world import assembly,binding_table,create,full,solved_file,state
 
 OUT=ROOT/'build/landscape-records'
 
@@ -21,7 +22,7 @@ def capture(c):
 def selectors(reg,b):return ('--registry',reg,'--snapshot',b.path.stem)
 
 def stamp_plan(name,cells,sel):
-    doc=SITE/(name+'.ae'); by_column={}
+    doc=assembly(SITE)/(name+'.ae'); by_column={}
     for (x,y,z),id in cells.items():by_column.setdefault((x,z),[]).append((y,id))
     lines=[]
     for (x,z),column in sorted(by_column.items()):
@@ -48,8 +49,8 @@ def synthetic_mod(reg,b,c):
     first_seen=list(dict.fromkeys(out[::2]));mapping={old:new for new,old in enumerate(first_seen)}
     chunk['palette']=[chunk['palette'][index] for index in first_seen];out[::2]=[mapping[index] for index in out[::2]];chunk['runs']=out
     def save(folder,obj):
-        data=canonical(obj);p=SITE/'.ae'/folder/(sha(data)+'.json');p.write_bytes(data);return p
-    regfile=SITE/'.ae/registry'/(reg+'.json');r=json.loads(regfile.read_bytes());r['mods']['fixturemod']='1';r['blocks'][id]={'mod':'fixturemod','states':{'default':{},'properties':{}},'traits':{'block_entity':False}}
+        data=canonical(obj);p=state(SITE)/folder/(sha(data)+'.json');p.write_bytes(data);return p
+    regfile=state(SITE)/'registry'/(reg+'.json');r=json.loads(regfile.read_bytes());r['mods']['fixturemod']='1';r['blocks'][id]={'mod':'fixturemod','states':{'default':{},'properties':{}},'traits':{'block_entity':False}}
     return save('registry',r).stem,Capture(save('snapshots',obj)),id
 
 def canopy_delta(before,written):
@@ -105,26 +106,26 @@ def verify_case(c,b,a,delta,e,expected_knoll,house_cells):
         assert a.block(8,64,77)==b.block(8,64,77)=='minecraft:birch_log';assert any('edge' in s['reason'] for s in e['report']['stops']);e.update(retained_edge_trunk=[8,64,77],height_changes=0)
 
 def lay(c):
-    """The site of a case, with the pinned physics and the built components."""
-    (SITE/'site.ae').write_text('site hills { language = 1 uses = ["earthworks", "roadfixture"] dimension = "minecraft:overworld" bounds = '+area(c)+' }\n')
+    """The world of a case, with the pinned physics and the built components."""
+    create(SITE,'hills',['earthworks','roadfixture'],area(c))
     ae('component','add','--file',str(physics_pack()))
     for jar in ('earthworks','roadfixture'):ae('component','add','--file',str(ROOT/f'build/libs/{jar}.jar'))
 
 def draft(c,b):
-    grade,extra,road=design(c,b);(SITE/'grade.ae').write_text(grade);(SITE/'forms.ae').write_text(extra)
+    grade,extra,road=design(c,b);(assembly(SITE)/'grade.ae').write_text(grade);(assembly(SITE)/'forms.ae').write_text(extra)
     return road
 
 def decided():
     """The payload and saved ground of the accepted earthwork. What the solve read is left out,
     since a solve that has saved ground reads less."""
-    solved=(SITE/'data/solved/grade.solved').read_bytes()
-    return solved[13+int.from_bytes(solved[9:13],'big'):],(SITE/'data/stores/earthworks/grade/ground.aeground').read_bytes()
+    solved=(assembly(SITE)/'data/solved/grade.solved').read_bytes()
+    return solved[13+int.from_bytes(solved[9:13],'big'):],(assembly(SITE)/'data/stores/earthworks/grade/ground.aeground').read_bytes()
 
 @contextlib.contextmanager
 def earthwork_aside():
     """The whole earthwork stands aside while something else is planned: unsolved it would hold the
     plan, and the Engine refuses a solved file that no element owns."""
-    doc=SITE/'grade.ae'; solved=SITE/'data/solved/grade.solved'
+    doc=assembly(SITE)/'grade.ae'; solved=assembly(SITE)/'data/solved/grade.solved'
     design_aside=doc.rename(SITE/'grade.aside'); saved=solved.rename(SITE/'grade.frozen')
     try: yield
     finally: design_aside.rename(doc); saved.rename(solved)
@@ -133,7 +134,7 @@ def waiting_plan(sel):
     """The findings of the plan of an accepted earthwork that waits for a new solve."""
     refused=ae('plan',*sel,expect=1)
     assert refused['event']=='refused' and refused['reason']=='needs_solve',refused
-    assert [(f['code'],f['cause'],f['name']) for f in refused['findings']]==[('AE3005','stale','grade')],refused
+    assert [(f['code'],f['cause'],f['name']) for f in refused['findings']]==[('AE3005','stale',full('grade'))],refused
     return refused['findings']
 
 def built_house(sel,house_cells,capture):
@@ -141,7 +142,7 @@ def built_house(sel,house_cells,capture):
     was never built. The Engine has the receipt of the house, so the new solve knows it, and the
     plan writes in none of its cells and not right under one. The files of the first solve are put
     back, since the case goes on without the house."""
-    saved=[SITE/'data/solved/grade.solved',SITE/'data/stores/earthworks/grade/ground.aeground']
+    saved=[assembly(SITE)/'data/solved/grade.solved',assembly(SITE)/'data/stores/earthworks/grade/ground.aeground',binding_table(SITE)]
     kept=[p.read_bytes() for p in saved];built=capture();waiting=waiting_plan(sel)
     solved=solve('grade','earthworks','earthwork',sel);accept(solved);_,path,_=plans(sel);delta=writes(path)
     guarded=house_cells.keys()|{(x,y-1,z) for x,y,z in house_cells}
@@ -153,21 +154,18 @@ def built_house(sel,house_cells,capture):
 def house_in_the_way(sel,house_cells,capture):
     """A house that the Engine has no receipt for stands where the accepted earthwork would write.
     Its plan waits for a new solve, that solve stops at the house, and nothing is written."""
-    saved=[SITE/'data/solved/grade.solved',SITE/'data/stores/earthworks/grade/ground.aeground']
+    saved=[assembly(SITE)/'data/solved/grade.solved',assembly(SITE)/'data/stores/earthworks/grade/ground.aeground']
     kept=[p.read_bytes() for p in saved];built=capture();waiting=waiting_plan(sel)
     stop,=solve('grade','earthworks','earthwork',sel,'The survey found a built or unknown block in Area 1: minecraft:bricks.')['report']['stops']
-    assert stop['subject']=={'element':'grade','member':'areas','row':0,'field':'box'},stop
+    assert stop['subject']=={'element':full('grade'),'member':'areas','row':0,'field':'box'},stop
     assert stop['box']['min']==stop['box']['max'] and tuple(stop['box']['min']) in house_cells,stop
     standing=capture();assert not built.diff(standing) and all(standing.block(*p)=='minecraft:bricks' for p in house_cells)
     assert kept==[p.read_bytes() for p in saved]
     return {'plan':waiting,'stop':stop,'house_cells_preserved':len(house_cells)}
 
 def execute(c):
-    dest=ROOT/'build/landscape-results'/c.name;assert not SITE.exists() and not dest.exists(),(SITE,dest);SITE.mkdir();(SITE/'data').mkdir()
-    for name in ('index','receipts'):
-        # A new sandbox has no receipts yet.
-        saved=ROOT/'build/hills-ledger'/name
-        if saved.exists():shutil.copytree(saved,SITE/name)
+    dest=ROOT/'build/landscape-results'/c.name;assert not SITE.exists() and not dest.exists(),(SITE,dest);SITE.mkdir();(assembly(SITE)/'data').mkdir(parents=True)
+    carry_ledger()
     lay(c)
     reg=Path(ae('fetch','registry',*TARGET)['path']).stem;initial=capture(c);b=initial
     e={'case':c.name,'seed':SEED,'registry':reg,'initial_snapshot':initial.path.stem};setup=None;built=None;expected_knoll=set();house_cells={}
@@ -184,10 +182,10 @@ def execute(c):
         sel=selectors(reg,b);e['solve_snapshot']=b.path.stem
         road=draft(c,b)
         if road:
-            (SITE/'road.ae').write_text(road);e['formation_sha256']=accept(solve('road','roadfixture','stations',sel), 'road', 'formation', 'roadfixture')
+            (assembly(SITE)/'road.ae').write_text(road);e['formation_sha256']=accept(solve('road','roadfixture','stations',sel), 'road', 'formation', 'roadfixture')
         first=solve('grade','earthworks','earthwork',sel,stop);second=solve('grade','earthworks','earthwork',sel,stop);assert first['report']==second['report'];e['report']=first['report'];e['outcome']=first['outcome']
         if not stop:
-            assert 'Independent terrain checks passed' in e['report']['summary'] and (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes();e['solution_sha256']=accept(first)
+            assert 'Independent terrain checks passed' in e['report']['summary'] and (SITE/solved_file(first)).read_bytes()==(SITE/solved_file(second)).read_bytes();e['solution_sha256']=accept(first)
         if c.name=='built-since':
             pre,path,_=plans(sel);original=writes(path);house_cells=house(b);e['original_house_intersections']=len(set(original)&house_cells.keys());assert e['original_house_intersections']>0
             accepted=decided()
@@ -210,8 +208,8 @@ def execute(c):
                 e['check']=ae('check',e['apply']['receipt_id'],'--snapshot',a.path.stem);assert e['check']['verdict']=='landed' and not e['check']['not_checked'];e.update(after_apply=a.path.stem,before_content_sha256=b.digest(),after_content_sha256=a.digest(),changed_cells=len(actual),whole_area_cells=sum(map(len,b.chunks.values())))
                 if c.name in ('knoll','forest-replant','desert-replant','cleared-land'):render(e,OUT)
                 if c.name=='cleared-land':
-                    doc=SITE/'grade.ae'; frozen=doc.read_text(); post=selectors(reg,a)
-                    ground=SITE/'data/stores/earthworks/grade/ground.aeground'; saved=ground.rename(SITE/'grade.ground')
+                    doc=assembly(SITE)/'grade.ae'; frozen=doc.read_text(); post=selectors(reg,a)
+                    ground=assembly(SITE)/'data/stores/earthworks/grade/ground.aeground'; saved=ground.rename(SITE/'grade.ground')
                     try: missing=solve('grade','earthworks','earthwork',post,'matching accepted intact-ground store unavailable')
                     finally: saved.rename(ground)
                     doc.write_text(frozen.replace('clear = all','clear = changed'))

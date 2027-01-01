@@ -32,7 +32,7 @@ import org.assemblyengine.studio.api.Workspace;
 
 /// Runs the real module against the checked-in grade fixture. All registries reject ID collisions.
 final class ReviewWorkspace implements StudioContext {
-  private final Path root = Path.of("fixture");
+  private final Path root = TestWorld.assembly(Path.of("fixture"));
   final Map<String, Contributions.Action> actions = new LinkedHashMap<>();
   final Map<String, Viewport.Tool> tools = new LinkedHashMap<>();
   final Map<String, ProfileSource> profiles = new LinkedHashMap<>();

@@ -8,15 +8,16 @@ from berm_gate import archive_ledger
 from fixture import sha
 from hills_gate import AE,ROOT,SITE,PROFILE,TARGET,ae,writes
 from scale_plots import plot
+from fixture_world import command, state
 
 RESULTS=ROOT/'build/scale-results'
 AIR={'block':'minecraft:air','properties':{}}
 
 
 def tiles(manifest):
-    obj=json.loads((SITE/'.ae/manifests'/(manifest+'.json')).read_bytes())
+    obj=json.loads((state(SITE)/'manifests'/(manifest+'.json')).read_bytes())
     for t in obj['tiles']:
-        data=(SITE/'.ae/snapshots'/(t['digest']+'.json')).read_bytes()
+        data=(state(SITE)/'snapshots'/(t['digest']+'.json')).read_bytes()
         assert sha(data)==t['digest']
         yield json.loads(data)
 
@@ -57,7 +58,7 @@ def compare(before,after,expected):
 
 
 def events(label,*args):
-    t=monotonic();r=subprocess.run([str(AE),'--json',*args],cwd=SITE,capture_output=True,text=True)
+    t=monotonic();r=subprocess.run([str(AE),'--json',*command(args)],cwd=SITE,capture_output=True,text=True)
     (RESULTS/(label+'.ndjson')).write_text(r.stdout);(RESULTS/(label+'.stderr')).write_text(r.stderr)
     return dict(exit=r.returncode,seconds=monotonic()-t,events=[json.loads(l) for l in r.stdout.splitlines()])
 
@@ -65,7 +66,7 @@ def events(label,*args):
 def exercise(manifest,plan):
     profile=json.loads(PROFILE.read_bytes());settings=profile['earthworks-hills']
     assert list(profile)==['earthworks-hills'] and settings['sandbox'] is True and settings['sites']==[str(SITE)] and settings['port']==28756
-    path=SITE/'.ae/plans'/plan; m=json.loads((path/'manifest.json').read_bytes());assert not m['blocking']
+    path=state(SITE)/'plans'/plan; m=json.loads((path/'manifest.json').read_bytes());assert not m['blocking']
     stages=json.loads((path/'stages.json').read_bytes());assert len(stages['stages'])>1
     delta=writes(path);expected={};surveyed=set()
     for t in tiles(manifest):
@@ -77,7 +78,7 @@ def exercise(manifest,plan):
     e=dict(plan=plan,plan_manifest_sha256=sha((path/'manifest.json').read_bytes()),snapshot=manifest,
            stages=stages,chunks_surveyed=len(surveyed),chunks_changed=len({(x//16,z//16) for x,_,z in delta}),planned_cells=len(delta))
     def save():(RESULTS/'transaction.json').write_text(json.dumps(e,indent=2,sort_keys=True)+'\n')
-    def receipts():return {f.parent.name:json.loads(f.read_bytes()) for f in (SITE/'receipts').glob('*/receipt.json')}
+    def receipts():return {f.parent.name:json.loads(f.read_bytes()) for f in (state(SITE)/'history/entries').glob('*/receipt.json')}
     previous=set(receipts());save()
     try:
         e['apply']=events('apply','apply',plan,*TARGET);save()

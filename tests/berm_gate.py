@@ -5,7 +5,8 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 from fixture import sha
-from hills_gate import AE, CASES, SITE, ROOT, PROFILE, execute, run, Capture
+from hills_gate import AE, CASES, SITE, ROOT, PROFILE, archive_ledger, execute, run, Capture
+from fixture_world import state
 from hills_cases import Case
 
 BEACH = replace(CASES[4],halo=4)
@@ -13,20 +14,13 @@ GRASS = Case('grassy-berm', (70,86,79,95), BEACH.members,
              'landform berm { shape = ridge points = [[73,0,89],[73,0,92]] height = 1 width = 2 }\n'
              'landform basin { shape = bowl points = [[75,0,88],[79,0,88],[79,0,94],[75,0,94]] height = 1 }', slope='2',halo=4)
 
-def archive_ledger():
-    if not (SITE/'index').exists(): return
-    ledger=ROOT/'build/hills-ledger'; ledger.mkdir(exist_ok=True)
-    for name in ('index','receipts'):
-        if (ledger/name).exists(): shutil.rmtree(ledger/name)
-        shutil.copytree(SITE/name,ledger/name)
-
 def render(evidence,output):
     assets = Path(os.environ.get('AE_CLIENT_JAR', ROOT/'build/hills-results/berm-and-bowl/client.jar'))
     shutil.copyfile(assets, SITE/'client.jar')
     evidence['renders_sha256']={}
     for image in ('before','after'):
         run(AE,SITE,'render',evidence['plan'],'--assets','client.jar','--view','iso','--image',image)
-        path=SITE/'.ae/plans'/evidence['plan']/'renders'/f'iso.{image}.png'
+        path=state(SITE)/'plans'/evidence['plan']/'renders'/f'iso.{image}.png'
         dest=output/f"{evidence['case']}.{image}.png";shutil.copyfile(path,dest)
         evidence['renders_sha256'][dest.name]=sha(dest.read_bytes())
 
@@ -37,7 +31,7 @@ def main():
         dest=ROOT/'build/landscape-results'/case.name;assert not SITE.exists() and not dest.exists()
         try: e=execute(case)
         finally: archive_ledger()
-        before=Capture(SITE/f".ae/snapshots/{e['solve_snapshot']}.json");after=Capture(SITE/f".ae/snapshots/{e['after_apply']}.json")
+        before=Capture(state(SITE)/f"snapshots/{e['solve_snapshot']}.json");after=Capture(state(SITE)/f"snapshots/{e['after_apply']}.json")
         x1,z1,x2,z2=case.box;changed=0
         for x in range(x1,x2+1):
             for z in range(z1,z2+1):

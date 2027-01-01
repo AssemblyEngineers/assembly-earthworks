@@ -19,7 +19,7 @@ class DesignToolsTest {
 
   @Test
   void selectedEarthworkShowsTheNamedFitsAndInclusiveLimitsInTheRealSite() throws Exception {
-    String text = Files.readString(Path.of("fixture/grade.ae"), StandardCharsets.UTF_8);
+    String text = Files.readString(Path.of("fixture/bay/grade.ae"), StandardCharsets.UTF_8);
     var file = DesignFile.read(text);
     var block = file.earthwork("grade").orElseThrow();
 
@@ -65,7 +65,8 @@ class DesignToolsTest {
   void missingMemberSeparatorIsRejectedByBothReaders() throws Exception {
     String missing = "earthwork grade { areas = [] max_change = 1bench_every = 2 }";
     installSite();
-    Files.writeString(site.resolve("grade.ae"), missing, StandardCharsets.UTF_8);
+    Files.writeString(
+        TestWorld.assembly(site).resolve("grade.ae"), missing, StandardCharsets.UTF_8);
     assertThrows(IllegalArgumentException.class, () -> DesignFile.read(missing));
     var result = format();
     assertTrue(result.output().contains("AE1001"), result.output());
@@ -89,9 +90,9 @@ class DesignToolsTest {
     return new Format(process.waitFor(), output);
   }
 
-  /// Installs a canonical site header so only the malformed design is refused.
+  /// Installs a canonical world around the design so only the malformed design is refused.
   private void installSite() throws Exception {
-    Files.copy(Path.of("fixture/site.ae"), site.resolve("site.ae"));
+    TestWorld.declare(Path.of("fixture"), site);
     assertEquals(0, ae("fmt").status());
   }
 }

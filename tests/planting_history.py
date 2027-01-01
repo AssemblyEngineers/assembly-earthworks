@@ -33,6 +33,8 @@ from fixture_capture import (
 )
 from fixture_java import light_runtime
 from fixture_publication import private_site
+from fixture_world import assembly, within
+from fixture_world import state as world_state
 
 
 def state(block, **properties):
@@ -56,7 +58,7 @@ OAK_LEAVES = "minecraft:oak_leaves"
 TRUNK = (5, -57, 5)
 ORIGINAL_SURFACE = (5, -59, 5)
 DONOR_TRUNK = (12, -58, 9)
-GROUND = Path("data/stores/earthworks/grade/ground.aeground")
+GROUND = Path(within("data/stores/earthworks/grade/ground.aeground"))
 LEGACY_GROUND = Path(__file__).with_name("store") / "planting-v4.hex"
 CROWN = [(5 - distance, -56, 5) for distance in range(3)]
 PLANTS = {
@@ -92,9 +94,9 @@ class Grove:
         self.shape = "valley" if cut else "ridge"
         self.trunk = ORIGINAL_SURFACE if cut else TRUNK
         self.plants = {(x, y - (2 if cut else 0), z): block for (x, y, z), block in PLANTS.items()}
-        shutil.rmtree(site / "data")
+        shutil.rmtree(assembly(site) / "data")
         registry_id, seed = world(site, "stone", ground_y=-59)
-        registries = site / ".ae/registry"
+        registries = world_state(site) / "registry"
         registry = json.loads((registries / (registry_id + ".json")).read_bytes())
         for default, sturdy, properties in (
             (state(OAK_LOG, axis="y"), True, {"axis": ["x", "y", "z"]}),
@@ -114,7 +116,7 @@ class Grove:
                 **family(sturdy),
                 "states": {"default": default["properties"], "properties": properties},
             }
-        self.snapshots = site / ".ae/snapshots"
+        self.snapshots = world_state(site) / "snapshots"
         self.seed = json.loads((self.snapshots / (seed + ".json")).read_bytes())
         (self.chunk,) = self.seed["chunks"]
         if water:
@@ -157,7 +159,7 @@ class Grove:
                 "water_body basin { shape = channel points = [[10,0,4],[10,0,6]] width = 2"
                 f' level = {level} depth = {depth} shore = "minecraft:stone" }}\n'
             )
-        (self.site / "grade.ae").write_text(grade)
+        (assembly(self.site) / "grade.ae").write_text(grade)
 
     def index(self, at):
         x, y, z = at
@@ -179,7 +181,7 @@ class Grove:
         return "--registry", self.registry, "--snapshot", snapshot
 
     def log_default(self, block, axis):
-        directory = self.site / ".ae/registry"
+        directory = world_state(self.site) / "registry"
         registry = json.loads((directory / (self.registry + ".json")).read_bytes())
         registry["blocks"][block]["states"]["default"]["axis"] = axis
         self.registry = save_capture(directory, registry)
@@ -259,7 +261,7 @@ def verify_refusal(grove, plan, cell, replacement):
 
 def refused_solve(grove, inputs):
     saved = (
-        grove.site / "data/solved/grade.solved",
+        assembly(grove.site) / "data/solved/grade.solved",
         grove.site / GROUND,
     )
     accepted = [path.read_bytes() for path in saved]
@@ -465,7 +467,7 @@ class Meadow:
         if fitted:
             lines.append("  fits = [road]")
         lines += ["  cut_slope = 1", "  fill_slope = 1", f"  replant = {replant}"]
-        (self.site / "grade.ae").write_text("earthwork grade {\n" + "\n".join(lines) + "\n}\n")
+        (assembly(self.site) / "grade.ae").write_text("earthwork grade {\n" + "\n".join(lines) + "\n}\n")
 
     def accept(self, capture, element, solver, component, member):
         inputs = "--registry", self.registry, "--snapshot", capture
@@ -478,7 +480,7 @@ class Meadow:
         """Fits a road three blocks up, with an opening where the pad's slope was, and no pad."""
         stations = [[x, self.SURFACE + 3, z] for x, z in RAISED_ROAD]
         openings = [[self.SLOPE[0], self.SURFACE - 1, self.SLOPE[1]]]
-        (self.site / "road.ae").write_text(
+        (assembly(self.site) / "road.ae").write_text(
             f"fixture_road road {{ stations = {stations} openings = {openings}"
             f" opening_to = {self.SURFACE + 1} }}\n"
         )

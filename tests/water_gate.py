@@ -12,9 +12,10 @@ import shutil
 import time
 from berm_gate import archive_ledger, render
 from fixture import physics_pack, sha
-from hills_gate import ROOT, SITE, PROFILE, TARGET, SEED, ae, accept, plans, solve, snap, waits, writes
+from hills_gate import ROOT, SITE, PROFILE, TARGET, SEED, ae, accept, carry_ledger, plans, solve, snap, waits, writes
 from hills_cases import Case, box
 from landscape_gate import selectors
+from fixture_world import assembly, create, full, solved_file
 
 OUT = ROOT/'build/water-records'
 REGION = (92,80,106,95)
@@ -118,7 +119,7 @@ def require_fluid_ticks(reg,case):
         cells+=[((x,ground+1,z),(x,96,z),'stone'),((x-1,97,z-1),(x+2,97,z+1),'stone'),
                 ((x-1,98,z-1),(x+2,98,z-1),'stone'),((x-1,98,z+1),(x+2,98,z+1),'stone'),
                 ((x-1,98,z),(x-1,98,z),'stone'),((x+2,98,z),(x+2,98,z),'stone'),((x,98,z),(x,98,z),'water')]
-    control=SITE/'control.ae'
+    control=assembly(SITE)/'control.ae'
     control.write_text(''.join(f'cells control_{n} {{ box = {{ min = {list(low)} max = {list(high)} }} block = "minecraft:{block}" }}\n'
         for n,(low,high,block) in enumerate(cells)))
     pid,path,_=plans(selectors(reg,before));receipt=ae('apply',pid,*TARGET)['receipt_id']
@@ -144,22 +145,19 @@ def verify_water(case,before,after,planned):
     return {'whole_area_differences':len(changes),'new_source_cells':len(wet),'outside_basin_water_differences':0}
 
 def open_site(case, components):
-    """A new gate site at the case's place, carrying the ledger of earlier transactions."""
+    """A new gate world at the case's place, carrying the ledger of earlier transactions."""
     global REGION, CAPTURE, LEVEL
     dx,dz,LEVEL = location(case)
     REGION = (92+dx,80+dz,106+dx,95+dz)
     CAPTURE = Case('water', REGION, halo=12)
     dest=ROOT/'build/water-results'/case
     assert not SITE.exists() and not dest.exists(),(SITE,dest)
-    SITE.mkdir();(SITE/'data').mkdir()
-    for name in ('receipts','index'):
-        saved=ROOT/'build/hills-ledger'/name
-        if saved.exists():shutil.copytree(saved,SITE/name)
+    SITE.mkdir();(assembly(SITE)/'data').mkdir(parents=True)
+    carry_ledger()
     x1,z1,x2,z2=REGION
     floor=76 if case in ON_HILLS else 50
     work=f'{{ min = [{x1},{floor},{z1}] max = [{x2},99,{z2}] }}'
-    uses=json.dumps(['earthworks',*components])
-    (SITE/'site.ae').write_text('site hills { language = 1 uses = '+uses+' dimension = "minecraft:overworld" bounds = '+work+' }\n')
+    create(SITE,'hills',['earthworks',*components],work)
     jars=[physics_pack(),*(ROOT/f'build/libs/{name}.jar' for name in ('earthworks',*components))]
     ae('component','add',*(part for jar in jars for part in ('--file',str(jar))))
     return dest
@@ -170,8 +168,8 @@ def run_case(case):
     reg=Path(ae('fetch','registry',*TARGET)['path']).stem
     control=None if expected_stop else require_fluid_ticks(reg,case)
     b=snap(CAPTURE);sel=selectors(reg,b)
-    (SITE/'grade.ae').write_text(grade_design(case, REGION))
-    (SITE/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design(case))
+    (assembly(SITE)/'grade.ae').write_text(grade_design(case, REGION))
+    (assembly(SITE)/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design(case))
     e={'fluid_control':control,'case':case,'seed':SEED,'registry':reg,'initial_snapshot':b.path.stem,'mode':'gate',
        'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'work_box':REGION,
        'whole_area_cells':sum(map(len,b.chunks.values())),'before_content_sha256':b.digest()}
@@ -179,7 +177,7 @@ def run_case(case):
     first=solve('grade','earthworks','earthwork',sel,expected_stop);second=solve('grade','earthworks','earthwork',sel,expected_stop)
     assert first['report']==second['report'];e.update(report=first['report'],outcome=first['outcome'])
     if not expected_stop:
-        assert (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes();e['solution_sha256']=accept(first)
+        assert (SITE/solved_file(first)).read_bytes()==(SITE/solved_file(second)).read_bytes();e['solution_sha256']=accept(first)
     if expected_stop:
         waits(sel);untouched=snap(CAPTURE);assert not b.diff(untouched)
         e.update(writes=0,applied=False,untouched_snapshot=untouched.path.stem,untouched_content_sha256=untouched.digest())
@@ -204,7 +202,7 @@ def run_case(case):
 def publish_quay(sel, cells, seals, spills=()):
     """Accept the quay's blocks and then its formation, which seals and spills the cells given."""
     marks=f'seals = {json.dumps(seals)}'+(f' spills = {json.dumps(spills)}' if spills else '')
-    (SITE/'wall.ae').write_text(f'fixture_abutment wall {{ cells = {json.dumps(cells)} stations = [] {marks} }}\n')
+    (assembly(SITE)/'wall.ae').write_text(f'fixture_abutment wall {{ cells = {json.dumps(cells)} stations = [] {marks} }}\n')
     for solver,member in (('abutment','solved'),('abutment_formation','formation')):
         accept(solve('wall','roadfixture',solver,sel),'wall',member,'roadfixture')
 
@@ -218,7 +216,7 @@ def run_quay():
        'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'work_box':REGION,'sealing_cells':cells}
     # Dig the eastern bank away from the water's lowest block up, and a column behind it, so that
     # water has somewhere to go if the quay does not hold it.
-    trench=SITE/'trench.ae'
+    trench=assembly(SITE)/'trench.ae'
     trench.write_text(f'cells trench {{ box = {{ min = [{102+dx},{bed+1},{87+dz}] max = [{103+dx},99,{89+dz}] }} block = "minecraft:air" }}\n')
     pid,path,_=plans(selectors(reg,initial));dug=writes(path)
     assert dug and all(102+dx<=x<=103+dx and bed<y<=99 and 87+dz<=z<=89+dz for x,y,z in dug)
@@ -226,18 +224,18 @@ def run_quay():
     try:
         b=snap(CAPTURE);assert initial.diff(b)==dug;trench.rename(SITE/'trench.input');sel=selectors(reg,b)
         e.update(dug_cells=len(dug),dug_snapshot=b.path.stem,observed_biomes_at_water_level=observed_biomes(b,'quay'))
-        (SITE/'grade.ae').write_text(grade_design('quay',REGION))
-        (SITE/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design('quay'))
+        (assembly(SITE)/'grade.ae').write_text(grade_design('quay',REGION))
+        (assembly(SITE)/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design('quay'))
         publish_quay(sel,cells,[])
         e['unsealed_stop']=solve('grade','earthworks','earthwork',sel,'gap in bank')['report']['stops'][0]['reason']
         publish_quay(sel,cells,cells)
         first=solve('grade','earthworks','earthwork',sel);second=solve('grade','earthworks','earthwork',sel)
-        assert first['report']==second['report'] and (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes()
+        assert first['report']==second['report'] and (SITE/solved_file(first)).read_bytes()==(SITE/solved_file(second)).read_bytes()
         e.update(report=first['report'],outcome=first['outcome'],solution_sha256=accept(first))
         # A formation accepted again without its seals leaves the earthwork to be solved again.
         publish_quay(sel,cells,[])
         refused=ae('plan',*sel,expect=1)['findings']
-        assert ('AE3005','grade') in [(f['code'],f['name']) for f in refused],refused
+        assert ('AE3005',full('grade')) in [(f['code'],f['name']) for f in refused],refused
         publish_quay(sel,cells,cells)
         pid,path,files=plans(sel);delta=writes(path);e.update(plan=pid,plan_files_sha256=files,writes=len(delta))
         quay={tuple(at) for at in cells}
@@ -282,7 +280,7 @@ def run_between(case):
        'earthworks_jar':sha((ROOT/'build/libs/earthworks.jar').read_bytes()),'work_box':REGION,
        'sealing_cells':cells,'spill_cells':spills}
     boxes=[(g,low+1)]+([(g+1,LEVEL-STEP+1)] if weir else [])
-    trench=SITE/'trench.ae'
+    trench=assembly(SITE)/'trench.ae'
     trench.write_text(''.join(f'cells trench_{x} {{ box = {{ min = [{x},{y},{rows[0]}] max = [{x},99,{rows[-1]}] }} block = "minecraft:air" }}\n'
         for x,y in boxes))
     pid,path,_=plans(selectors(reg,initial));dug=writes(path)
@@ -291,8 +289,8 @@ def run_between(case):
     try:
         b=snap(CAPTURE);assert initial.diff(b)==dug;trench.rename(SITE/'trench.input');sel=selectors(reg,b)
         e.update(dug_cells=len(dug),dug_snapshot=b.path.stem,observed_biomes_at_water_level=observed_biomes(b,case))
-        (SITE/'grade.ae').write_text(grade_design(case,REGION))
-        (SITE/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design(case))
+        (assembly(SITE)/'grade.ae').write_text(grade_design(case,REGION))
+        (assembly(SITE)/'forms.ae').write_text('settings earthworks { shore_hold = 0 shore_blend = 0 }\n'+design(case))
         # Open air between the two bodies stops while no structure marks it.
         publish_quay(sel,cells,[],fall)
         e['unmarked_stop']=solve('grade','earthworks','earthwork',sel,'overlaps or shares a bank with')['report']['stops'][0]['reason']
@@ -305,7 +303,7 @@ def run_between(case):
             e['open_gate_report']=opened['report']
         publish_quay(sel,cells,cells,spills)
         first=solve('grade','earthworks','earthwork',sel);second=solve('grade','earthworks','earthwork',sel)
-        assert first['report']==second['report'] and (SITE/first['files'][0]).read_bytes()==(SITE/second['files'][0]).read_bytes()
+        assert first['report']==second['report'] and (SITE/solved_file(first)).read_bytes()==(SITE/solved_file(second)).read_bytes()
         told=json.dumps(first['report'])
         assert ('Water leaves upper at a spill of wall' in told)==weir and 'Water leaves lower' not in told,told
         e.update(report=first['report'],outcome=first['outcome'],solution_sha256=accept(first))

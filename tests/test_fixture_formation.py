@@ -12,12 +12,13 @@ from zipfile import ZipFile
 
 from fixture import build_formation_example
 from fixture_runtime import ROOT, sha
+from fixture_world import LOCK, state
 
 
 def installed_site(scratch, authoring_jar):
     """Lock a component that ships the given authoring jar."""
     site = scratch / "site"
-    installed = site / ".ae/components"
+    installed = state(site) / "components"
     installed.mkdir(parents=True)
     component = BytesIO()
     with ZipFile(component, "w") as archive:
@@ -25,7 +26,7 @@ def installed_site(scratch, authoring_jar):
     packaged = component.getvalue()
     digest = sha(packaged)
     (installed / f"{digest}.jar").write_bytes(packaged)
-    (site / "ae.lock").write_text(json.dumps({"components": {"earthworks": f"sha256:{digest}"}}))
+    (site / LOCK).write_text(json.dumps({"components": {"earthworks": f"sha256:{digest}"}}))
     return site
 
 

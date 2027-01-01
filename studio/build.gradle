@@ -36,7 +36,7 @@ tasks.test {
         .withPathSensitivity(PathSensitivity.NONE)
     // The pad fixture copies the installed components and their lock before it runs the solver.
     inputs.files(rootProject.fileTree(rootProject.fixtureDirectory) {
-        include 'ae.lock', '.ae/components/**'
+        include 'world.lock', '.ae-world/components/**'
     }).withPropertyName('installedComponents').withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(rootProject.file('gradle/engine-runtime.json'), rootProject.fileTree(rootProject.runtime) {
         include 'ae', 'candidate.json', '.installed', 'lib/*.jar', 'jdk/**'

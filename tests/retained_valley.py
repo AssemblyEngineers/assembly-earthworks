@@ -6,6 +6,7 @@ from pathlib import Path
 from fixture import assert_stale_plan, run_studio_preview, solved_payload
 from fixture_java import light_runtime
 from fixture_publication import private_site
+from fixture_world import assembly
 from planting_history import (
     AIR,
     BIRCH_LOG,
@@ -33,7 +34,7 @@ def verify(runtime, target):
 
         store = site / GROUND
         planted_ground = store.read_bytes()
-        design = site / "grade.ae"
+        design = assembly(site) / "grade.ae"
         design.write_text(design.read_text().replace("replant = match", "replant = none"))
         grove.log_default(OAK_LOG, "x")
         for edit in (state(OAK_LOG, axis="x"), state(BIRCH_LOG, axis="y"), AIR):
@@ -82,7 +83,7 @@ def verify_leaf_supported_by_retained_log(runtime, target):
         grove.originals[grove.index((10, -57, 9))] = AIR
         for cell, original in original_tree.items():
             grove.originals[grove.index(cell)] = original
-        design = site / "grade.ae"
+        design = assembly(site) / "grade.ae"
         # The first keep blocks the crown of a competing planting. The second protects the
         # retained log, the only source of distance 1 at the cut leaf.
         design.write_text("""

@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 
 from fixture_capture import HEIGHT, MIN_Y, PLANE, family, save_capture, water_blocks
+from fixture_world import assembly
+from fixture_world import state as world_state
 
 
 @contextlib.contextmanager
@@ -91,11 +93,11 @@ def terrain(site, box, column, extra):
         },
         "chunks": chunks,
     }
-    registry_id = save_capture(site / ".ae/registry", registry)
-    snapshot_id = save_capture(site / ".ae/snapshots", snapshot)
+    registry_id = save_capture(world_state(site) / "registry", registry)
+    snapshot_id = save_capture(world_state(site) / "snapshots", snapshot)
     return (
-        site / ".ae/registry" / (registry_id + ".json"),
-        site / ".ae/snapshots" / (snapshot_id + ".json"),
+        world_state(site) / "registry" / (registry_id + ".json"),
+        world_state(site) / "snapshots" / (snapshot_id + ".json"),
     )
 
 
@@ -107,7 +109,7 @@ def verify_house_in_the_way(runtime):
 
     with gate_site(runtime, "landscape_gate") as (gate, site):
         case = next(case for case in CASES if case.name == "built-since")
-        (site / "data").mkdir(parents=True)
+        (assembly(site) / "data").mkdir(parents=True)
         gate.lay(case)
         x1, z1, x2, z2 = case.box
         around = (x1 - 4, z1 - 4, x2 + 4, z2 + 4)

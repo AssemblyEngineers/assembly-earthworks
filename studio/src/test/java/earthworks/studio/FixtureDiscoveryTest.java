@@ -20,9 +20,13 @@ import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.extensions.ExtensionSession.LoadedModule;
+import org.assemblyengine.studio.extensions.LoadPrompt;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
@@ -35,8 +39,8 @@ import org.junit.jupiter.api.io.TempDir;
 /// Runs Studio's extension lifecycle against the assembled component installed by fixtureSite.
 final class FixtureDiscoveryTest implements ExtensionSession.Host {
   private static final String COMPONENT = "earthworks";
-  private static final String COMPONENTS = ".ae/components";
-  private static final String LOCK = "ae.lock";
+  private static final String COMPONENTS = ".ae-world/components";
+  private static final String LOCK = "world.lock";
   private static final Path FIXTURE = Path.of(System.getProperty("earthworks.fixture"));
   private final ReviewWorkspace workspace =
       new ReviewWorkspace(new StudioContributionsTest.TestTokens());
@@ -44,6 +48,7 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
   private final List<Notice> notices = new CopyOnWriteArrayList<>();
   @TempDir Path temporary;
   private Path site;
+  private WorldInspection.World world;
   private ExtensionSession session;
   private LoadedModule mounted;
   private LoadedModule unmounted;
@@ -94,18 +99,34 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
     assertStudioEntryRejected("Studio entry class is absent from its nested jar");
   }
 
+  /// What Studio learns of the world from `ae world inspect` before it opens a session in it.
+  private static WorldInspection.World inspected(Path root) throws IOException {
+    return new WorldInspection.World(
+        WorldFormat.read(root, "earthworks_gate", "bay"),
+        new WorldInspection.Assembly(
+            "bay",
+            "minecraft:overworld",
+            new WorldInspection.Point(0, -64, 0),
+            new WorldInspection.Point(15, 8, 15)),
+        null);
+  }
+
   /// Consent and cache belong to this case so discovery starts from the installed bytes each time.
   private void openSite(Path root) throws Exception {
-    site = root;
+    world = inspected(root);
+    site = world.format().root();
     session =
         new ExtensionSession(
             site,
+            world,
             temporary.resolve("studio"),
-            (component, _) -> component.equals(COMPONENT),
+            LoadPrompt.onReturn((component, _) -> component.equals(COMPONENT)),
             this::report,
             this::report);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
+      // Studio names an element with its assembly, and a design file from the top of the world.
+      workspace.select("bay.grade", "bay/grade.ae", Map.of("solved", Workspace.SolveState.CURRENT));
       session.start(this);
     });
     session.ready().get(10, TimeUnit.SECONDS);
@@ -151,7 +172,7 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
   private Path siteWithEntry(Optional<String> entry) throws IOException, NoSuchAlgorithmException {
     var root = Files.createDirectory(temporary.resolve("site"));
     var installed = Files.createDirectories(root.resolve(COMPONENTS));
-    Files.copy(FIXTURE.resolve("site.ae"), root.resolve("site.ae"));
+    TestWorld.declare(FIXTURE, root);
     try (var jars = Files.list(FIXTURE.resolve(COMPONENTS))) {
       for (var jar : jars.toList()) Files.copy(jar, installed.resolve(jar.getFileName()));
     }
@@ -210,7 +231,7 @@ final class FixtureDiscoveryTest implements ExtensionSession.Host {
             _ -> {},
             () -> {});
     return new ModuleContext(
-        site, workspace.selection(), workspace.camera(), services, this::report);
+        world, workspace.selection(), workspace.camera(), services, this::report);
   }
 
   @Override
