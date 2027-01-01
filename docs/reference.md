@@ -174,7 +174,7 @@ and these environment variables change them.
 | --- | --- | --- |
 | `EARTHWORKS_SERVERS` | Folder that holds the profiles and the server folders | `~/.config/assembly-run` |
 | `EARTHWORKS_SERVER_OFFSET` | Number added to every port and put into every name | Usual names and ports |
-| `EARTHWORKS_FLAT_SERVER` | Flat server that a new hills server is copied from | `earthworks-flat` in the folder |
+| `EARTHWORKS_FLAT_SERVER` | Flat server that a new hills server is copied from, with the usual flat names and ports | `earthworks-flat` in the folder |
 
 Another folder needs an offset, because a server with the usual names would take over the usual
 containers and volume. With offset 100 the hills server is `earthworks-100-hills`, on game port
@@ -193,7 +193,8 @@ python3 tests/start_hills.py
 python3 tests/hills_gate.py
 ```
 
-The start script never replaces a file. If the server's folder is there without its
+The start script replaces no file except the forwarder's classes and, on a server it set up
+earlier, its own address class in `SyncForward.java`. If the server's folder is there without its
 `servers.json`, it writes the profile again from the server's own settings. If the profile names
 another checkout or key, it says so and changes nothing. The gates only read profiles. The
 sandbox gate reads `servers.json` at the top of the folder, which no script writes.

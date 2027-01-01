@@ -51,23 +51,18 @@ class SyncForward {
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             source = folder / 'SyncForward.java'
-            source.write_text('''
+            main = '''
 class SyncForward {
     public static void main(String[] args) {
         System.out.print(SyncLoopback.host());
     }
 }
-
-// The mod binds to IPv6 loopback when the container has it, and to IPv4 otherwise.
-final class SyncLoopback {
-    static String host() {
-        return "::1";
-    }
-}
-''')
+'''
+            added = '\n// The mod is not meant here.\nfinal class Added {}\n'
+            source.write_text(main + start_hills.EARLIER_LOOPBACK + added)
             (folder / 'SyncLoopback.class').touch()
             self.assertTrue(prepare_forwarder(folder))
-            self.assertEqual(1, source.read_text().count('final class SyncLoopback'))
+            self.assertEqual(main + start_hills.LOOPBACK + added, source.read_text())
             self.assertFalse(prepare_forwarder(folder))
             with socket.create_server(('127.0.0.1', 0)) as listener:
                 found = subprocess.check_output(
@@ -75,6 +70,15 @@ final class SyncLoopback {
                     text=True,
                 )
             self.assertEqual('127.0.0.1', found)
+
+    def test_a_choice_that_somebody_wrote_stays(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'SyncForward.java'
+            own = 'class SyncForward { String host = SyncLoopback.host(); }\nclass SyncLoopback {}\n'
+            source.write_text(own)
+            (source.parent / 'SyncLoopback.class').touch()
+            self.assertFalse(prepare_forwarder(source.parent))
+            self.assertEqual(own, source.read_text())
 
     def test_only_a_running_forwarder_with_new_classes_restarts(self):
         for changed, running in ((True, True), (True, False), (False, True)):
@@ -155,6 +159,14 @@ with patch.object(subprocess, 'run', run):
     start_hills.start()
     hills_gate.check_hills_profile(hills_gate.PROFILE, hills_gate.SITE)
     first = hills_gate.PROFILE.read_bytes()
+    made = json.loads(first)
+    for field, other in (('port', 1), ('sandbox', False), ('sites', ['/another/checkout'])):
+        hills_gate.PROFILE.write_text(json.dumps({name: {**made[name], field: other} for name in made}))
+        try:
+            hills_gate.check_hills_profile(hills_gate.PROFILE, hills_gate.SITE)
+        except AssertionError:
+            continue
+        raise SystemExit('the gates took a profile with another ' + field)
     hills_gate.PROFILE.unlink()
     start_hills.start()
 assert hills_gate.PROFILE.read_bytes() == first
@@ -195,6 +207,8 @@ class ServerFolderTest(unittest.TestCase):
             for line in ('name: earthworks-100-hills\n', "'127.0.0.1:25676:25565'",
                          "'127.0.0.1:28856:28755'", 'name: earthworks-100-hills-data'):
                 self.assertIn(line, compose)
+            composed = [command[3] for command in found['commands'] if command[:3] == ['docker', 'compose', '-f']]
+            self.assertEqual([str(hills / 'compose.yaml')] * 2, composed)
             self.assertIn(['docker', 'restart', 'earthworks-100-hills-sync'], found['commands'])
             self.assertIn(['docker', 'exec', 'earthworks-100-hills', 'rcon-cli', 'weather clear'],
                           found['commands'])

@@ -27,6 +27,24 @@ final class SyncLoopback {
 }
 '''
 
+# What this script gave a server before. It asked for the container's address, not for the mod.
+EARLIER_LOOPBACK = '''
+// The mod binds to IPv6 loopback when the container has it, and to IPv4 otherwise.
+final class SyncLoopback {
+    static String host() {
+        try {
+            var ipv6 = java.net.InetAddress.getByName("::1");
+            if (java.net.NetworkInterface.getByInetAddress(ipv6) != null) {
+                return "::1";
+            }
+        } catch (java.io.IOException unavailable) {
+            // An IPv4-only JVM may reject the IPv6 address itself.
+        }
+        return "127.0.0.1";
+    }
+}
+'''
+
 
 def prepare_forwarder(folder):
     """Make the forwarder find the mod inside the container and report whether new classes were installed."""
@@ -37,9 +55,9 @@ def prepare_forwarder(folder):
         if address not in text:
             raise ValueError('Expected the seed forwarder to use IPv4 loopback')
         text = text.replace(address, 'SyncLoopback.host()') + LOOPBACK
-    elif not text.endswith(LOOPBACK):
-        # A server set up earlier keeps the choice it was given until the class is written again.
-        text = text[:text.index('\n// The mod')] + LOOPBACK
+    elif EARLIER_LOOPBACK in text:
+        # Only this script's own text gives way. Whatever somebody wrote beside it or in its place stays.
+        text = text.replace(EARLIER_LOOPBACK, LOOPBACK)
     elif (folder / 'SyncLoopback.class').is_file():
         return False
 
