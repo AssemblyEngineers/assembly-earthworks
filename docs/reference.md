@@ -115,9 +115,10 @@ Both `build` and `check` run `fixtureSite`, `planTest` and `publicationTest`. Th
 installs the assembled component with `ae component add --file` to exercise the engine loader's
 allow-list, checks the lock, installed bytes and packaged Studio entry, then solves and
 plans [`grade.ae`](../fixture/example/grade.ae) against a synthetic stone-backed snapshot.
-Successful installation publishes the site with its saved solution and ground in
+Successful installation publishes the world with its saved solution and ground in
 `build/fixture/`. Failed publication preserves the previous fixture, and the next
-install recovers an interrupted publication. Copy the site to keep edits across builds.
+install recovers an interrupted publication. Copy the world to keep edits across builds.
+The world has one assembly, `bay`, whose designs and `data` are in `build/fixture/bay/`.
 
 The individual checks can run on their own.
 
@@ -125,18 +126,19 @@ The individual checks can run on their own.
 | --- | --- |
 | `./gradlew fixtureTests` | Python tests for runtime selection, fixture publication, acceptance and session framing |
 | `./gradlew :engine:test :authoring:test` | Payloads, forms, grading, formations, openings, water and saved history without an installed runtime |
-| `./gradlew :roadAuthoring:test` | The [exports a dependent's solver uses](#check-radii-stop-and-read-site-settings), called from the road fixture without an installed runtime |
+| `./gradlew :roadAuthoring:test` | The [exports a dependent's solver uses](#check-radii-stop-and-read-settings), called from the road fixture without an installed runtime |
 | `./gradlew publicationTest` | [Stages the packages](#publish-a-release) and compares their jars with the assembled ones byte for byte, without an installed runtime |
 | `./gradlew :studio:test` | Headless Studio tests, including the pad picker against `fixtureSite` |
 | `./gradlew planTest` | Runs the formation and road examples, loads the road fixture at earlier API patches, solves the road fixture's structure for its settings and stops, compares its clearance with an earthwork over the same box, compares plan outputs including a ridge with different written Y values, and checks Inspector presentation through `ae serve` |
 | `./gradlew basinHistoryTest plantingHistoryTest wetContactTest overlapTest` | Synthetic captures for water retirement, planting replay, dry excavations and intersecting work areas |
+| `./gradlew oldSiteTest` | [Converts](#convert-a-site-first) copies of sites made before worlds, then compares the plan, an unchanged repeat, a rollback and the next solve with what the old `ae` did |
 | `./gradlew buildingsTest` | Applies plans to a scripted sync mod, then plans an earthwork again with a cabin or a road [standing on its ground](#build-on-an-earthworks-ground) |
 | `./gradlew restorationSchemaTest retainedValleyTest` | Exact restoration across registry schemas and guarded removal of former plantings in a retained valley |
 
 `planTest` also compares a curved channel with the Engine's path band and checks stale
 inputs. Inspect the plan manifest for a blocking refusal even when `ae plan` exits
 successfully. Gradle writes JUnit reports under each project's `build/reports/tests/test/`.
-The fixture install compares the checked-in [golden solved file](../fixture/data/solved/grade.solved)
+The fixture install compares the checked-in [golden solved file](../fixture/bay/data/solved/grade.solved)
 with hand-specified bytes. `python3 tests/fixture.py golden` regenerates that file.
 
 For optional desktop verification, build a compatible Studio distribution with
@@ -151,7 +153,7 @@ Sandbox checks are opt-in. [The sandbox gate](../tests/sandbox_gate.py) uses a s
 provisioned isolated profile, checks the two expected edits, then attempts rollback even
 if the post-apply comparison fails. It compares all 98,304 cells of the fetched chunk
 after rollback. Preserve `build/gate/` before rerunning. [Water replay](../tests/water_replay.py)
-uses the pond and canal records and archived sites from [the water gate](../tests/water_gate.py).
+uses the pond and canal records and archived worlds from [the water gate](../tests/water_gate.py).
 The offline mode of [the history gate](../tests/history_gate.py) needs the archived
 `build/history-results/original-road/record.json` and the matching registry, initial
 snapshot and after-apply snapshot. `planTest` runs its `combined` case that way over made-up
@@ -171,7 +173,7 @@ version set in [`build.gradle`](../build.gradle).
 | Artifact | Contents | Use |
 | --- | --- | --- |
 | `earthworks-authoring` | The authoring jar, with sources and Javadoc jars | Compile a solver that uses `earthworks.authoring` |
-| `earthworks` | The component jar, `build/libs/earthworks.jar` | Install Earthworks in a site |
+| `earthworks` | The component jar, `build/libs/earthworks.jar` | Install Earthworks in a world |
 
 ### Publish a release
 
@@ -226,7 +228,7 @@ repositories {
     }
 }
 
-// The component jar a fixture site installs: configurations.earthworksComponent.singleFile
+// The component jar a fixture world installs: configurations.earthworksComponent.singleFile
 configurations {
     earthworksComponent { transitive = false }
 }
@@ -249,9 +251,9 @@ modules from `build/api-repository/`. That directory holds no Engine APIs. A bui
 `-PapiRepository` names one directory for every API needs the `earthworks` and
 `earthworks-authoring` directories from `org/assemblyengine/` copied into it.
 
-### Check radii, stop and read site settings
+### Check radii, stop and read settings
 
-A dependent's solver can use the same radius check, stops and site settings as Earthworks.
+A dependent's solver can use the same radius check, stops and settings as Earthworks.
 These exports are new in 0.1.1.
 
 - [`CornerRadii.read`](../authoring/src/main/java/earthworks/authoring/CornerRadii.java) reads
@@ -266,7 +268,7 @@ These exports are new in 0.1.1.
   inclusive box and, after `at`, the member to change. Catch it in your solver and return
   `stopped()` as the outcome.
 - [`SiteDefaults.read(problem)`](../authoring/src/main/java/earthworks/authoring/SiteDefaults.java)
-  reads the site's `earthworks` settings, including the clear and replant policy, for an
+  reads the assembly's `earthworks` settings, including the clear and replant policy, for an
   element of any component. The `read(element)` overload works for Earthworks' own kinds
   alone, because an element resolves a setting against its own component.
 
@@ -316,9 +318,10 @@ Here `design` and `encode` stand for your own solver and payload format.
 A cell may be written when all of the following hold. Otherwise `write` raises a `Refusal`
 with the cell as its box and your solved member as its subject.
 
-- The cell is inside the site bounds and outside every protection.
+- The cell is inside the assembly's bounds, which component messages call the Site bounds, and
+  outside every protection.
 - The captured block is natural, or is an earlier write of this structure that still matches
-  the accepted record. Natural means the built-in rock and soil, the site's `extra_natural`
+  the accepted record. Natural means the built-in rock and soil, the assembly's `extra_natural`
   blocks and the IDs you passed to `open`. A write of air also takes air. Any other write
   also takes air and vanilla vegetation, which includes logs and leaves that a builder
   placed. A cell that already holds exactly its target is accepted too, since the plan
@@ -387,7 +390,7 @@ Such a block goes back all the same where air in its place would strand somethin
 now: a leaf that the structure's log there holds, a vine or glow lichen that clings to the
 structure's block, or a plant or snow that stands on it or hangs from it. The Engine refuses a
 plan that strands one. It may refuse the leaf that goes back too, unless another element of the
-site puts a log back in the same plan.
+assembly puts a log back in the same plan.
 
 A plant, snow or vine that waited comes back only onto a block that it stood on. Where another
 block has taken the cell of the leaf under it, such as another structure's, it stays owed until
@@ -413,7 +416,7 @@ Over a tree that somebody else felled, the cell stays empty.
 
 Each solve sees only what it removes itself. Where the log is still under another element's
 block when a leaf is judged, as when both are dropped in one round, the leaf stays air. Apply
-the plan, solve the site again, and it comes back. It does not where the structure wrote a log
+the plan, solve again, and it comes back. It does not where the structure wrote a log
 of its own into a cell that the earthwork had felled: the structure saved air there, so it sees
 no log to come.
 
@@ -428,7 +431,7 @@ alone, or a `Form.Removal` for air, so your engine part holds no list of natural
 restoration names a cell the new design no longer writes. Put its `original` over its
 `predecessor` the same way. A cell that already shows its original is released instead.
 
-The store binds to your payload by digest and to the height of the site bounds. Keep the two
+The store binds to your payload by digest and to the height of the assembly's bounds. Keep the two
 together: a solve that finds only one of them, or two that do not match, stops unless the
 payload [is damaged](#when-your-payload-cannot-be-read). Every solve
 must write the whole structure, since a tracked cell that it leaves out is restored. If both
@@ -447,7 +450,7 @@ and its [lowerer](../tests/road/engine/src/main/java/fixture/road/PierLowerer.ja
 
 #### Changes that stay refused
 
-Some changes to a site with trees end in a blocked plan, a refused solve or a plan that warns of
+Some changes where trees stand end in a blocked plan, a refused solve or a plan that warns of
 snow or a vine in the air, and solving again does not clear them. Do not apply a plan with such a
 warning (`AE4091`): the plan is not blocked, though nothing holds the block. Go back to where the
 change started:
@@ -907,7 +910,7 @@ block ID, so that a block that changed after the solve is left alone.
   [ask for the crown to be cut](#cut-the-crowns-of-standing-trees).
 - A plant in your cells goes whole: both halves of a two-block plant, or the whole column of
   bamboo, cactus, sugar cane, cave vines or a big dripleaf with its stem.
-- Every other block in your cells is left to you. That includes the blocks that the site counts
+- Every other block in your cells is left to you. That includes the blocks that the assembly counts
   as natural ground, plants that `extra_natural` lists among them.
 - Only the vegetation of Minecraft 1.20.1 is known. A modded tree or plant is left to you like
   any other block.
@@ -933,7 +936,7 @@ for water and lava beside and above each removal in `problem.world()`. Reading t
 with `blockState` makes it an input of your solve.
 
 Built logs and leaves are read as trees, a cabin or a hedge included. A log wall in your
-cells is felled like a trunk, and a hedge that touches a tree is felled with it. A site shields
+cells is felled like a trunk, and a hedge that touches a tree is felled with it. A world shields
 what others built with a `protection`, and the solve then stops there instead. A structure that
 has built logs, leaves or vines of its own passes a test for them as a third argument. A cell
 for which the test answers true is read as air. The check for a last log still counts your
@@ -1083,12 +1086,12 @@ solved files and stores from when you made that plan.
 
 #### When an earthwork wants the same tree
 
-An earthwork of the same site and your structure can both take one tree. Neither solver knows
+An earthwork of the same assembly and your structure can both take one tree. Neither solver knows
 what the other removes.
 
 - Solved while the tree stands, the two plan together, and the removals of one block count once.
-- After that plan is applied, both solutions are stale. Run `ae solve --stale`, which solves
-  both. Your clearing returns nothing for a tree that is gone.
+- After that plan is applied, both solutions are stale. Run `ae solve --assembly <name> --stale`,
+  which solves both. Your clearing returns nothing for a tree that is gone.
 - The earthwork keeps what it cleared in its saved ground, and puts it back once it no longer
   needs the space, into your cells too. Your solution is not stale for that if it cleared
   nothing there, so solve your structure again after such a plan.
@@ -1127,14 +1130,14 @@ table of its own. `NaturalGround.read(problem).kindOf(state)` gives one of four 
 
 | Kind | Blocks |
 | --- | --- |
-| `ROCK` | The built-in rock and ore, and any other block that the site's `extra_natural` lists |
+| `ROCK` | The built-in rock and ore, and any other block that the assembly's `extra_natural` lists |
 | `SOIL` | Grass block, the dirts, podzol, mycelium, gravel, the sands, clay and mud |
 | `VEGETATION` | Vanilla logs, leaves, vines and plants |
 | `NONE` | Everything else, such as air, water and built blocks |
 
 Add your own rules on top. A footing that soil and paving cannot bear asks for `ROCK` and
 checks its own list. A block of kind `ROCK` that `NaturalGround.rock()` does not hold is one
-that the site added.
+that `extra_natural` added.
 
 `NaturalGround.rock()`, `soil()` and `vegetation()` give the built-in tables, and
 [`VanillaTraits`](../authoring/src/main/java/earthworks/authoring/VanillaTraits.java) gives the
@@ -1161,24 +1164,58 @@ notes record it.
 
 The version in your compile coordinate is the minimum your component needs. Both jars
 record their version as `Implementation-Version` in `META-INF/MANIFEST.MF`, since
-`component.json` has no field for it. A site's `ae.lock` names the installed component's
-digest, which locates the jar.
+`component.json` has no field for it. A world's `world.lock` names the installed component's
+digest, which locates the jar. Run this from the world's folder.
 
 ```sh
-digest=$(python3 -c 'import json; print(json.load(open("ae.lock"))["components"]["earthworks"][7:])')
-unzip -p ".ae/components/$digest.jar" META-INF/MANIFEST.MF
+digest=$(python3 -c 'import json; print(json.load(open("world.lock"))["components"]["earthworks"][7:])')
+unzip -p ".ae-world/components/$digest.jar" META-INF/MANIFEST.MF
 ```
 
 Below 1.0, a component compiled against 0.1.0 should accept a 0.1 patch at or above it
 and refuse other minor versions.
 
-## Solve against captured ground
+## Convert a site first
 
-Run the following from the site directory with `AE_RUNTIME` set to the Engine installation
-and `snapshot` and `registry` set to the IDs of the site's stored captures.
+`ae` 0.6.0 works with worlds. In a site made for `ae` 0.5, which has a `site.ae` beside its
+designs, it refuses every other command. Convert the site before you follow the rest of this
+reference.
+
+Before you convert, use the `ae` and Studio that you used for the site to finish or recover
+any pending operation, and close both. If the site still has an
+[old-format store](#old-format-saved-ground) at `.ae/stores/earthworks`, deal with it now.
+Then back up the folder and run the preview from it. Replace `bay` with the name you want for
+the assembly, here and in the commands below.
 
 ```sh
-"$AE_RUNTIME/ae" solve grade --component earthworks --solver earthwork \
+"$AE_RUNTIME/ae" world convert --assembly bay --preview
+```
+
+The preview writes nothing. It lists what will move and ends with the command that confirms
+it, which has this form.
+
+```sh
+"$AE_RUNTIME/ae" world convert --assembly bay --confirm "sha256:$fingerprint"
+```
+
+Conversion changes no block. The designs and `data/` move into `bay/`, `ae.lock` becomes
+`world.lock` and the receipts move to `.ae-world/history/entries/`.
+`ae world undo-conversion --preview` shows how to go back, which works until the world's
+files first change.
+
+## Solve against captured ground
+
+A world has `world.ae` and `world.lock` at the top and a folder for each assembly, which
+holds its `assembly.ae`, its designs and its `data/`. Paths such as `data/solved/` in this
+reference are in the assembly's folder. `ae solve` and `ae plan` work on one assembly, named
+with `--assembly`, even when the world has only one.
+
+Run the following from the world's folder with `AE_RUNTIME` set to the Engine installation
+and `snapshot` and `registry` set to the IDs of the world's stored captures. The design
+`grade` is in the assembly `bay`.
+
+```sh
+"$AE_RUNTIME/ae" solve --assembly bay grade --component earthworks --solver earthwork \
   --snapshot "$snapshot" --registry "$registry"
 ```
 
@@ -1188,13 +1225,13 @@ an inclusive box. The solver checks the resulting columns and material layers ag
 the pads, fitted formations, landforms, terraces, water and grade constraints.
 
 A new earthwork is out of date until you solve it and accept the proposal. Until then `ae plan`
-stops with `needs_solve` and reports `AE3005` with cause `absent` for it, so no part of the site
-can be planned. `ae solve --stale` picks it up with everything else that is out of date and saves
-the results as one review set. `ae solve <element>` solves it alone, also while other elements
-are out of date.
+stops with `needs_solve` and reports `AE3005` with cause `absent` for it, so no part of the
+assembly can be planned. `ae solve --assembly <name> --stale` picks it up with everything else
+that is out of date and saves the results as one review set. `ae solve --assembly <name>
+<element>` solves it alone, also while other elements are out of date.
 
 Any earthwork that stops refuses the whole set, and the others get no proposal. Fix what its stop
-names and run the set again, or take a new earthwork's design out of the site until the others are
+names and run the set again, or take a new earthwork's design out of the assembly until the others are
 solved. An earthwork that fits an element with no saved formation, which the set does not solve,
 stops in this way, so solve that element and accept it first.
 
@@ -1247,20 +1284,20 @@ Put `markers/authoring/MarkerAuthor.class` in its nested
 `Formation.Builder.writeTo(OutputStream)`. Return those bytes as a `Solution` so the
 host can review and accept them.
 
-To try it with your own component jar, install it in a fresh site backed by the fixture's
-flat stone-backed capture. The site should already have Earthworks and its physics pack
-in the lock. Add `grade_markers` to `uses` in `site.ae`, then write
-`grade_marker marker { stations = [[7, -60, 7]] }` in `marker.ae`.
+To try it with your own component jar, install it in a fresh world backed by the fixture's
+flat stone-backed capture. The world should already have Earthworks and its physics pack
+in the lock. Add `grade_markers` to `uses` in `world.ae`, then write
+`grade_marker marker { stations = [[7, -60, 7]] }` in `bay/marker.ae`.
 
 ```sh
 "$AE_RUNTIME/ae" component add --file grade_markers.jar
-"$AE_RUNTIME/ae" solve marker --component grade_markers --solver publish \
+"$AE_RUNTIME/ae" solve --assembly bay marker --component grade_markers --solver publish \
   --snapshot "$snapshot" --registry "$registry"
 ```
 
 Review and accept the proposal through the authoring host. Earthworks reads the resulting
 `data/solved/marker.formation` when it resolves `fits = [marker]`. To reproduce the
-fixture grade, put the following in `grade.ae`, then solve and accept `grade` using
+fixture grade, put the following in `bay/grade.ae`, then solve and accept `grade` using
 the same captures.
 
 ```
@@ -1278,7 +1315,7 @@ An unaccepted or unreadable formation stops the earthwork solve at the correspon
 [road fixture](../tests/road/). It also installs a copy of that fixture declared at extension API
 0.5.11 and authoring API 0.2.0, because the pinned Engine loads a component that declares an
 earlier patch of either API. The road fixture also holds the structure that
-[checks radii, stops and reads site settings](#check-radii-stop-and-read-site-settings).
+[checks radii, stops and reads settings](#check-radii-stop-and-read-settings).
 
 ### Two structures at one column
 
@@ -1346,8 +1383,8 @@ Fit 1, road: 27 of 42 rows are outside the Areas, from 6 -61 7 to 14 -55 9.
 | would move ground at the edge of Area | A row on an outer column of the areas is not at the height of the ground there. Move that edge to where the formation has no row or meets the ground, or extend the area over more of the structure. |
 
 Each solution holds the digest of the whole structure, its design and its formation. A change
-anywhere along it, such as at the far end, makes both earthworks stale. Run `ae solve --stale`
-and accept the review set. On the same captured ground, an earthwork whose own rows, openings and
+anywhere along it, such as at the far end, makes both earthworks stale. Run
+`ae solve --assembly <name> --stale` and accept the review set. On the same captured ground, an earthwork whose own rows, openings and
 claims did not change proposes the same terrain edits.
 
 To split one long earthwork that has already written ground, that ground has to go back first.
@@ -1383,7 +1420,7 @@ leaves the block alone, a block with data included.
 The Engine answers from its record of applied plans, so a building is known once the plan that
 placed it has run and the Engine has the receipt for it.
 
-After building on a pad with `cells`, capture the site and solve the earthwork once more.
+After building on a pad with `cells`, capture again and solve the earthwork once more.
 The first plan that builds the pad and the building together can lay grass or mycelium
 under the building. The game turns covered grass and mycelium into dirt by itself, and
 from Engine `bea7cefe` on, `ae rollback` accepts that. The next plan writes dirt only
@@ -1405,7 +1442,7 @@ ground where ... stands" or "under ...". The message names the element where the
 cannot for `cells` elements or for an element that has left the design, and then says "another
 element of this design". To change the ground there, take the building away first: roll back the
 plans that built it, or break its blocks in the world, put back the ground that they replaced (the
-grass or dirt of the pad, where a floor was set into it) and capture the site again.
+grass or dirt of the pad, where a floor was set into it) and capture again.
 Removing it from the design alone leaves its blocks standing. The same goes for the old blocks of a
 `cells` element whose box has moved.
 
@@ -1447,13 +1484,22 @@ The file grew by about 5 KB for a cabin of 112 blocks, and by about 90 to 125 KB
 blocks long and 7 wide; the saved ground did not grow. The solve is out of date when one of those blocks changes.
 
 Applying a plan that changes blocks an earthwork has read can leave that earthwork out of date, as
-when a road is built across its areas. `ae solve --stale` then settles it without writing anything.
+when a road is built across its areas. `ae solve --assembly <name> --stale` then
+settles it without writing anything.
 
 ## Landscape work
 
-Earthworks requires the `vanilla_1_20_1` physics pack. To install into a site, set
-`AE_VANILLA_PACK` to the matching jar and `EARTHWORKS_JAR` to the absolute path of
-`build/libs/earthworks.jar`. Run this from the site directory.
+Earthworks requires the `vanilla_1_20_1` physics pack. To make a world to work in, run this
+in an empty folder, with a name, dimension and bounds of your own.
+
+```sh
+"$AE_RUNTIME/ae" world create my_world --assembly bay --dimension minecraft:overworld \
+  --min 0,-64,0 --max 15,8,15
+```
+
+To install into a world, set `AE_VANILLA_PACK` to the matching jar and `EARTHWORKS_JAR` to
+the absolute path of `build/libs/earthworks.jar`. Run this from the world's folder, then add
+`uses = ["earthworks"]` to the block in `world.ae` unless it is there.
 
 ```sh
 "$AE_RUNTIME/ae" component add --file "$AE_VANILLA_PACK" --file "$EARTHWORKS_JAR"
@@ -1475,7 +1521,7 @@ set `replant = match` on the element to enable matching. Vegetation recognition 
 the pinned vanilla traits. Keep unrecognized vegetation in `keep` to protect it.
 
 A fitted formation decides which vegetation goes by the intact ground of each of its columns:
-the highest natural block there, which is rock, soil or one of the site's `extra_natural`
+the highest natural block there, which is rock, soil or one of the assembly's `extra_natural`
 blocks, as the saved ground holds it. Logs, leaves and plants are not natural. A log set flush
 into the surface therefore counts as standing on the ground below it, and a formation at its
 height is raised there. Logs of one kind that touch face to face are one tree, so such a floor
@@ -1567,7 +1613,7 @@ tree that it fells. That holds for the crown and the limbs of a slanting tree to
 
 Keep `data/solved/<element>.solved` paired with
 `data/stores/earthworks/<element>/ground.aeground`. The ground file binds to the solved
-payload by digest and records the site's vertical range. It retains original column runs
+payload by digest and records the assembly's vertical range. It retains original column runs
 including vegetation, the survey used for grading, and a write footprint with a target,
 captured witness and optional applied-state prediction at each tracked elevation.
 For the intact survey, Earthworks uses saved originals only at tracked elevations
@@ -1607,7 +1653,7 @@ now holds this earthwork's own fill or lining. That happens when a platform buil
 moved down into a cut, and when an opening goes through an embankment or a clay bed that the
 earthwork built. The removal then takes the block that stands there, guarded by its ID at that
 cell as a restoration is, and the saved original stays. That block has to be natural ground,
-which is all that a fill or a lining puts there apart from water (rock, soil and the site's
+which is all that a fill or a lining puts there apart from water (rock, soil and the assembly's
 `extra_natural` blocks), or a plant or part of a tree that this earthwork replanted there. Any
 other block is never taken this way, even where the history has recorded it, as it can record a
 structure's block that stood while its cell was given back. The solve stops and names it. The
@@ -1684,13 +1730,13 @@ alone stays out of the plan. The same rule applies to soil the earthwork lays in
 structure gives back or owes. The saved ground still names the grass or mycelium, so it comes
 back in the same solve that opens the cell, even if the structure keeps its claim there.
 
-On a site built with 0.1.6, solve again before planning. The next plan replaces any grass or
+Where 0.1.6 built the ground, solve again before planning. The next plan replaces any grass or
 mycelium the earthwork laid that still stands beneath a structure's block with dirt. Where the
 game already turned it, the plan leaves the dirt in place.
 
 Once the Engine knows a building's blocks from a receipt, the same rule applies directly
 under each of them. Air, a plant or snow leaves the surface open. The saved grass or
-mycelium comes back in the solve after you take the block away and capture the site again.
+mycelium comes back in the solve after you take the block away and capture again.
 
 Elsewhere, dirt that the game made of grass the earthwork laid stops no solve. It stays while
 something other than air, a plant or snow is on it or a structure's block bears on it, and the
@@ -1857,8 +1903,9 @@ that has the shorter form, a fitted structure's included, each with its saved gr
 [below](#when-a-saved-file-cannot-be-read).
 
 After the update to Engine `bea7cefe`, an earthwork that leaves out a member it could take
-from a `settings` block is stale (`AE3005`) until you run `ae solve --stale` and accept the
-result, which changes no block on an unchanged site. Files solved there also record what the
+from a `settings` block is stale (`AE3005`) until you run `ae solve --stale` (in a world,
+`ae solve --assembly <name> --stale`) and accept the result, which changes no block on unchanged
+ground. Files solved there also record what the
 solve inherited. An older Engine finds every such file invalid (`AE3005`) and leaves the
 earthwork out of a plan, so keep a backup of the solved files from before the update. To return,
 restore them as above, whichever form they had.
@@ -1869,11 +1916,16 @@ grass that became dirt under a build. An older Engine then refuses the whole sit
 Don't delete the receipt or put back an older `receipts` folder, since the receipts say what
 the world holds.
 
-If either file is missing, recover the matching pair from the site or a backup of the
+If either file is missing, recover the matching pair from the world or a backup of the
 accepted solve. In Studio, **Review changes** and **Restore checkpoint** can recover them
 from a checkpoint that includes the accepted pair. The automatic checkpoint before
 acceptance contains the earlier files. Recovering the pair preserves the evidence
 needed to restore ground the current design no longer touches.
+
+A world also records, in `.ae-world/bindings/<assembly>.json`, which element each solved file
+belongs to and which bytes it had. A restored pair can differ from that record, and a plan
+then reports `AE3005` stale. Solve the element again: the solve reads the restored pair, and
+accepting it updates the record.
 
 ### When a saved file cannot be read
 
@@ -1901,9 +1953,9 @@ after which the blocks that stand there count as original ground.
 `AE3005` with cause `stale`, "The solved data for <element> is stale.", is also what a design
 edit or an applied plan gives. For a damaged file it means that the job data can be read and the
 payload cannot: it has another file type or version, as after a downgrade, or it is incomplete
-or has a wrong checksum. Solve the element again, alone with `ae solve <element>` or with
-everything else that is out of date. When two or more are stale, as after a downgrade, run
-`ae solve --stale`, which solves them as one review set.
+or has a wrong checksum. Solve the element again, alone with `ae solve --assembly <name>
+<element>` or with everything else that is out of date. When two or more are stale, as after a downgrade, run
+`ae solve --assembly <name> --stale`, which solves them as one review set.
 
 That solve checks the blocks against the records of the Saved ground as usual. A payload of
 another type or version with a right checksum was written whole, so the ground must still be the
@@ -1944,15 +1996,22 @@ what to do.
 | does not match solved file | The two were not saved together, because one was restored or merged without the other. Restore the pair accepted for the last applied plan. Roll back later plans before you restore an older pair. |
 | The Saved ground is damaged | Restore the pair of the last applied plan, or an older pair after rolling back later plans. When there is no pair to restore, delete both and solve again. The blocks that stand there then count as original ground, so a later removal does not bring back what the earthwork first replaced. |
 | Update Earthworks | A later version of Earthworks wrote the Saved ground. Update the component that Engine and Studio use, or restore an older pair after rolling back the plans applied since it was accepted. |
-| height interval changed | The Y range of the site bounds differs from the one saved. Put the bounds back. |
+| height interval changed | The Y range of the assembly's bounds differs from the one saved. Put the bounds back. |
 
-The old-format store at `.ae/stores/earthworks` is shared by all earthworks in the site.
-In Studio, **Show folder** reveals the store and **Open receipt** opens the selected
+### Old-format saved ground
+
+The old-format store at `.ae/stores/earthworks` is shared by all earthworks. A site can still
+hold one. Deal with it before you [convert the site](#convert-a-site-first): the conversion
+moves the folder under `.ae-world/studio/` without a warning, and the next solve takes the
+ground as it then stands for the original. A world can also hold one in an assembly's folder,
+at `bay/.ae/stores/earthworks`, and the paths below are then relative to that folder.
+
+In Studio on a site, **Show folder** reveals the store and **Open receipt** opens the selected
 earthwork's recorded apply receipt when available. Check every earthwork with legacy
 ground in that folder. If a receipt is unavailable, establish whether that earthwork's
 earlier changes are still present. Use the Engine receipts to roll back any remaining
 legacy changes. Once all affected earthworks are clear, move `.ae/stores/earthworks`
-from this site to an unused backup location, then solve again. Keep any current
+to an unused backup location, then solve again. Keep any current
 solutions and paired ground under `data/` in place.
 
 ## Design inputs
@@ -1966,7 +2025,7 @@ ordered lists of bare element names. Engine loads the optional `solved` member f
 and a stale one with `AE3005 stale`. The solver can still read the stale solution and its paired
 ground for a new solve.
 
-The site's `earthworks` settings default to `1/3` for `cut_slope` and `fill_slope`,
+The assembly's `earthworks` settings default to `1/3` for `cut_slope` and `fill_slope`,
 `0` (off) for `bench_every`, `3` for `bench_width` and `8` for `edge_smooth`.
 The shore hold and blend distances default to `12` and `20` blocks. Clearing defaults
 to `changed` and replanting to `match`. Use `extra_natural` to add
@@ -1998,14 +2057,14 @@ checks must agree on.
 
 ### Pad level picker
 
-Studio checks the pad and its connected slopes against the site's inclusive protection boxes.
+Studio checks the pad and its connected slopes against the world's inclusive protection boxes.
 A cut removes cells above the new top through the intact top. A fill writes cells above
 the intact top through the new top. An unchanged column has no grade writes.
 
 Moving a column can also replace soil at or below the lower of the two tops. The saved
 survey records heights, so Studio leaves the level unchecked when those material changes
 could reach a protection. Studio also leaves the level unchecked when the host cannot
-supply the site's protections. Run **Solve** to check the exact writes.
+supply the world's protections. Run **Solve** to check the exact writes.
 
 ### Terraces and crest lines
 
@@ -2019,7 +2078,7 @@ flat. Give the box room for the slope to meet the surrounding ground. Use `keep`
 steep ground you want left alone. For an earthwork with no accepted history, the current
 capture supplies the intact surface.
 
-Omit `edge_smooth` to inherit the site width or set it to `0` to disable local
+Omit `edge_smooth` to inherit the assembly's width or set it to `0` to disable local
 smoothing. Omit `edge_slope` to inherit the base grade or supply a positive exact
 number such as `1/3`.
 
