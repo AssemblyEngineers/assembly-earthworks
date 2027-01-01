@@ -460,6 +460,31 @@ class StudioContributionsTest {
     });
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {".ae/libraries/plots/grade.ae", ".ae-world/libraries/plots/grade.ae"})
+  void aLockedLibrarysDesignOffersNoDrawing(String file) throws Exception {
+    var host = new ReviewWorkspace(new TestTokens());
+    var module = new EarthworksStudio();
+    String design = "earthwork grade {\n  areas = []\n}\n";
+
+    SwingUtilities.invokeAndWait(() -> {
+      host.select("grade", "bay/grade.ae");
+      host.buffer("bay/grade.ae", design);
+      host.buffer(file, design);
+      module.start(host);
+      host.drain();
+      try {
+        var tool = host.tools.get("keep").unavailableReason();
+        assertEquals(Optional.empty(), tool.get());
+        host.select("grade", file);
+        host.drain();
+        assertEquals(Optional.of("Select an earthwork in a local design file."), tool.get());
+      } finally {
+        module.close();
+      }
+    });
+  }
+
   @Test
   void redrawingASelectionOrDrawingWithoutAnEarthworkAddsNoReference() throws Exception {
     var host = new ReviewWorkspace(new TestTokens());

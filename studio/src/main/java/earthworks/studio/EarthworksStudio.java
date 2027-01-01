@@ -353,7 +353,8 @@ public final class EarthworksStudio implements StudioModule {
     }
     var element = elements.getFirst();
     String path = element.file().orElseThrow();
-    if (path.startsWith(".ae/")) {
+    // The files of a locked library, which is no place to draw: a site and a world keep them here.
+    if (path.startsWith(".ae/") || path.startsWith(".ae-world/")) {
       render();
       return;
     }
