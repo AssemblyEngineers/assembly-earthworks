@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fixture import run
 from fixture_java import CLEARED, light_runtime
 
 
@@ -34,6 +35,10 @@ class LightRuntimeTest(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
         self.assertEqual("-XX:TieredStopAtLevel=1||plan\n", said.stdout)
+
+    def test_the_checks_leave_the_log_of_whoever_runs_them_alone(self):
+        self.launcher('#!/bin/sh\necho "{\\"log\\":\\"$AE_LOG\\"}"\n')
+        self.assertEqual([{"log": "off"}], run(self.runtime / "ae", self.runtime, "plan"))
 
     def test_everything_else_is_the_runtimes_own_and_stays_after_the_checks(self):
         self.launcher(f"#!/bin/sh\n{CLEARED}")

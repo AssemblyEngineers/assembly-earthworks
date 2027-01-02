@@ -1,1 +1,1 @@
-{"id":"roadfixture","api":"0.5.28","entry":"fixture.road.Engine","requires":["earthworks"],"exports":[],"authoring":{"api":"0.2.19","entry":"fixture.road.authoring.Road","exports":[]}}
+{"id":"roadfixture","api":"0.5.34","entry":"fixture.road.Engine","requires":["earthworks"],"exports":[],"authoring":{"api":"0.2.21","entry":"fixture.road.authoring.Road","exports":[]}}

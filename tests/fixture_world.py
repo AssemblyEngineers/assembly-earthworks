@@ -7,6 +7,11 @@ their assembly. The fixtures' worlds have one assembly. Their functions call the
 """
 
 import json
+import os
+
+# Every script that starts `ae` imports this module. Without the setting, each run would write into
+# the log of whoever runs the checks and push that person's own runs out of it.
+os.environ["AE_LOG"] = "off"
 
 ASSEMBLY = "bay"
 LOCK = "world.lock"
