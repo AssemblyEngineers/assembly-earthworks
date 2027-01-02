@@ -21,7 +21,7 @@ The Gradle 9.8.1 wrapper resolves these `org.assemblyengine` modules from GitHub
 
 | Package repository | Modules |
 | --- | --- |
-| Assembly Engine | `extension-api:0.5.28`, `authoring-api:0.2.19` |
+| Assembly Engine | `extension-api:0.5.34`, `authoring-api:0.2.21` |
 | Assembly Studio | `studio-api:2.0.0`, `studio-testkit:2.0.0` (tests only) |
 
 Set `githubPackagesUsername` and `githubPackagesPassword` in your user Gradle properties, or
@@ -270,8 +270,8 @@ configurations {
 
 dependencies {
     compileOnly('org.assemblyengine:earthworks-authoring:0.1.9') { transitive = false }
-    compileOnly('org.assemblyengine:extension-api:0.5.28') { transitive = false }
-    compileOnly('org.assemblyengine:authoring-api:0.2.19') { transitive = false }
+    compileOnly('org.assemblyengine:extension-api:0.5.34') { transitive = false }
+    compileOnly('org.assemblyengine:authoring-api:0.2.21') { transitive = false }
     earthworksComponent 'org.assemblyengine:earthworks:0.1.9'
 }
 ```
@@ -1197,22 +1197,36 @@ notes record it.
 
 ### Check the installed version
 
-The version in your compile coordinate is the minimum your component needs. Both jars
-record their version as `Implementation-Version` in `META-INF/MANIFEST.MF`, since
-`component.json` has no field for it. A world's `world.lock` names the installed component's
-digest, which locates the jar. Run this from the world's folder.
+The version in your compile coordinate is the minimum your component needs. State it in your
+`component.json` beside `requires`, and `ae` refuses a world that locks an older Earthworks
+before any extension code runs.
+
+```json
+"requires": ["earthworks"],
+"minimumVersions": {"earthworks": "0.1.9"}
+```
+
+`ae` reads the installed version from `Implementation-Version` in the component's
+`META-INF/MANIFEST.MF`. To look it up yourself, take the component's digest from `world.lock`,
+which locates the jar. Run this from the world's folder.
 
 ```sh
 digest=$(python3 -c 'import json; print(json.load(open("world.lock"))["components"]["earthworks"][7:])')
 unzip -p ".ae-world/components/$digest.jar" META-INF/MANIFEST.MF
 ```
 
+One command replaces the locked Earthworks with a newer one.
+
+```sh
+"$AE_RUNTIME/ae" component add --replace --file earthworks.jar
+```
+
 Below 1.0, a component compiled against 0.1.0 should accept a 0.1 patch at or above it
-and refuse other minor versions.
+and refuse other minor versions. `minimumVersions` sets only the lower limit.
 
 ## Convert a site first
 
-`ae` 0.6.0 works with worlds. In a site made for `ae` 0.5, which has a `site.ae` beside its
+`ae` works with worlds from 0.6.0 on. In a site made for `ae` 0.5, which has a `site.ae` beside its
 designs, it refuses every other command. Convert the site before you follow the rest of this
 reference.
 
@@ -1304,8 +1318,8 @@ through a solved data-file member named `formation`.
 - [MarkerAuthor.java](../fixtures/grade-markers/authoring/src/main/java/markers/authoring/MarkerAuthor.java)
   proposes the formation with zero clearance above each station.
 
-Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.28`. Compile
-`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.19` and
+Compile `MarkerKind` against `org.assemblyengine:extension-api:0.5.34`. Compile
+`MarkerAuthor` against that same jar, `org.assemblyengine:authoring-api:0.2.21` and
 `org.assemblyengine:earthworks-authoring:0.1.0`. `planTest` compiles it against the version
 this checkout builds instead. It takes that jar from the
 [staging repository](#publish-a-release) and refuses it unless it matches the authoring
@@ -1933,7 +1947,7 @@ each fitted element with its solved files, so where a fitted structure's solver 
 solving that structure again writes its files in the shorter form and leaves the earthwork stale
 until you solve it too. An older Engine finds a file in the shorter form invalid (`AE3005`) and
 does not solve over it. To return to one, also install the Earthworks version from before the
-update, since this one needs authoring API 0.2.19. Then restore from that time every solved file
+update, since this one needs authoring API 0.2.21. Then restore from that time every solved file
 that has the shorter form, a fitted structure's included, each with its saved ground, as
 [below](#when-a-saved-file-cannot-be-read).
 
