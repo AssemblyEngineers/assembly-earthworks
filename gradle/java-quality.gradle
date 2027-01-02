@@ -38,6 +38,18 @@ def javaQuality = tasks.register('javaQuality', Checkstyle) {
         html.required = true
     }
 }
+
+// Other programs read what ae prints, so a line an extension prints can break them or be lost.
+def strayPrinting = tasks.register('strayPrinting', Checkstyle) {
+    group = 'verification'
+    description = 'Refuses printing to the standard streams in product code.'
+    source allprojects.collect { it.file('src/main') }
+    include '**/*.java'
+    classpath = files()
+    configFile = file('gradle/stray-printing.xml')
+    maxWarnings = 0
+}
+javaQuality.configure { dependsOn strayPrinting }
 tasks.named('check') { dependsOn javaQuality }
 
 // A quick local check for work in progress. The full check also runs in a source archive.

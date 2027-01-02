@@ -39,6 +39,18 @@ practical. These rules apply to tests and fixture components as well as producti
 * Run `./gradlew spotlessApply` to format Java. `spotlessCheck` must pass as part of the build.
   Review changed Java for readability as well as formatting.
 
+## Printing and logging
+
+Product code never uses `System.out`, `System.err`, `IO.println` or `printStackTrace()`. The
+`strayPrinting` check refuses them in every `src/main`, also in the components that only
+tests use. Test code is free to print. Report what a builder can act on
+as a finding: an error when the result cannot be built, a warning when it can but may surprise. In
+the Studio module, show a message where the builder is working. Say nothing about the rest. An
+extension has no logger.
+
+Findings and messages end up in reports and screenshots that people share. Never put a password, key or
+token, the name of a user, the name or address of a server, or a path outside the site into one.
+
 ## Java checks
 
 Use explicit imports, named domain types and operations with one clear responsibility. Keep parsing,
