@@ -5,7 +5,7 @@
 <module name="Checker">
     <module name="TreeWalker">
         <module name="RegexpSinglelineJava">
-            <property name="format" value="\bSystem\s*\.\s*(out|err)\b|\bIO\s*\.\s*print(ln)?\b|\bprintStackTrace\s*\(\s*\)|::\s*printStackTrace\b|\bdumpStack\s*\("/>
+            <property name="format" value="\bSystem\s*\.\s*(out|err)\b|\bIO\s*(\.|::)\s*print(ln)?\b|\bprintStackTrace\s*\(\s*\)|::\s*printStackTrace\b|\bdumpStack\s*\(|::\s*dumpStack\b"/>
             <property name="ignoreComments" value="true"/>
             <property name="message" value="A printed line can break the output of ae, which other programs read, or be lost. Report a finding, or in the Studio module show a message."/>
         </module>
