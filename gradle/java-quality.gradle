@@ -44,6 +44,8 @@ def strayPrinting = tasks.register('strayPrinting', Checkstyle) {
     group = 'verification'
     description = 'Refuses printing to the standard streams in product code.'
     source allprojects.collect { it.file('src/main') }
+    // The sample component is no Gradle project. The documentation presents it as one to follow.
+    source 'fixtures/grade-markers'
     include '**/*.java'
     classpath = files()
     configFile = file('gradle/stray-printing.xml')
